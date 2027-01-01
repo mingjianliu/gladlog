@@ -56,6 +56,7 @@ import {
   type Say,
   STANDING,
   unlessDown,
+  untold,
 } from "./stackReadiness";
 import { stealthImmunityPressActionEndS } from "./stealthActionEnd";
 import { DPS_TRINKET_CD_S, HEALER_TRINKET_CD_S } from "./trinketCooldown";
@@ -126,8 +127,9 @@ export interface IEnemySnapshot {
   /** Major defensive CDs that are on cooldown or whose buff is currently active. */
   defensivesUnavailable: string[];
   /** true = trinket off cooldown (including never observed being used — the
-   * start-of-match reset means it is ready), false = on cooldown. */
-  trinketAvailable: boolean;
+   * start-of-match reset means it is ready), false = on cooldown; none where
+   * the action stack does not know (`untold`). */
+  trinketAvailable?: boolean;
   /** the slots hold no PvP trinket to press (`hasPressablePvpTrinket`); the
    * tier does not read it (ruling 2026-10-31) */
   noPressableTrinket?: boolean;
@@ -151,8 +153,9 @@ export interface IEnemySnapshot {
    * 26.1% of snapshots had a denominator of 1, making scores incomparable
    * across enemies (a 100%-HP warrior outscored a 33%-HP DH). Absolute-state
    * tiers need no shared denominator.
+   * None where a button it stands on is one nothing is said of (`untold`).
    */
-  tier: KillOpportunityTier;
+  tier?: KillOpportunityTier;
   /**
    * Display names of the 20–99 % walls currently IN HAND (`wallsInHandAt`:
    * pressed this round and off cooldown, or owned and never pressed — the
@@ -175,9 +178,11 @@ export interface IKillWindowTargetEval {
   otherTargets: IEnemySnapshot[];
   /** true when the focused target is NOT prime while another enemy IS —
    * the only tier comparison the corpus validation supports (prime converts
-   * 2.5–6x above the other tiers; gated-vs-locked is confounded). */
-  betterTargetExists: boolean;
-  /** Name of the better target, if any. */
+   * 2.5–6x above the other tiers; gated-vs-locked is confounded). None where
+   * it turns on a button nothing is said of (`untold`). */
+  betterTargetExists?: boolean;
+  /** Name of the better target, if any; none where an enemy of a tier not
+   * told may have been the one. */
   betterTargetName?: string;
   betterTargetSpec?: string;
 }
@@ -301,6 +306,9 @@ export function getDefensiveStateAtTime(
   windowStartSeconds: number,
   matchStartMs: number,
   combat?: AtomicArenaCombat,
+  /** as in `killOpportunityAt`: with none, a button nobody can tell the state
+   * of is on neither list */
+  say?: Say,
 ): { available: string[]; unavailable: string[] } {
   const available: string[] = [];
   const unavailable: string[] = [];
@@ -421,11 +429,13 @@ export function getDefensiveStateAtTime(
       unitCooldownReadiness(enemy, combat, spellId, windowStartSeconds, {
         before: true,
       });
-    const cdOnCooldown = inHand ? STANDING.down(inHand) : currentCharges === 0;
+    const cdOnCooldown = inHand === undefined
+      ? currentCharges === 0
+      : STANDING.down(inHand) && (!!say || !untold(inHand));
 
     if (buffActive || cdOnCooldown) {
       unavailable.push(effectData.name);
-    } else {
+    } else if (say || !untold(inHand)) {
       available.push(effectData.name);
     }
   }
@@ -507,7 +517,7 @@ function snapshotEnemy(
   enemy: ICombatUnit,
   windowStartSeconds: number,
   combat: AtomicArenaCombat,
-  say: Say,
+  say?: Say,
 ): IEnemySnapshot {
   const matchStartMs = combat.startTime;
   const hpPercent = getHpPercentAtTime(enemy, windowStartSeconds, matchStartMs);
@@ -516,6 +526,7 @@ function snapshotEnemy(
     windowStartSeconds,
     matchStartMs,
     combat,
+    say,
   );
   // 2026-08-17(审计 §D2 同族):此处原本写死 false,注释称「做基于专精的治疗
   // 判断需要 import cooldowns」—— 而本文件第一行就在 import cooldowns,
@@ -544,8 +555,10 @@ function snapshotEnemy(
 }
 
 export interface IKillOpportunity {
-  tier: KillOpportunityTier;
-  trinketAvailable: boolean;
+  /** none = a button the tier stands on is one nothing is said of
+   * (`untold`); so is `trinketAvailable`, and such a wall is not listed */
+  tier?: KillOpportunityTier;
+  trinketAvailable?: boolean;
   wallsInHand: string[];
 }
 
@@ -562,16 +575,30 @@ export function killOpportunityAt(
   /** the round: its start, and the unit's cooldown ledger in it (which walls
    * the unit owns — `unpressedWallsOwned`) */
   combat: AtomicArenaCombat,
-  /** what a wall nothing proves counts as (`stackReadiness.ts`) */
-  say: Say = STANDING,
+  /** what a button nothing proves counts as (`stackReadiness.ts`): a rule
+   * that settles it on its card. None for a reader who states the tier. */
+  say?: Say,
 ): IKillOpportunity {
-  const trinketAvailable = say.ready(trinketReadiness(enemy, atSeconds, combat));
-  const wallsInHand = wallsInHandAt(enemy, atSeconds, combat, say);
-  const tier: KillOpportunityTier = trinketAvailable
-    ? "locked"
-    : wallsInHand.length > 0
-      ? "gated"
-      : "prime";
+  const by = say ?? STANDING;
+  const open = (r: Readiness | undefined) => !say && untold(r);
+  const trinket = trinketReadiness(enemy, atSeconds, combat);
+  const walls = wallsAt(enemy, atSeconds, combat);
+  const wallsInHand = walls
+    .filter(
+      (w) => w.inHand !== undefined && !open(w.inHand) && by.ready(w.inHand),
+    )
+    .map((w) => w.name);
+  const trinketAvailable = open(trinket) ? undefined : by.ready(trinket);
+  const tier: KillOpportunityTier | undefined =
+    trinketAvailable === undefined
+      ? undefined
+      : trinketAvailable
+        ? "locked"
+        : wallsInHand.length > 0
+          ? "gated"
+          : walls.some((w) => open(w.inHand))
+            ? undefined
+            : "prime";
   return { tier, trinketAvailable, wallsInHand };
 }
 
@@ -638,7 +665,8 @@ export function wallInHandKitNames(): ReadonlySet<string> {
 }
 
 /**
- * Which WALL_IN_HAND_MIT_IDS the enemy has IN HAND at `atSeconds`. This asks
+ * The enemy's walls of WALL_IN_HAND_MIT_IDS, each with "was it in hand at
+ * `atSeconds`". This asks
  * a different question from getDefensiveStateAtTime above ("is any major
  * defensive up") — the id set is the 20–99 % wall subset and the answer feeds
  * the tier, so it gets its own pass rather than filtering that function's
@@ -661,19 +689,6 @@ export function wallInHandKitNames(): ReadonlySet<string> {
  *    tier model itself (prime > gated > locked, 2026-08-18; any 20–99 % wall,
  *    2026-09-04; immunities take no part) is untouched.
  */
-function wallsInHandAt(
-  enemy: ICombatUnit,
-  atSeconds: number,
-  combat: AtomicArenaCombat,
-  say: Say,
-): string[] {
-  return wallsAt(enemy, atSeconds, combat)
-    .filter((w) => w.inHand && say.ready(w.inHand))
-    .map((w) => w.name);
-}
-
-/** The enemy's walls, each with "was it in hand at `atSeconds`": the ones it
- * pressed this round, then the ones it owns and never did. */
 export function wallsAt(
   enemy: ICombatUnit,
   atSeconds: number,
@@ -809,8 +824,9 @@ export function analyzeKillWindowTargetSelection(
   enemies: ICombatUnit[],
   combat: AtomicArenaCombat,
   /** what a wall nothing proves counts as: in hand it makes the attacked
-   * enemy the wrong choice, gone it makes another the better one */
-  say: Say = STANDING,
+   * enemy the wrong choice, gone it makes another the better one. None for
+   * a reader who states it: he is told what holds whatever it was. */
+  say?: Say,
 ): IKillWindowTargetEval[] {
   if (enemies.length < 2) return [];
 
@@ -838,7 +854,7 @@ export function analyzeKillWindowTargetSelection(
       say,
     );
     const otherSnapshots = otherEnemies.map((e) =>
-      snapshotEnemy(e, window.fromSeconds, combat, unlessDown(say)),
+      snapshotEnemy(e, window.fromSeconds, combat, say && unlessDown(say)),
     );
 
     // The only claim the 2026-08-18 corpus validation supports: focusing a
@@ -857,8 +873,17 @@ export function analyzeKillWindowTargetSelection(
       },
       null,
     );
+    const openAlternatives = otherSnapshots.filter((s) => !s.tier);
+    const anyPrime =
+      bestAlternative !== null || (openAlternatives.length ? undefined : false);
     const betterTargetExists =
-      focusedSnapshot.tier !== "prime" && bestAlternative !== null;
+      focusedSnapshot.tier === "prime" || anyPrime === false
+        ? false
+        : focusedSnapshot.tier && anyPrime;
+    const hpOf = (s: IEnemySnapshot | null) => s?.hpPercent ?? Infinity;
+    const named =
+      betterTargetExists &&
+      !openAlternatives.some((s) => hpOf(s) <= hpOf(bestAlternative));
 
     results.push({
       windowFromSeconds: window.fromSeconds,
@@ -866,10 +891,10 @@ export function analyzeKillWindowTargetSelection(
       focusedTarget: focusedSnapshot,
       otherTargets: otherSnapshots,
       betterTargetExists,
-      betterTargetName: betterTargetExists
+      betterTargetName: named
         ? bestAlternative?.playerName
         : undefined,
-      betterTargetSpec: betterTargetExists
+      betterTargetSpec: named
         ? bestAlternative?.playerSpec
         : undefined,
     });
@@ -905,11 +930,13 @@ function fmtDefensives(snap: IEnemySnapshot): string {
   parts.push(
     snap.noPressableTrinket
       ? "no pressable PvP trinket"
-      : snap.trinketAvailable
-        ? "trinket available"
-        : "trinket on CD",
+      : snap.trinketAvailable === undefined
+        ? ""
+        : snap.trinketAvailable
+          ? "trinket available"
+          : "trinket on CD",
   );
-  return parts.join(", ");
+  return parts.filter(Boolean).join(", ");
 }
 
 export function formatKillWindowTargetSelectionForContext(
@@ -967,5 +994,7 @@ function fmtTier(snap: IEnemySnapshot): string {
       return snap.noPressableTrinket
         ? "[kill-opportunity: locked — no pressable PvP trinket]"
         : "[kill-opportunity: locked — trinket up]";
+    default:
+      return "";
   }
 }

@@ -3,13 +3,14 @@ import {
   analyzeKickAudit,
   analyzeKillWindowTargetSelection,
   auditWindowTargeting,
-  computeOffensiveWindows,
   type IBurstLedgerEntry,
   type IKickAuditEntry,
   type IKillWindowTargetEval,
   isHealerSpec,
   type IWindowTargetingAudit,
+  killWindowsTold,
   NO_PRESS_SUFFIX,
+  wholeSpans,
 } from "@gladlog/analysis";
 import { CombatUnitReaction } from "@gladlog/parser-compat";
 
@@ -62,7 +63,9 @@ function deriveBurstLedgerUncached(source: ReportSource): BurstLedgerResult {
 
     // The windows (against enemy targets) are shared by all players and computed
     // once — the same predicate as vulnWindows.
-    const windows = computeOffensiveWindows(enemies, friendlies, legacy);
+    const windows = wholeSpans(
+      killWindowsTold(enemies, friendlies, legacy).exact,
+    );
     const targetSelection = analyzeKillWindowTargetSelection(
       windows,
       enemies,

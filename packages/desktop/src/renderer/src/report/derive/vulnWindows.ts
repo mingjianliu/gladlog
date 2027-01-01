@@ -1,4 +1,4 @@
-import { computeOffensiveWindows } from "@gladlog/analysis";
+import { killWindowsTold } from "@gladlog/analysis";
 import { CombatUnitReaction } from "@gladlog/parser-compat";
 
 import { toLegacySafe } from "./legacySource";
@@ -8,7 +8,7 @@ import type { ReportSource } from "./types";
 /**
  * Vulnerability window bands (backlog #8): burst = a kill attempt (gold),
  * vulnerable = a whole stretch of vulnerability nobody punished (grey-red).
- * Single-source predicate: this consumes analysis's computeOffensiveWindows
+ * Single-source predicate: this consumes analysis's killWindowsTold
  * directly (including the 2026-07-17 burst redesign) and never copies its
  * constants into the render layer. Times are **relative seconds** (from combat
  * start); each renderer converts into its own coordinate system.
@@ -57,7 +57,7 @@ function deriveVulnBandsUncached(source: ReportSource): VulnBand[] {
       );
 
     const bands: VulnBand[] = [];
-    for (const w of computeOffensiveWindows(enemies, friendlies, legacy)) {
+    for (const w of killWindowsTold(enemies, friendlies, legacy).exact) {
       if (w.bursts.length > 0) {
         for (const b of w.bursts) {
           bands.push({

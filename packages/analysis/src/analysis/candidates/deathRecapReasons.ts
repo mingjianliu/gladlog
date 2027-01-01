@@ -21,6 +21,7 @@ import { buildAuraIntervals } from "../../utils/auraIntervals";
 import type { IMajorCooldownInfo } from "../../utils/cooldowns";
 import type { RawStreams } from "../../utils/rawStreams";
 import { isPastRoundEnd } from "../../utils/roundEnd";
+import { type Say, STANDING } from "../../utils/stackReadiness";
 import {
   deathTeardownWindowsMs,
   teardownOfRemoval,
@@ -87,25 +88,29 @@ export function externalGivenBeforeDeath(
  * refused presses nor the cost they show. False when the gate cannot be
  * read.
  */
-export function couldHaveGivenExternal(p: {
-  combat: any;
-  units: any[];
-  /** the victim's opponents (players) */
-  enemies: any[];
-  caster: any;
-  victim: any;
-  deathMs: number;
-  spellId: string;
-  casterCds: IMajorCooldownInfo[];
-  casterCcInstances: () => Array<{
-    atSeconds: number;
-    durationSeconds: number;
-  }>;
-  /** the round's raw streams when the caller has them: the presses the game
-   * refused and the cost they show, as the `external-unused` row reads them
-   * (codex 85-tk-L5-T460-1 #2: five Spirit Link presses refused in a stun) */
-  rawStreams?: RawStreams;
-}): boolean {
+export function couldHaveGivenExternal(
+  p: {
+    combat: any;
+    units: any[];
+    /** the victim's opponents (players) */
+    enemies: any[];
+    caster: any;
+    victim: any;
+    deathMs: number;
+    spellId: string;
+    casterCds: IMajorCooldownInfo[];
+    casterCcInstances: () => Array<{
+      atSeconds: number;
+      durationSeconds: number;
+    }>;
+    /** the round's raw streams when the caller has them: the presses the game
+     * refused and the cost they show, as the `external-unused` row reads them
+     * (codex 85-tk-L5-T460-1 #2: five Spirit Link presses refused in a stun) */
+    rawStreams?: RawStreams;
+  },
+  /** what an unknown counts as (`stackReadiness.ts`) */
+  say: Say = STANDING,
+): boolean {
   const start = p.combat.startTime as number;
   try {
     if (
@@ -131,6 +136,8 @@ export function couldHaveGivenExternal(p: {
         ownerCcInstances: p.casterCcInstances,
         rawStreams: p.rawStreams,
       }),
+      false,
+      say,
     ).some((g) => g.cd.spellId === p.spellId);
   } catch {
     return false;

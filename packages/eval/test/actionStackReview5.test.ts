@@ -156,9 +156,8 @@ it("「某突进好了」所以不劝站远:突进不明就不点它的名", () 
   expect(got.accuse[0]!.facts.outRangeable).toBe("withhold (Charge ready)");
   expect(got.down[0]!.facts.outRangeable).toMatch(/^yes/);
   expect(got.reports).toEqual([]);
-  expect(got.drop[0]!.facts.outRangeable).toBe(
-    "withhold (a gap-closer of theirs may have been ready)",
-  );
+  // (no word on it: the legend reads that as "do not coach out-ranging")
+  expect(got.drop[0]!.facts.outRangeable).toBeUndefined();
   const shown = ruled(says("ready"), read, combat);
   expect(shown.reports).toEqual([]);
   expect(shown.drop[0]!.facts.outRangeable).toBe("withhold (Charge ready)");

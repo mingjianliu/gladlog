@@ -56,6 +56,24 @@ export function onSourceMemoUse(hook: (source: ReportSource) => void): void {
   onUse = hook;
 }
 
+/** What the results are read under besides the source itself — the action
+ * stack's setting and the round's raw rows (rawStreamsCache.ts, a hook for the
+ * same reason): `""` with the stack off, when nothing more is asked. */
+let scope:
+  | { of(source: ReportSource): string; enter(source: ReportSource): void }
+  | undefined;
+export function onSourceMemoScope(hook: NonNullable<typeof scope>): void {
+  scope = hook;
+}
+const scoped = (source: ReportSource, key: string): string => {
+  const under = scope?.of(source);
+  return under ? `${key}\u0000${under}` : key;
+};
+const computed = <T>(source: ReportSource, compute: () => T): T => {
+  if (scope?.of(source)) scope.enter(source);
+  return compute();
+};
+
 /** Forget everything kept for `source` — called when its legacy copy is
  * evicted, so no result here outlives the copy it may point into. */
 export function dropSourceMemo(source: ReportSource): void {
@@ -128,9 +146,10 @@ export function isSourceFilled(source: ReportSource): boolean {
 
 export function sourceMemo<T>(
   source: ReportSource,
-  key: string,
+  name: string,
   compute: () => T,
 ): T {
+  const key = scoped(source, name);
   let entry = cache.get(source);
   if (entry) {
     // LRU touch, here and on the source's legacy copy
@@ -139,7 +158,7 @@ export function sourceMemo<T>(
     onUse?.(source);
     if (entry.has(key)) return entry.get(key) as T;
   }
-  const value = compute();
+  const value = computed(source, compute);
   if (!dataReady) {
     let missed = unkept.get(source);
     if (!missed) unkept.set(source, (missed = new Set()));
@@ -180,7 +199,7 @@ export function sourceMemoWith<T>(
     slot.inputs.every((v, i) => Object.is(v, inputs[i]));
   if (!same) {
     slot.inputs = inputs;
-    slot.value = compute();
+    slot.value = computed(source, compute);
   }
   return slot.value;
 }
@@ -197,7 +216,7 @@ export function langMemoKey(key: string, lang: Language): string {
 
 /** Whether `source` already has a value under `key` (no recency touch). */
 export function sourceMemoHas(source: ReportSource, key: string): boolean {
-  return cache.get(source)?.has(key) === true;
+  return cache.get(source)?.has(scoped(source, key)) === true;
 }
 
 /** The value sourceMemoWith(source, key, inputs, ...) would return without
@@ -208,7 +227,7 @@ export function sourceMemoWithPeek<T>(
   key: string,
   inputs: readonly unknown[],
 ): T | undefined {
-  const slot = cache.get(source)?.get(key) as
+  const slot = cache.get(source)?.get(scoped(source, key)) as
     { inputs: readonly unknown[]; value: T } | undefined;
   if (!slot) return undefined;
   const same =

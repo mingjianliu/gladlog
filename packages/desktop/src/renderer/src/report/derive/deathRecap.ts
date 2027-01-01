@@ -19,6 +19,7 @@ import {
   makeEventHealthReader,
   type RawStreams,
   SPELL_CATEGORIES,
+  toldOf,
   toRenderSecond,
   unitCooldownEntry,
 } from "@gladlog/analysis";
@@ -153,8 +154,9 @@ export interface DeathRecap {
      * for long enough, not pressed and refused — and not an external just
      * given to the victim). The
      * death fact above lists what was off cooldown at the death; only this
-     * says it could have been given (pipeline T460, GH #255 M1 / M2). */
-    couldGive: boolean;
+     * says it could have been given (pipeline T460, GH #255 M1 / M2). None
+     * where that turns on a button nothing is said of (`untold`). */
+    couldGive?: boolean;
     /** the caster is the recorder (`resolveOwner`): the card says 你 */
     casterIsOwner?: true;
   }>;
@@ -203,7 +205,7 @@ export function givableCounterfactuals(
   missedExternals: ReadonlyArray<{
     casterName: string;
     spellId: string;
-    couldGive: boolean;
+    couldGive?: boolean;
   }>,
 ): ICounterfactualHit[] {
   return hits.filter((h) =>
@@ -264,7 +266,8 @@ export function deathRecapsOfLegacy(
   /** the round's raw streams, for `couldGive`'s refused presses */
   rawStreams?: RawStreams,
 ): DeathRecap[] {
-  // the card names saves that were in hand, as `external-unused` does
+  // the card names saves that were in hand, as `external-unused` does (a
+  // caller of its own, the corpus scan, has no page to enter the round by)
   attachStackRound(legacy, rawStreams);
   {
     const ownerName = resolveOwner(legacy)?.name;
@@ -518,13 +521,16 @@ export function deathRecapsOfLegacy(
           if (SPELL_CATEGORIES[a.spellId ?? ""]?.type !== "cc") continue;
           const tS = recapTime(a.logLine);
           if (tS === undefined) continue;
-          addEvent({
-            tS,
-            kind: "cc",
-            spell: displaySpellName(a.spellId ?? "", a.spellName ?? "", lang),
-            spellId: a.spellId,
-            srcName: nameOf(a.srcUnitId),
-          }, a.logLine.lineIndex);
+          addEvent(
+            {
+              tS,
+              kind: "cc",
+              spell: displaySpellName(a.spellId ?? "", a.spellName ?? "", lang),
+              spellId: a.spellId,
+              srcName: nameOf(a.srcUnitId),
+            },
+            a.logLine.lineIndex,
+          );
         }
         // Defensives the victim pressed; panic usage (#10 T5) is aligned to
         // detectPanicDefensives' output by (spellId, caster name, ~second) --
@@ -542,14 +548,17 @@ export function deathRecapsOfLegacy(
               p.casterName === unit.name &&
               Math.abs(p.timeSeconds - tS) < 1,
           );
-          addEvent({
-            tS,
-            kind: "def_used",
-            spell: displaySpellName(c.spellId ?? "", c.spellName ?? "", lang),
-            spellId: c.spellId,
-            srcName: unit.name,
-            ...(panic ? { panic: true } : {}),
-          }, c.logLine.lineIndex);
+          addEvent(
+            {
+              tS,
+              kind: "def_used",
+              spell: displaySpellName(c.spellId ?? "", c.spellName ?? "", lang),
+              spellId: c.spellId,
+              srcName: unit.name,
+              ...(panic ? { panic: true } : {}),
+            },
+            c.logLine.lineIndex,
+          );
         }
         // Dispels the victim took part in, either direction (issue #11, kept
         // unconditionally). spellId is the REMOVED aura (that is the fact the
@@ -702,22 +711,27 @@ export function deathRecapsOfLegacy(
                 : hostilePlayers;
             const caster = team.find((p) => p.name === m.casterName);
             return caster
-              ? couldHaveGivenExternal({
-                  combat: legacy,
-                  units: allUnits,
-                  enemies:
-                    unit.reaction === CombatUnitReaction.Friendly
-                      ? hostilePlayers
-                      : friendlyPlayers,
-                  caster,
-                  victim: unit,
-                  deathMs: death.timestamp,
-                  spellId: m.spellId,
-                  casterCds: cdsByUnit.get(caster.id) ?? [],
-                  casterCcInstances: () =>
-                    ccSummaryByUnit.get(caster.id)?.ccInstances ?? [],
-                  rawStreams,
-                })
+              ? toldOf((say) =>
+                  couldHaveGivenExternal(
+                    {
+                      combat: legacy,
+                      units: allUnits,
+                      enemies:
+                        unit.reaction === CombatUnitReaction.Friendly
+                          ? hostilePlayers
+                          : friendlyPlayers,
+                      caster,
+                      victim: unit,
+                      deathMs: death.timestamp,
+                      spellId: m.spellId,
+                      casterCds: cdsByUnit.get(caster.id) ?? [],
+                      casterCcInstances: () =>
+                        ccSummaryByUnit.get(caster.id)?.ccInstances ?? [],
+                      rawStreams,
+                    },
+                    say,
+                  ),
+                )
               : false;
           })(),
           ...(m.casterCouldNotPay ? { casterCouldNotPay: true as const } : {}),

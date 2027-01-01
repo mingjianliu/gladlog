@@ -66,9 +66,9 @@ import {
   kwAuraReadPressesS,
   kwAuraReadUnpressedInHand,
 } from "./kwAuraReadPresses";
-import { fmtTime, renderedWindowSeconds } from "./renderGrid";
+import { fmtTime, renderedWindowSeconds, toRenderSecond } from "./renderGrid";
 import { roundEndMs } from "./roundEnd";
-import { stackOn } from "./stackReadiness";
+import { dropsUnknown, stackOn } from "./stackReadiness";
 // GH #31 ② (2026-09-02): the hand list is replaced by the shared official-face
 // predicate; the curated remainder lives as its registered fallback floor.
 import { summonOwnerById } from "./summonOwner";
@@ -276,6 +276,9 @@ export interface IOffensiveWindow {
    * say so: the span is open there, a reader that counts its last instant in
    * goes by this (`windowsAt`) */
   backAtEnd?: { spellId: string; ledger: boolean }[];
+  /** Told to a reader (`killWindowsTold`): its bursts hold, how long the
+   * target was defenseless turns on a button nothing is said of. */
+  spanUntold?: true;
 }
 
 /** For a reader that counts a window's last instant in it: the windows at
@@ -556,21 +559,115 @@ export function computeOffensiveWindows(
   combat: AtomicArenaCombat,
   defensiveState?: DefensiveState,
 ): IOffensiveWindow[] {
-  // One computation per round object and pair of sides (combatMemo.ts): the
-  // report render and a prompt build ask for these windows from six places.
-  return combatMemo(
+  return windowsIn(enemies, friendlies, combat, defensiveState).windows.slice();
+}
+
+/** One computation per round object, pair of sides and reading of the
+ * unknown buttons (combatMemo.ts): the report render and a prompt build ask
+ * for these windows from six places. */
+const windowsIn = (
+  enemies: ICombatUnit[],
+  friendlies: ICombatUnit[],
+  combat: AtomicArenaCombat,
+  defensiveState?: DefensiveState,
+  unknownAs?: "ready" | "down",
+): IKwReading =>
+  combatMemo(
     combat,
-    `offensiveWindows|${unitTokens(enemies)}|${unitTokens(friendlies)}`,
+    `offensiveWindows|${unknownAs ?? ""}|${unitTokens(enemies)}|${unitTokens(friendlies)}`,
     roundFingerprint(combat, enemies, friendlies),
-    () =>
-      computeOffensiveWindowsUncached(
+    () => {
+      const met = { unknown: false };
+      const windows = computeOffensiveWindowsUncached(
         enemies,
         friendlies,
         combat,
         undefined,
         defensiveState,
-      ),
+        unknownAs,
+        met,
+      );
+      return [{ windows, unknown: met.unknown }];
+    },
+  )[0]!;
+/** the windows, and whether any of the buttons asked about is one the stack
+ * does not know the state of somewhere in the round */
+interface IKwReading {
+  windows: IOffensiveWindow[];
+  unknown: boolean;
+}
+
+/** The round's kill windows for a reader who is told of them, whatever the
+ * buttons nothing is said of were (`untold`): what holds with every one of
+ * them in hand and with every one gone. */
+export interface IKillWindowsTold {
+  /** the windows that are the same both ways, and — `spanUntold` — the
+   * bursts that are, of a target defenseless for longer or shorter */
+  exact: IOffensiveWindow[];
+  /** …the same as a line prints them: whole seconds, whole thousands */
+  printed: IOffensiveWindow[];
+  /** The windows both ways, for a reader that asks if a moment was in one:
+   * it was where every list has it, it was not where none does. */
+  ways: readonly (readonly IOffensiveWindow[])[];
+}
+/** The ones of them told as whole windows. */
+export const wholeSpans = (windows: IOffensiveWindow[]): IOffensiveWindow[] =>
+  windows.filter((w) => !w.spanUntold);
+
+export function killWindowsTold(
+  enemies: ICombatUnit[],
+  friendlies: ICombatUnit[],
+  combat: AtomicArenaCombat,
+  defensiveState?: DefensiveState,
+): IKillWindowsTold {
+  const windows = (as?: "ready" | "down") =>
+    windowsIn(enemies, friendlies, combat, defensiveState, as);
+  const { windows: ready, unknown } = windows(
+    dropsUnknown() ? "ready" : undefined,
   );
+  if (!dropsUnknown() || !unknown)
+    return { exact: ready, printed: ready, ways: [ready] };
+  const { windows: down } = windows("down");
+  const told = (s: (seconds: number) => number, k: (amount: number) => number) => {
+    const span = (x: { fromSeconds: number; toSeconds: number }) =>
+      `${s(x.fromSeconds)}–${s(x.toSeconds)}`;
+    const whole = (w: IOffensiveWindow) =>
+      `${span(w)}|${k(w.friendlyDamageInWindow)}|${k(w.friendlyAbsorbedInWindow)}`;
+    const burst = (b: IBurstSubWindow) =>
+      `${span(b)}|${k(b.damage)}|${k(b.absorbed)}`;
+    return ready.flatMap((w): IOffensiveWindow[] => {
+      const others = down.filter((d) => d.targetUnitId === w.targetUnitId);
+      const bursts = w.bursts.filter((b) =>
+        others.some((d) => d.bursts.some((x) => burst(x) === burst(b))),
+      );
+      const same = others.find((d) => span(d) === span(w));
+      if (
+        same &&
+        bursts.length === w.bursts.length &&
+        (w.bursts.length > 0 || whole(same) === whole(w))
+      )
+        return [w];
+      return bursts.length
+        ? [{ ...w, bursts, ...(!same && { spanUntold: true as const }) }]
+        : [];
+    });
+  };
+  return {
+    exact: told(Number, Number),
+    printed: told(toRenderSecond, (x) => Math.round(x / 1000)),
+    ways: [ready, down],
+  };
+}
+
+/** What `read` makes of the windows, where it is the same both ways. */
+export function fromWindowsTold<T>(
+  { ways }: Pick<IKillWindowsTold, "ways">,
+  read: (windows: readonly IOffensiveWindow[]) => T,
+): T | undefined {
+  const [first, ...rest] = ways.map(read);
+  return rest.every((x) => JSON.stringify(x) === JSON.stringify(first))
+    ? first
+    : undefined;
 }
 
 /** `computeOffensiveWindows` without the per-round memo (the equality test
@@ -593,6 +690,10 @@ export function computeOffensiveWindowsUncached(
   combat: AtomicArenaCombat,
   exclude?: IKwExcludedApplication,
   defensiveState?: DefensiveState,
+  /** what a button is taken for wherever the action stack does not know */
+  unknownAs?: "ready" | "down",
+  /** …and whether that was asked of any */
+  met?: { unknown: boolean },
 ): IOffensiveWindow[] {
   // An exclusion changes the interval-of-spell view. Its shield presses
   // must be read independently of the factual round's cached coverage.
@@ -1014,8 +1115,10 @@ export function computeOffensiveWindowsUncached(
             .sort((a, b) => a - b),
         );
       }
-      const standing = entry && standingFlips(entry, matchDurationSeconds);
+      const standing =
+        entry && standingFlips(entry, matchDurationSeconds, unknownAs);
       if (standing) {
+        if (met && standing.unknown) met.unknown = true;
         unprovenOf.set(spellId, standing.unproven);
         returnsOf.set(
           spellId,
@@ -1210,8 +1313,10 @@ export function computeOffensiveWindowsUncached(
     // (another button's press, a lock)
     const inHandAllRound = (spellId: string): boolean => {
       const entry = stackOn() && unitCooldownEntry(enemy, combat, spellId);
-      const standing = entry && standingFlips(entry, matchDurationSeconds);
+      const standing =
+        entry && standingFlips(entry, matchDurationSeconds, unknownAs);
       if (!standing) return true;
+      if (met && standing.unknown) met.unknown = true;
       if (!standing.flips.some((f) => !f.available && f.atSeconds < roundEndS))
         return true;
       if (castsBySpell.has(spellId)) return false; // walked with its presses

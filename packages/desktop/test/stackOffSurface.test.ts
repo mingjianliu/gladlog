@@ -159,6 +159,10 @@ const UNCALLED: Readonly<Record<string, readonly string[]>> = {
     "verdictLabel",
     "verifiedComparison",
   ],
+  "asked with the stack on alone (threeWorlds.test.ts)": [
+    "dropsUnknown",
+    "syncReadyCdEntry",
+  ],
   "words a field the surface holds": [
     "backlashSharesDebuffName",
     "burstSaysNoDamage",

@@ -754,6 +754,11 @@ Holy Fire（GH #251，T332）由 `buildAuraIntervalsUncached` 定价：Empyreal 
 | 队友是否在距离和视线内 | `packages/analysis/src/utils/stackReadiness.ts` → `reachReading` | 救人与驱散候选 | D 臂 |
 | 未证实的指控对菜单做什么 | `packages/analysis/src/analysis/accusedButtons.ts` → `applyUnknownPolicy` | 做好的候选菜单 | 只在最后做一次;不递补名额。卡片在指控之外说到别人的按钮(`CandidateEvent.handClaims`:「在转」按 `MAYBE` 核,「被控时能按」按 `PROVEN` 核),未证就撤掉这一句,卡留着 |
 | 证实的「没有可按的」:把每个未知都当在手,仍然成立 | `packages/analysis/src/utils/stackReadiness.ts` → `MAYBE` | 卡片的 `handClaims` | — |
+| 栈答「不知道」的按钮,还说不说 | `packages/analysis/src/utils/stackReadiness.ts` → `untold` | `[RES]`、KILL ATTEMPTS、打断、目标档位 | `drop` 下两张列表都不列(用户裁决 2026-12-31);关栈或 `accuse` 时从不 |
+| ……几个答案里,哪些不管哪一种都在 | `packages/analysis/src/utils/stackReadiness.ts` → `toldAmong` | 控制书签、引导说明 | 同 `toldOf` |
+| 不知道的按钮不管是哪一种,都成立的是什么 | `packages/analysis/src/utils/stackReadiness.ts` → `toldOf` | 驱散与净化行、可解围的控制、「队友可给」、外部减伤的空档、引导说明 | 两种都按字面:全都在手(`MAYBE`)、全都不在(`PROVEN`)。由 `packages/desktop/test/threeWorlds.test.ts` 把关 |
+| 一回合的击杀窗口,讲给读者的那一份 | `packages/analysis/src/utils/offensiveWindows.ts` → `killWindowsTold` | 提示词的窗口行,爆发、破绽、驱散、失误各页,`onTargetPct` | 只讲两种情况下都一样的窗口;「这一刻在不在窗口里」逐份问(`ways`)。候选仍用 `computeOffensiveWindows` 和它的 `defensesDown` |
+| 栈现在怎么设的,给活得比切换久的缓存用 | `packages/analysis/src/utils/stackReadiness.ts` → `stackSetting` | `sourceMemo`、`idMemo` | 关栈时为空 |
 | 敌人的减伤在一回合里何时用掉、何时转好 | `packages/analysis/src/utils/cooldowns.ts` → `standingFlips` | `computeOffensiveWindows` | 易伤窗、窗里的打断和驱散都靠它(`defensesDown`)|
 | 敌人的墙(本回合按过的和从没按过的)各自在不在手 | `packages/analysis/src/utils/killWindowTargetSelection.ts` → `wallsAt` | 击杀档位、burst-into-mitigation | — |
 | 徽章自己的台账说的,行动栈证不证实 | `packages/analysis/src/utils/killWindowTargetSelection.ts` → `trinketReadiness` | burst-into-mitigation | 档位本身仍读徽章的台账(裁决 P-b7)|

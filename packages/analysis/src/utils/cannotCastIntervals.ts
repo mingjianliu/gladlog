@@ -898,8 +898,10 @@ export function spellPressBlockedAt(
   enemyIds: Set<string>,
   units: RoundUnits,
   onSelf: boolean,
+  /** what an unknown control counts as (`stackReadiness.ts`) */
+  say?: Say,
 ): (spellId: string, atMs: number) => boolean {
-  const holding = spellPressBlockingAt(unit, enemyIds, units, onSelf);
+  const holding = spellPressBlockingAt(unit, enemyIds, units, onSelf, say);
   return (spellId, atMs) => holding(spellId, atMs).length > 0;
 }
 
@@ -912,6 +914,8 @@ export function spellPressBlockingAt(
   enemyIds: Set<string>,
   units: RoundUnits,
   onSelf: boolean,
+  /** what an unknown control counts as (`stackReadiness.ts`) */
+  say?: Say,
 ): (spellId: string, atMs: number) => NamedCannotCastInterval[] {
   const memo = new Map<string, NamedCannotCastInterval[]>();
   return (spellId, atMs) => {
@@ -923,6 +927,7 @@ export function spellPressBlockingAt(
         [spellId],
         units,
         onSelf,
+        { say },
       ).filter((iv) => hardCcStopsSpell(iv, spellId));
       memo.set(spellId, ivs);
     }
@@ -2353,6 +2358,7 @@ export function actWindowFor(
     anchorS: number,
     spellIds?: readonly string[],
     onSelf?: boolean,
+    say?: Say,
   ) => ActWindowState | null;
 } {
   let named: NamedCannotCastInterval[];
@@ -2433,7 +2439,7 @@ export function actWindowFor(
         say,
       ) >=
       REACTION_WINDOW_S * 1000,
-    stateIn: (fromS, toS, anchorS, spellIds, onSelf) => {
+    stateIn: (fromS, toS, anchorS, spellIds, onSelf, say) => {
       const fromMs = matchStartMs + fromS * 1000;
       // the gate's own window: cut at death and the round end, so a CC that
       // landed after the round was over is never named (agy review of F-H1)
@@ -2460,10 +2466,11 @@ export function actWindowFor(
       return {
         blocks,
         freeAfterS:
-          freeMsIn(anchorS, toS, spellIds, { onSelf: onSelf === true }) / 1000,
+          freeMsIn(anchorS, toS, spellIds, { onSelf: onSelf === true }, say) /
+          1000,
         freeLongestS:
           longestFreeMsWithin(
-            forSpells(spellIds, { onSelf: onSelf === true }),
+            forSpells(spellIds, { onSelf: onSelf === true }, say),
             matchStartMs + anchorS * 1000,
             endMs(toS),
           ) / 1000,

@@ -433,7 +433,7 @@ export function pressOpportunityDecisions(
       sides: buildRosterSides(units),
       recordsAttackSpell: documentRecordsAttackSpell(units),
     };
-    const covers: IPressOpportunityInput["covers"][number][] = wide.covers.map((c) => ({ ...c }));
+    const covers: IPressOpportunityInput["covers"][number][] = [];
     const notRead: IPressOpportunityInput["notRead"][number][] = wide.reachNotRead.map((n) => ({
       ...n,
       what: "reach" as const,
@@ -616,14 +616,24 @@ export function pressOpportunityDecisions(
         r.targetAtPress = state === "on" ? "blocked" : state === "off" ? "ok" : "unknown";
       }
 
-    const read = pressOpportunities({
-      fromS: wide.fromS,
-      lethalS: sec(lethalMs),
-      externalGcd,
-      covers,
-      notRead,
-      presses: rows,
-    });
+    const [read, elsewise] = [wide.covers, wide.coversElse].map(
+      (gate) =>
+        gate &&
+        pressOpportunities({
+          fromS: wide.fromS,
+          lethalS: sec(lethalMs),
+          externalGcd,
+          covers: [...gate, ...covers],
+          notRead,
+          presses: rows,
+        }),
+    ) as [ReturnType<typeof pressOpportunities>, ReturnType<typeof pressOpportunities>?];
+    if (elsewise) {
+      const inBoth = <T,>(xs: T[], ys: T[]) =>
+        xs.filter((x) => ys.some((y) => JSON.stringify(x) === JSON.stringify(y)));
+      read.segments = inBoth(read.segments, elsewise.segments);
+      read.exchanges = inBoth(read.exchanges, elsewise.exchanges);
+    }
     if (!read.segments.length) continue;
 
     // --- HP beside each stretch and press

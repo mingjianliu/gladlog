@@ -79,8 +79,9 @@ import {
   isInstantCast,
   isSilenceableCast,
 } from "../utils/spellMechanics";
-import { DMG_SPIKE_THRESHOLD } from "./timelineHelpers";
+import { type Say, toldAmong } from "../utils/stackReadiness";
 import { roomFor } from "../utils/wholeLists";
+import { DMG_SPIKE_THRESHOLD } from "./timelineHelpers";
 
 /** A bookmark needs at least this many consecutive passing whole seconds. */
 export const CC_USE_MIN_S = 5;
@@ -452,13 +453,20 @@ export function ccUseSummary(params: {
           t >= fromS && t <= toS && !!c.spellId && isSilenceableCast(c.spellId)
         );
       });
-    const scan = (target: ICombatUnit, fromS: number, toS: number) => {
+    const scan = (target: ICombatUnit, fromS: number, toS: number) =>
+      toldAmong((say) => usableRuns(target, fromS, toS, say));
+    const usableRuns = (
+      target: ICombatUnit,
+      fromS: number,
+      toS: number,
+      say: Say,
+    ) => {
       if (isDisarm && !isMeleeSpec(target.spec)) return [];
       if (isSilence && !castsSilenceable(target, fromS, toS)) return [];
       const secs: number[] = [];
       const facts = new Map<number, { dist: number; dr: string }>();
       for (let s = Math.ceil(fromS); s <= Math.floor(toS); s++) {
-        const st = sampler.stateAt(target, s);
+        const st = sampler.stateAt(target, s, say);
         // Full DR only: "n/a" (no category) is unresolved, not "no DR".
         if (!st.ok || st.dr !== "Full") continue;
         secs.push(s);

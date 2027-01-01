@@ -21,6 +21,7 @@ import {
 } from "../../utils/dispelAnalysis";
 import { isRiderDispel } from "../../utils/dispelKind";
 import { fmtTime } from "../../utils/renderGrid";
+import { toldOf } from "../../utils/stackReadiness";
 import { dispelActorLabel } from "../timelineHelpers";
 import type { TimelineCtx } from "./ctx";
 
@@ -59,11 +60,19 @@ export function emitCleanseEntries(
     // reading (`canRemoveAtWindow`, pipeline T664: 7397c44e r4 2:04, a
     // Shadow owner whose Mass Dispel was spent)
     if (
-      !canRemoveAtWindow(owner, miss, {
-        matchStartMs,
-        units: ctx.allUnits,
-        roundEndAtMs: ctx.roundEndAtMs,
-      })
+      miss.untold ||
+      !toldOf((say) =>
+        canRemoveAtWindow(
+          owner,
+          miss,
+          {
+            matchStartMs,
+            units: ctx.allUnits,
+            roundEndAtMs: ctx.roundEndAtMs,
+          },
+          say,
+        ),
+      )
     )
       continue;
     // postCcDamage is the first POST_CC_PRESSURE_WINDOW_S after the debuff

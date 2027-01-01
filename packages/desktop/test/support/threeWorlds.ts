@@ -191,8 +191,26 @@ export function worldViolations(
         ...statement(k),
       });
   }
+  // A row that only heads others goes with the last of them: one that is not
+  // there, and that the two worlds have nothing under in common.
+  const under = (about: string) =>
+    [...r!.said.keys()].filter((k) => statement(k).about.startsWith(`${about} › `));
+  const headsNothing = new Map<string, boolean>();
+  const emptied = ({ entry, about }: { entry: string; about: string }) => {
+    const key = `${entry}|${about}`;
+    if (!headsNothing.has(key)) {
+      const rows = under(about).filter((k) => statement(k).entry === entry);
+      headsNothing.set(
+        key,
+        rows.length > 0 &&
+          !rows.some((k) => d!.said.has(k)) &&
+          ![...u!.said.keys()].some((k) => statement(k).entry === entry && statement(k).about === about),
+      );
+    }
+    return headsNothing.get(key)!;
+  };
   for (const [k, n] of r!.said)
-    if (of(u!.said, k) < Math.min(n, of(d!.said, k)))
+    if (of(u!.said, k) < Math.min(n, of(d!.said, k)) && !emptied(statement(k)))
       violations.push({ what: "missing", ...statement(k) });
   return { violations, used: u!.used, compared: u!.said.size };
 }

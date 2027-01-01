@@ -1948,7 +1948,7 @@ export interface IWindowTargetingAudit {
  */
 export function auditWindowTargeting(
   player: ICombatUnit,
-  windows: IOffensiveWindow[],
+  windows: readonly IOffensiveWindow[],
   enemies: ICombatUnit[],
   combat: AtomicArenaCombat,
 ): IWindowTargetingAudit[] {

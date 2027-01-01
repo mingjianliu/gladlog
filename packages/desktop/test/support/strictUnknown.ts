@@ -61,10 +61,6 @@ export const EXCEPTIONS: Readonly<Record<string, string>> = {};
 const LESS: Readonly<Record<string, (was: unknown, now: unknown) => boolean>> = {
   // how long one of them was free to press: fewer buttons, no longer
   ownerSelfRemovalFreeS: (was, now) => Number(now) <= Number(was),
-  // withheld for a gap-closer nobody can say was up: withheld all the same
-  outRangeable: (was, now) =>
-    /^withhold \(.+ ready\b/.test(String(was)) &&
-    now === "withhold (a gap-closer of theirs may have been ready)",
 };
 
 const entryOf = (key: string) => key.replace(/\.(Player-[^.]+|\d+)/g, "");

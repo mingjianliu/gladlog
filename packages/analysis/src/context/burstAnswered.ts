@@ -51,6 +51,7 @@ import {
   renderedCcSpan,
 } from "../utils/ccTrinketAnalysis";
 import { fmtTime } from "../utils/renderGrid";
+import { dropsUnknown } from "../utils/stackReadiness";
 import { roomFor } from "../utils/wholeLists";
 
 export const BURST_ANSWERED_TAG = "[BURST ANSWERED]";
@@ -524,10 +525,15 @@ function controlTargetClause(
   return ` on ${parts.join(" and ")}`;
 }
 
+/** Somebody could have answered, whichever way the buttons nothing is said of
+ * were (`untold`). */
+const feasibleTold = (p: BurstWindowDecisionPoint): boolean =>
+  dropsUnknown() && p.heldBy ? p.heldBy.some((h) => h.proven) : p.feasible;
+
 /** The door of a credit line apart from who is credited. */
 function isCreditableWindow(p: BurstWindowDecisionPoint): boolean {
   return (
-    p.feasible &&
+    feasibleTold(p) &&
     p.responded &&
     p.pressured !== null &&
     p.pressured.minHpPct !== null &&

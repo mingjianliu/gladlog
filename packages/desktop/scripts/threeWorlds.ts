@@ -197,7 +197,7 @@ for (const arg of args) {
                 { full: true, asked },
               );
         };
-        const [ready, down, left] = [await say("ready", "accuse"), await say("down", "accuse"), await say("unknown", "drop")];
+        const [ready, down, left] = [await say("ready", "drop"), await say("down", "drop"), await say("unknown", "drop")];
         const got = worldViolations(ready, down, left, leaveOn);
         const held = uncutAgrees(ready, down, left);
         cut.cut += held.cut;

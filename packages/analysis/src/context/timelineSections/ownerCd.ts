@@ -63,6 +63,7 @@ import { PET_PRESS_NOTE } from "../../utils/petPressedSaves";
 import { fmtTime, fmtWholeSeconds } from "../../utils/renderGrid";
 import { buildRosterSides } from "../../utils/rosterSide";
 import { isPastRoundEnd } from "../../utils/roundEnd";
+import { sayingHeld } from "../../utils/stackReadiness";
 import { unitUnderFireAt } from "../../utils/threatAssessment";
 import { isDeadAt } from "../../utils/unitDeath";
 import {
@@ -560,12 +561,14 @@ export function emitOwnerCdEntries(
               enemySourceIds(enemies ?? [], _allUnits),
               _allUnits,
               false,
+              sayingHeld(),
             ))
           : (ownerPressBlockedOnSelf ??= spellPressBlockedAt(
               owner,
               enemySourceIds(enemies ?? [], _allUnits),
               _allUnits,
               true,
+              sayingHeld(),
             ));
         // N9: Divine Protection can mitigate damage, but cannot replace the
         // break credited to this exact Divine Shield press on [CC ON TEAM].
@@ -738,13 +741,16 @@ export function emitOwnerCdEntries(
               : `${s.spellName}/${s.spec}`;
           const upKicks = states.filter(isInterruptUsable);
           const ccdKicks = states.filter(
-            (s) => s.cdRemainingSeconds === 0 && s.ccd,
+            (s) => s.cdRemainingSeconds === 0 && s.ccd && !s.untold,
           );
+          const open = states.filter((s) => s.untold);
           if (upKicks.length > 0) {
             interruptNote = ` | enemy interrupts UP: ${upKicks.map(kickLabel).join(", ")}`;
+          } else if (open.some((s) => !s.ccd)) {
+            // whether one was up is not told: neither "UP" nor "none"
           } else if (ccdKicks.length > 0) {
             interruptNote = ` | no enemy interrupt usable (CC'd: ${ccdKicks.map(kickLabel).join(", ")})`;
-          } else if (states.length > 0) {
+          } else if (states.length > 0 && !open.length) {
             interruptNote = " | no enemy interrupt available (all on CD)";
           }
         }

@@ -107,7 +107,7 @@ import {
   buildOffensiveWasteSummary,
   formatOffensiveWasteForContext,
 } from "../utils/offensiveWasteAnalysis";
-import { computeOffensiveWindowsUncached } from "../utils/offensiveWindows";
+import { killWindowsTold, wholeSpans } from "../utils/offensiveWindows";
 import {
   extractHitNobodyControlPresses,
   extractOffListPresses,
@@ -405,11 +405,10 @@ export function buildMatchContext(
       })
     : [];
   const defensiveState = options.defensiveState ?? createRoundDefense();
-  const offensiveWindows = computeOffensiveWindowsUncached(
+  const killWindows = killWindowsTold(
     enemies,
     friends,
     combat,
-    undefined,
     defensiveState,
   );
   // Pets/guardians on both sides (ownerId ∈ the matching players): both the CC
@@ -556,7 +555,7 @@ export function buildMatchContext(
   // Signal 3: escalate missed purges that fell inside a friendly kill window
   annotateMissedPurgesWithKillWindows(
     dispelSummary.missedPurgeWindows,
-    offensiveWindows,
+    ...killWindows.ways,
   );
 
   // Healer offense V1 (slack-gated facts) — healer log owners only
@@ -587,12 +586,13 @@ export function buildMatchContext(
         owner,
         friends as ICombatUnit[],
         enemies as ICombatUnit[],
-        offensiveWindows,
+        killWindows.printed,
         enemyCDTimeline,
         enemyHealerCCSummary?.ccInstances ?? [],
         ownerPurgeTimes,
         enemyHealerCCSummary?.drHistoryOnly ?? [],
         enemyHealerCCSummary,
+        killWindows.ways.flat(),
       )
     : null;
 
@@ -652,7 +652,7 @@ export function buildMatchContext(
     isHealer: healer,
     ownerIsMelee: isMeleeSpec(owner.spec),
     friends: friends as ICombatUnit[],
-    offensiveWindows,
+    offensiveWindows: wholeSpans(killWindows.printed),
     friendCCSummaries: ccTrinketSummaries,
     enemyCCSummaries,
     healerExposures,
@@ -813,7 +813,7 @@ export function buildMatchContext(
       ownerBurstLedger,
       auditWindowTargeting(
         owner as ICombatUnit,
-        offensiveWindows,
+        wholeSpans(killWindows.printed),
         enemies as ICombatUnit[],
         combat,
       ),
@@ -860,7 +860,7 @@ export function buildMatchContext(
     // SAME gate-facts computer (killWindowFacts.ts), without the healer-only
     // owner-CC/slack fields. Same [VULNERABLE] accountability gate.
     const kwLines = buildDpsKillWindowLines(
-      offensiveWindows,
+      killWindows.printed,
       enemies as ICombatUnit[],
       createKillWindowFactsComputer(
         combat,

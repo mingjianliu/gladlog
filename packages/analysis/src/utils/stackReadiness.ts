@@ -81,8 +81,12 @@ export function stackOn(): boolean {
 
 // A kept reading was made with the switches one way, on one binding.
 registerMemoInput("ACTION_STACK_FLAGS", () =>
-  stackOn() ? `${JSON.stringify(ACTION_STACK_FLAGS)}|${bindings}` : "",
+  stackOn() ? `${stackSetting()}|${bindings}` : "",
 );
+/** How the stack is set, for a cache that outlives a switch: its switches and
+ * which provider answers. Empty with the stack off. */
+export const stackSetting = (): string =>
+  stackOn() ? `${JSON.stringify(ACTION_STACK_FLAGS)}|${providers}` : "";
 
 /** A reader's question answered: no yes or no by itself. */
 export interface Readiness {
@@ -137,6 +141,27 @@ export const dropsUnknown = (): boolean =>
  * of a button (a card's go through `accusedButtons.ts`). */
 export const untold = (r: Readiness | undefined): boolean =>
   r?.said === "unknown" && dropsUnknown();
+
+/** What `read` answers whichever way the unknown buttons were: undefined
+ * where it is one thing with them in hand and another with them gone. */
+export function toldOf<T>(read: (say: Say) => T): T | undefined {
+  if (!dropsUnknown()) return read(STANDING);
+  const had = read(MAYBE);
+  return same(had, read(PROVEN)) ? had : undefined;
+}
+
+/** …and of the several things it answers, the ones that are there either way. */
+export function toldAmong<T>(read: (say: Say) => T[]): T[] {
+  if (!dropsUnknown()) return read(STANDING);
+  const gone = read(PROVEN);
+  return gone.length ? read(MAYBE).filter((x) => gone.some((y) => same(x, y))) : [];
+}
+/** For a line that says a button was in hand: one nothing is said of
+ * (`untold`) was not shown to be. */
+export const sayingHeld = (): Say => (dropsUnknown() ? PROVEN : STANDING);
+
+const same = (a: unknown, b: unknown): boolean =>
+  a === b || JSON.stringify(a) === JSON.stringify(b);
 
 /** Ready by both readings. */
 export const both = (a: Readiness, b: Readiness): Readiness => {
@@ -910,7 +935,10 @@ export interface StackProvider {
   ): StackAnswer | undefined;
 }
 let provider: StackProvider | undefined;
+/** Moves with every provider registered in another's place. */
+let providers = 0;
 export function registerStackProvider(p: StackProvider): void {
+  if (p !== provider) providers++;
   provider = p;
 }
 export function stackProvider(): StackProvider {

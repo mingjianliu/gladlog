@@ -194,6 +194,7 @@ import {
 } from "./sanctuaryRemovals";
 import { selfCastRedirectIsNoSave } from "./selfDefensiveMechanism";
 import { offensiveEffectCdId } from "./spellDanger";
+import { type Say, STANDING, toldOf } from "./stackReadiness";
 import { hasPressablePvpTrinket } from "./trinketType";
 
 // The defensive sets live in enemyDefensives.ts since GH #97 (2026-09-15):
@@ -349,6 +350,9 @@ export interface IKillAttempt {
    * normal state — every trinket is up — and therefore not a targeting
    * question (user ruling 2026-09-22). */
   softerTarget?: IKillAttemptSofterTarget;
+  /** turns on a button nothing is said of (`untold`): `who` it was, or
+   * `whether` anybody — neither a name nor "no softer target" is printed */
+  softerUntold?: "who" | "whether";
   /** DR level of the opening stun (Full = the chain started clean).
    * Absent for burst-anchored attempts (no stun to grade). */
   openingDrLevel?: DRLevel;
@@ -639,11 +643,13 @@ export function softerTargetAt(
    * it without breaking its own control. Absent ⇒ nobody is skipped. */
   inOurBreakableCc?: (e: ICombatUnit, atMs: number) => boolean,
   defensiveState?: DefensiveState,
+  /** what an unknown counts as (`stackReadiness.ts`) */
+  say: Say = STANDING,
 ): IKillAttemptSofterTarget | null {
   const matchStartMs = combat.startTime;
   const atMs = matchStartMs + atSeconds * 1000;
   const targetRank =
-    TIER_RANK[killOpportunityAt(target, atSeconds, combat).tier];
+    TIER_RANK[killOpportunityAt(target, atSeconds, combat, say).tier!];
   let best: IKillAttemptSofterTarget | null = null;
   let bestRank = targetRank;
   let bestHp = Infinity;
@@ -663,8 +669,8 @@ export function softerTargetAt(
       )
     )
       continue;
-    const opp = killOpportunityAt(e, atSeconds, combat);
-    if (opp.tier === "locked") continue;
+    const opp = killOpportunityAt(e, atSeconds, combat, say);
+    if (!opp.tier || opp.tier === "locked") continue;
     const rank = TIER_RANK[opp.tier];
     if (rank >= targetRank) continue; // not strictly softer than the target
     if (best !== null && rank > bestRank) continue;
@@ -684,15 +690,27 @@ function softerField(
   combat: IArenaMatch | IShuffleRound,
   inOurBreakableCc: (e: ICombatUnit, atMs: number) => boolean,
   defensiveState: DefensiveState,
-): { softerTarget?: IKillAttemptSofterTarget } {
-  const softer = softerTargetAt(
-    target,
-    enemies,
-    atSeconds,
-    combat,
-    inOurBreakableCc,
-    defensiveState,
-  );
+): Pick<IKillAttempt, "softerTarget" | "softerUntold"> {
+  const read = (say: Say) => ({
+    of: softerTargetAt(
+      target,
+      enemies,
+      atSeconds,
+      combat,
+      inOurBreakableCc,
+      defensiveState,
+      say,
+    ),
+  });
+  const told = toldOf(read);
+  if (!told)
+    return {
+      softerUntold:
+        toldOf((say) => read(say).of !== null) === undefined
+          ? "whether"
+          : "who",
+    };
+  const softer = told.of;
   return softer ? { softerTarget: softer } : {};
 }
 
@@ -2960,9 +2978,12 @@ export function formatKillAttemptsForContext(
   let withSofter = 0;
   let onPrime = 0;
   let burstAnchored = 0;
+  // a count over the attempts needs every one of them told
+  const tiersTold = attempts.every((a) => a.opportunity.tier);
+  const softerTold = attempts.every((a) => a.softerUntold !== "whether");
   for (const a of attempts) {
     if (a.killed) kills++;
-    if (a.softerTarget) withSofter++;
+    if (a.softerTarget || a.softerUntold === "who") withSofter++;
     if (a.opportunity.tier === "prime") onPrime++;
     if (a.anchor === "burst") burstAnchored++;
     const softer = a.softerTarget
@@ -2971,7 +2992,9 @@ export function formatKillAttemptsForContext(
             ? "PRIME"
             : `gated, ${a.softerTarget.wallsInHand.join("/")} in hand`
         }`
-      : "no softer target";
+      : a.softerUntold
+        ? undefined
+        : "no softer target";
     const failure = failureOf.get(a);
     // R08 (c): what the FAILED clause marks `[up since m:ss]`, restated where
     // the tier is — after the tier's own facts, before the softer target.
@@ -2979,20 +3002,25 @@ export function formatKillAttemptsForContext(
     const up = (failure?.alreadyUp ?? []).map((u) =>
       killAttemptAlreadyUpFact(u.name, fmtTime(u.sinceSeconds)),
     );
-    const opp =
-      a.opportunity.tier === "prime"
+    const clause = (...facts: (string | undefined)[]) => {
+      const said = facts.filter((f) => f !== undefined);
+      return said.length ? ` (${said.join("; ")})` : "";
+    };
+    const opp = !a.opportunity.tier
+      ? up.join("; ")
+      : a.opportunity.tier === "prime"
         ? `PRIME (${["no trinket, no 20-99% wall in hand", ...(a.readyTrinketRacial ? [killAttemptRacialReadyFact(a.readyTrinketRacial)] : []), ...up].join("; ")})`
         : a.opportunity.tier === "gated"
-          ? `gated (${[`${a.opportunity.wallsInHand.join("/")} in hand`, ...up, softer].join("; ")})`
+          ? `gated${clause(`${a.opportunity.wallsInHand.join("/")} in hand`, ...up, softer)}`
           : a.noPressableTrinket
-            ? `${NO_PRESSABLE_TRINKET_WORDS} (${[...up, softer].join("; ")})`
+            ? `${NO_PRESSABLE_TRINKET_WORDS}${clause(...up, softer)}`
             : a.trinketRacialLockUntilSeconds === undefined
               ? a.trinketHiddenPressBackSeconds === undefined
                 ? a.trinketHiddenPressUncertain
-                  ? `${TRINKET_HIDDEN_PRESS_WORDS} (${[...up, softer].join("; ")})`
-                  : `trinket up (${[...up, softer].join("; ")})`
-                : `${TRINKET_HIDDEN_PRESS_WORDS} (${[`back ${fmtTime(cdWholeSecond(a.trinketHiddenPressBackSeconds))}`, ...up, softer].join("; ")})`
-              : `${TRINKET_RACIAL_LOCK_WORDS} (${[`back ${fmtTime(cdWholeSecond(a.trinketRacialLockUntilSeconds))}`, ...up, softer].join("; ")})`;
+                  ? `${TRINKET_HIDDEN_PRESS_WORDS}${clause(...up, softer)}`
+                  : `trinket up${clause(...up, softer)}`
+                : `${TRINKET_HIDDEN_PRESS_WORDS}${clause(`back ${fmtTime(cdWholeSecond(a.trinketHiddenPressBackSeconds))}`, ...up, softer)}`
+              : `${TRINKET_RACIAL_LOCK_WORDS}${clause(`back ${fmtTime(cdWholeSecond(a.trinketRacialLockUntilSeconds))}`, ...up, softer)}`;
     const outcome = failure ? `FAILED: ${failure.text}` : "KILL";
     const opener =
       a.anchor === "stun"
@@ -3003,11 +3031,11 @@ export function formatKillAttemptsForContext(
       ? ` | ${killAttemptOwnControlClause(a.ownImmuneControl)}`
       : "";
     lines.push(
-      `  [${fmtTime(a.fromSeconds)}–${fmtTime(a.toSeconds)}] on ${a.targetName} — ${opener} | opportunity: ${opp} | team focus ${a.teamOnTargetPct}% (${(a.teamDamageToTargetInBracket / 1e6).toFixed(2)}M on target inside it, ${(a.teamDamageToTarget / 1e6).toFixed(2)}M incl. the ${KILL_CREDIT_SLACK_S} s after) | ${outcome}${ownControl}`,
+      `  [${fmtTime(a.fromSeconds)}–${fmtTime(a.toSeconds)}] on ${a.targetName} — ${opener}${opp && ` | opportunity: ${opp}`} | team focus ${a.teamOnTargetPct}% (${(a.teamDamageToTargetInBracket / 1e6).toFixed(2)}M on target inside it, ${(a.teamDamageToTarget / 1e6).toFixed(2)}M incl. the ${KILL_CREDIT_SLACK_S} s after) | ${outcome}${ownControl}`,
     );
   }
   lines.push(
-    `  Summary: ${attempts.length} attempts (${attempts.length - burstAnchored} stun-anchored, ${burstAnchored} burst-anchored; ${onPrime} on PRIME targets), ${kills} kill${kills === 1 ? "" : "s"} inside an attempt; ${withSofter} opened while a softer target existed.` +
+    `  Summary: ${attempts.length} attempts (${attempts.length - burstAnchored} stun-anchored, ${burstAnchored} burst-anchored${tiersTold ? `; ${onPrime} on PRIME targets` : ""}), ${kills} kill${kills === 1 ? "" : "s"} inside an attempt${softerTold ? `; ${withSofter} opened while a softer target existed` : ""}.` +
       (() => {
         if (!enemyDeathSeconds || enemyDeathSeconds.length <= kills) return "";
         // death-kill F-K1: a death some attempt credits as its kill (in that

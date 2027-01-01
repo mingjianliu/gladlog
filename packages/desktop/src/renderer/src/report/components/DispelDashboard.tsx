@@ -182,14 +182,19 @@ export function DispelDashboard({
                 <UnitName name={s.targetName} />
               </span>
               <span className="rpt-stats-dim">
-                {t("report.dispelCard.counts", {
-                  cleansed: s.cleanseCount,
-                  missed: s.missedCount,
-                })}
+                {s.missedCount === undefined
+                  ? t("report.dispelCard.cleansed", {
+                      cleansed: s.cleanseCount,
+                    })
+                  : t("report.dispelCard.counts", {
+                      cleansed: s.cleanseCount,
+                      missed: s.missedCount,
+                    })}
                 {s.brokenCount > 0
                   ? t("report.dispelCard.broken", { n: s.brokenCount })
                   : ""}
-                {s.cleanseCount + s.missedCount > 0
+                {s.cleanseRate !== undefined &&
+                s.cleanseCount + (s.missedCount ?? 0) > 0
                   ? t("report.dispelCard.rate", {
                       pct: Math.round(s.cleanseRate * 100),
                     })

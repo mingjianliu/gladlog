@@ -555,6 +555,7 @@ export function buildDpsKillWindowLines(
     targetSpec: string;
     fromSeconds: number;
     toSeconds: number;
+    spanUntold?: true;
     friendlyDamageInWindow: number;
     friendlyAbsorbedInWindow: number;
     bursts: Array<{
@@ -575,7 +576,7 @@ export function buildDpsKillWindowLines(
       for (const b of w.bursts) {
         const f = computer.facts(target, b.fromSeconds, b.toSeconds);
         lines.push(
-          `  [KILL WINDOW] ${fmtTime(b.fromSeconds)}–${fmtTime(b.toSeconds)} on ${w.targetSpec} (${w.targetName}): ${teamBurstClause(b.damage, b.absorbed)} (defenseless ${fmtTime(w.fromSeconds)}–${fmtTime(w.toSeconds)}); ${killWindowFactsSuffix(f)}.`,
+          `  [KILL WINDOW] ${fmtTime(b.fromSeconds)}–${fmtTime(b.toSeconds)} on ${w.targetSpec} (${w.targetName}): ${teamBurstClause(b.damage, b.absorbed)}${w.spanUntold ? "" : ` (defenseless ${fmtTime(w.fromSeconds)}–${fmtTime(w.toSeconds)})`}; ${killWindowFactsSuffix(f)}.`,
         );
       }
     } else {

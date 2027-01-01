@@ -49,12 +49,6 @@ const OF_THE_FIRST_THREE: ReadonlySet<string> = new Set([
   "rangeEvidence",
 ]);
 
-/** `kick-eaten`, withheld for a gap-closer nobody can say was up: no advice,
- * and nothing said of any button. It holds whether the world advises it or
- * withholds it for a reason of its own. A gap-closer by name does not: that is
- * held to the world like any other word. */
-const UNSURE_OF_REACH = "withhold (a gap-closer of theirs may have been ready)";
-
 export interface WorldViolation extends Violation {
   world: "ready" | "down";
 }
@@ -226,7 +220,6 @@ export function worldViolations(
             (FEWER[v.field] ?? onlyCut)(was, now))
         )
           return [];
-        if (v.field === "outRangeable" && now === UNSURE_OF_REACH) return [];
         if (
           (v.field === ".decisionNotes" || v.field === ".decisionEvidence") &&
           fewerNotes(v.was, v.now)

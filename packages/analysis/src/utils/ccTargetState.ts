@@ -437,12 +437,22 @@ export function ccSamplerFor(params: {
   // only when it locks the control's school, a silence only when DB2 lets it
   // stop the control, a disarm only when the control needs a weapon (Kidney
   // Shot, Gouge, Storm Bolt …) — the named-spell reading
-  const cannot = cannotCastIntervalsForSpells(
-    owner,
-    new Set(params.enemyIds),
-    [cd.spellId],
-    Object.values(combat.units ?? {}),
-  );
+  const cannotOf = new Map<Say, Interval[]>();
+  const cannot = (say: Say): Interval[] => {
+    let ivs = cannotOf.get(say);
+    if (!ivs) {
+      ivs = cannotCastIntervalsForSpells(
+        owner,
+        new Set(params.enemyIds),
+        [cd.spellId],
+        Object.values(combat.units ?? {}),
+        undefined,
+        say,
+      );
+      cannotOf.set(say, ivs);
+    }
+    return ivs;
+  };
   // the one casting-lock predicate (Unrelenting Onslaught lets a holder
   // Storm Bolt inside Bladestorm)
   const locks: Interval[] = castingLockIntervalsOf(owner, combat, cd.spellId);
@@ -580,7 +590,7 @@ export function ccSamplerFor(params: {
       // instant, so an event at 14.8 s shows under 0:14 and the second 14
       // cannot be claimed free of it.
       if (castSeconds.has(s)) return { ok: false, reason: "not-ready" };
-      if (overlapsMs(cannot, ms)) return { ok: false, reason: "owner-cc" };
+      if (overlapsMs(cannot(say), ms)) return { ok: false, reason: "owner-cc" };
       if (overlapsMs(locks, ms)) return { ok: false, reason: "owner-locked" };
       const f = factsOf(target);
       if (s >= f.death) return { ok: false, reason: "target-dead" };

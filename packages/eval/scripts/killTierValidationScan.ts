@@ -137,6 +137,7 @@ for (const f of files) {
           if (cc.drInfo?.category !== "Stun") continue;
           if (cc.drInfo.level !== "Full" && cc.drInfo.level !== "50%") continue;
           const opp = killOpportunityAt(victim, cc.atSeconds, legacy);
+          if (!opp.tier) continue; // a button not told: no tier to validate
           const atMs = legacy.startTime + cc.atSeconds * 1000;
           const died = victim.deathRecords.some(
             (d) =>

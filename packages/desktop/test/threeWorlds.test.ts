@@ -14,6 +14,7 @@ import { readdirSync, readFileSync } from "fs";
 import { join } from "path";
 
 import { productSurface, storedRounds, type Surface } from "./support/productSurface";
+import type { Norm } from "./support/readerStatements";
 import {
   inWorld,
   notInFull,
@@ -198,6 +199,49 @@ describe("放回去就要报:手写的菜单", () => {
     expect(said([bare], [tried], [bare])).toBe("");
     expect(said([bare], [tried], [tried])).toContain("otherAttempts ∋ Ice Barrier ×2");
   });
+  it("只剩标题的一行可以跟着它下面的最后一行走;底下还有两边都说的,就不许", () => {
+    const rows = (...of: [number, number][]): Surface => ({
+      bursts: { players: of.length ? [{ name: "A", classId: 2, targeting: of.map(([from, to]) => ({ windowFromSeconds: from, windowToSeconds: to, onTargetPct: 3 })) }] : [] },
+    });
+    const missing = (r: Surface, d: Surface, u: Surface) => worldViolations(r, d, u).violations.map((v) => v.what);
+    expect(missing(rows([41, 50]), rows([41, 74]), rows())).toEqual([]);
+    expect(missing(rows([41, 50], [80, 90]), rows([41, 74], [80, 90]), rows()).length).toBeGreaterThan(0);
+    expect(missing(rows([41, 50], [80, 90]), rows([41, 74], [80, 90]), rows([80, 90]))).toEqual([]);
+    // the window told with an end neither world has
+    expect(missing(rows([41, 50]), rows([41, 74]), rows([41, 60]))).toContain("in neither");
+  });
+  describe("一行讲的是哪个窗口,连起止一起认", () => {
+    const window = (to: number, more: object = {}) => ({ windowFromSeconds: 41, windowToSeconds: to, ...more });
+    const pageOf = (windows: object[], mistakes: object[] = []): Surface => ({
+      bursts: { players: [{ name: "A", kicks: [{ tS: 3, result: "landed" }], targeting: windows }] },
+      "mistakes.zh": mistakes,
+    });
+    const what = (r: Surface, d: Surface, u: Surface, leaveOn?: ReadonlySet<Norm>) =>
+      worldViolations(r, d, u, leaveOn).violations.map((v) => `${v.what} ${v.says}`);
+    it("起止在两个世界里一样,只是别的字段不明:整行消失算多撤", () => {
+      const got = what(
+        pageOf([window(50, { onTargetPct: 3, damage: 10 })]),
+        pageOf([window(50, { onTargetPct: 3, damage: 20 })]),
+        pageOf([]),
+      );
+      expect(got).toContain("missing onTargetPct: 3");
+      expect(got.join()).not.toContain("damage");
+    });
+    it("起点相同、终点不同:整行撤;留着一行却不给终点,是两边都没说过的", () => {
+      const [r, d] = [pageOf([window(50, { onTargetPct: 3 })]), pageOf([window(74, { onTargetPct: 3 })])];
+      expect(what(r, d, pageOf([]))).toEqual([]);
+      expect(what(r, d, pageOf([{ windowFromSeconds: 41, onTargetPct: 3 }]))).toContain("in neither onTargetPct: 3");
+      expect(what(r, d, pageOf([window(60, { onTargetPct: 3 })]))).toContain("in neither windowToSeconds: 60");
+      // the norm left on: the row is asked for again
+      expect(what(r, d, pageOf([]), new Set<Norm>(["row-identity"]))).toContain("missing onTargetPct: 3");
+    });
+    it("窗口长短不明,窗口里那次漏驱散两边都成立:跟着没了要报(9af1eba3 r5)", () => {
+      const purge = { type: "missed-purge-kill-window", tS: 79.056, unitName: "R", label: "击杀窗口内漏 purge" };
+      const [r, d] = [pageOf([window(85)], [purge]), pageOf([window(99)], [purge])];
+      expect(what(r, d, pageOf([], [purge]))).toEqual([]);
+      expect(what(r, d, pageOf([]))).toContain("missing label: 击杀窗口内漏 purge");
+    });
+  });
   it("说明重复一遍、多一个字段、少一个字段,都报", () => {
     const a = card("cc-avoidable", 5, { avoidableWith: "Deep Breath" });
     expect(said([a], [a], [a, a])).toContain("in neither");
@@ -225,10 +269,47 @@ it("不强制:只换栈真不知道的,知道的一概照答", () => {
 });
 
 it("开着的页面和重新打开的页面,换了策略就要重算", async () => {
-  // (known to be stale on this tree: see the list of what is to be mended)
-  const stale = await staleAfterSwitch(source, rawText, undefined, () => forced("unknown"));
-  expect(stale.some((s) => s.startsWith("left open › candidates"))).toBe(true);
+  expect(await staleAfterSwitch(source, rawText, undefined, () => forced("unknown"))).toEqual([]);
 }, 60_000);
+
+describe("手写的回合,栈对所有按钮都答不知道", () => {
+  const ROUNDS = {
+    "the shaman dies": rawText,
+    "the paladin dies": writtenRound(AFTER_1215, "paladin"),
+    "a Havoc": writtenRound(AFTER_1215, "shaman", "havoc"),
+  };
+  const violationsOf = async (raw: string, question: string) => {
+    const { source: stored } = storedRounds(raw)[0]!;
+    const in_ = async (world: World) => {
+      const undo = [setActionStack("D", { unknown: "drop" }), readWholeLists()];
+      registerStackProvider(inWorld(real, world, (q) => q === question));
+      try {
+        return await productSurface(
+          { ...structuredClone(stored), id: `${stored.id}~${n++}` },
+          { rawText: raw, menus: true, want: (e) => !/^(inspector|actionReview|cold)/.test(e) },
+        );
+      } finally {
+        registerStackProvider(real);
+        for (const back of undo.reverse()) back();
+      }
+    };
+    return worldViolations(await in_("ready"), await in_("down"), await in_("unknown")).violations;
+  };
+  it.each(Object.entries(ROUNDS))("冷却:只说两个世界都说的,也不漏:%s", async (_, raw) => {
+    expect((await violationsOf(raw, "cooldown")).map(line)).toEqual([]);
+  }, 60_000);
+  it.each(Object.entries(ROUNDS))("控制:不多说一句:%s", async (_, raw) => {
+    // (an option nobody can tell was free to press is left out whole, though
+    // both worlds list it — each with its own word on that; and how many HP
+    // samples fill a pack is of the room the rest of it leaves)
+    const got = await violationsOf(raw, "control");
+    expect(
+      got
+        .filter((v) => v.what !== "missing" && !/HP (?:轨迹|trajectory)$/.test(v.says))
+        .map(line),
+    ).toEqual([]);
+  }, 60_000);
+});
 
 it("demote 没有给读者看的说法,产品和这把尺子都不许开它", () => {
   const src = new URL("../../", import.meta.url).pathname;

@@ -29,6 +29,8 @@ export interface ExternalStretch {
   deathT: number;
   fromS: number;
   toS: number;
+  /** its bounds are not told (`untold`), nor the fact they are behind */
+  untold?: true;
   /** the owner's last use of the external before the death, on the ledger */
   lastUseS?: number;
   /** that use has no cast row: `lastUseS` is the latest it can have been */
@@ -45,6 +47,9 @@ export interface ExternalStretch {
       toS: number;
       reason: "blocked" | "cost" | "reach" | "cooldown";
     }>;
+    /** …with the buttons nothing is said of (`untold`) the other way: a
+     * stretch is listed where both give the same */
+    coversElse?: NonNullable<ExternalStretch["wide"]>["covers"];
     /** the external's reach, or `null` with none on record */
     reachYd: number | null;
     /** where no distance could be read (all of it with no reach on record) */
@@ -159,23 +164,26 @@ export function externalStretchDecisions(
           : gcd === "on"
             ? `in it no successful cast by ${owner.name} on the global cooldown`
             : `in it no successful cast by ${owner.name}`;
-    parts.push(
-      `the stretch is ${span}, time outside the restrictions the log shows on ${external}, not time shown free for a press; ${inside}`,
-    );
-    evidence.push({
-      kind: "freeStretch",
-      spellId: stretch.spellId,
-      unit: owner.name,
-      fromS: round3(stretch.fromS),
-      toS: round3(stretch.toS),
-      gcd,
-      casts: listed.map(({ spellId, atS, target }) => ({
-        spellId,
-        atS,
-        ...(target ? { target } : {}),
-      })),
-      castsTotal: casts.length,
-    });
+    if (!stretch.untold)
+      parts.push(
+        `the stretch is ${span}, time outside the restrictions the log shows on ${external}, not time shown free for a press; ${inside}`,
+      );
+    else if (gcd === "off") parts.push(inside);
+    if (!stretch.untold)
+      evidence.push({
+        kind: "freeStretch",
+        spellId: stretch.spellId,
+        unit: owner.name,
+        fromS: round3(stretch.fromS),
+        toS: round3(stretch.toS),
+        gcd,
+        casts: listed.map(({ spellId, atS, target }) => ({
+          spellId,
+          atS,
+          ...(target ? { target } : {}),
+        })),
+        castsTotal: casts.length,
+      });
 
     parts.push(
       stretch.lastUseS === undefined
@@ -275,9 +283,10 @@ export function readExternalStretchNote(note: string):
   const CASTS = "; in it successful casts by ";
   const at = note.indexOf(CASTS);
   if (at >= 0) {
-    const list = /^.+?: (.*?)(?:, each on the global cooldown .+? shares)?; (?:no use of |.+? last used )/.exec(
-      note.slice(at + CASTS.length),
-    )?.[1];
+    const list =
+      /^.+?: (.*?)(?:, each on the global cooldown .+? shares)?; (?:no use of |.+? last used )/.exec(
+        note.slice(at + CASTS.length),
+      )?.[1];
     if (list === undefined) malformed = true;
     else {
       // each item closes with its own ` at Ns`; a name may hold a comma
@@ -297,14 +306,17 @@ export function readExternalStretchNote(note: string):
   const LATE = "; after the death at ";
   const lateAt = note.indexOf(LATE);
   if (lateAt >= 0) {
-    const head = /^([\d.]+)s .+? pressed .+? (?=at [\d.]+s \(\d+ ms after, refused: )/.exec(
-      note.slice(lateAt + LATE.length),
-    );
+    const head =
+      /^([\d.]+)s .+? pressed .+? (?=at [\d.]+s \(\d+ ms after, refused: )/.exec(
+        note.slice(lateAt + LATE.length),
+      );
     if (!head) malformed = true;
     else {
       deathS = Number(head[1]);
       const rows = note.slice(lateAt + LATE.length + head[0].length);
-      for (const m of rows.matchAll(/(?:^|\), )at ([\d.]+)s \(\d+ ms after, refused: /g))
+      for (const m of rows.matchAll(
+        /(?:^|\), )at ([\d.]+)s \(\d+ ms after, refused: /g,
+      ))
         lateS.push(Number(m[1]));
       if (!lateS.length) malformed = true;
     }

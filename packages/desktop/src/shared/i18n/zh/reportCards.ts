@@ -178,6 +178,7 @@ export const zhReportCards = {
   "report.dispelCard.missedPurges": "漏掉的 purge 机会({n})",
   "report.dispelCard.missedCleanses": "漏掉的解控/解 debuff({n})",
   "report.dispelCard.ccRate": "队友控场驱散率",
+  "report.dispelCard.cleansed": "解 {cleansed}",
   "report.dispelCard.counts": "解 {cleansed} / 漏 {missed}",
   "report.dispelCard.broken": " / 被伤害打破 {n}",
   "report.dispelCard.rate": " — 解除率 {pct}%",

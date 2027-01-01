@@ -7,7 +7,7 @@ import {
 import { analyzeBurstLedger, auditWindowTargeting } from "./burstLedger";
 import { sentSharePct } from "./incomingPressure";
 import { analyzeKickAudit } from "./kickAudit";
-import { computeOffensiveWindows } from "./offensiveWindows";
+import { fromWindowsTold, killWindowsTold } from "./offensiveWindows";
 
 /** Criterion for a burst having "converted": the dominant target died inside the
  *  window, or its net HP drop was ≥ this many percentage points. */
@@ -105,14 +105,18 @@ export function computeDpsMetrics(
 
   // Kill windows from the same reaction's point of view (same basis as the
   // report card's deriveBurstLedger)
-  const windows = computeOffensiveWindows(
+  const windows = killWindowsTold(
     enemies,
     players.filter((u) => u.reaction === player.reaction),
     combat,
   );
-  const targeting = auditWindowTargeting(player, windows, enemies, combat);
-  const dmgTotal = targeting.reduce((s, w) => s + w.playerDamageTotal, 0);
-  const dmgOnTarget = targeting.reduce((s, w) => s + w.playerDamageToTarget, 0);
+  const onTargetPct = fromWindowsTold(windows, (of) => {
+    const targeting = auditWindowTargeting(player, of, enemies, combat);
+    const dmgTotal = targeting.reduce((s, w) => s + w.playerDamageTotal, 0);
+    const onTarget = targeting.reduce((s, w) => s + w.playerDamageToTarget, 0);
+    // a ratio of signed sent sums: held to 0–1 (`sentSharePct`)
+    return dmgTotal > 0 ? sentSharePct(onTarget, dmgTotal) / 100 : null;
+  });
 
   const kicks = analyzeKickAudit(player, enemies, combat);
   const decided = kicks.filter((k) => k.result !== "unknown");
@@ -123,9 +127,7 @@ export function computeDpsMetrics(
     burstConversionRate: burstCount > 0 ? converted / burstCount : null,
     burstIntoDefensiveRatio: burstCount > 0 ? intoDefensive / burstCount : null,
     alignedBurstRatio: burstCount > 0 ? aligned / burstCount : null,
-    // a ratio of signed sent sums: held to 0–1 (`sentSharePct`)
-    onTargetPct:
-      dmgTotal > 0 ? sentSharePct(dmgOnTarget, dmgTotal) / 100 : null,
+    onTargetPct: onTargetPct ?? null,
     kickLandedRate: decided.length > 0 ? landed / decided.length : null,
     kicksJukedCount: kicks.filter((k) => k.result === "juked").length,
     firstBurstSeconds: burstCount > 0 ? bursts[0].fromSeconds : null,

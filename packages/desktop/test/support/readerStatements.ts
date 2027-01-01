@@ -14,15 +14,19 @@
  *
  * What is not a statement about the round is taken off by name (`Norm`): an
  * id, a number in a sequence, the count of a list held to its length, the first of a list
- * printed as its head, and what the prompt says of how to read its menu, which
- * is held to what is written for that menu. Each can be left on, to see what it lets through.
+ * printed as its head, what the prompt says of how to read its menu, which
+ * is held to what is written for that menu, and the end of a window as a part
+ * of which window it is. Each can be left on, to see what it lets through.
  */
 import { buildFindingsPrompt, type CandidateEvent } from "@gladlog/analysis";
+import { PEEL_SECTION_HEADER } from "@gladlog/analysis/src/context/peelOptions";
 import { parseResRow, splitResList } from "@gladlog/analysis/src/context/resRow";
+import { RES_ABSENT_LEGEND } from "@gladlog/analysis/src/context/timelineSections/formatTimeline";
+import { POSITIONING_BURST_ANSWERED_XREF } from "@gladlog/analysis/src/utils/positionAnalysis";
 
 import type { Surface } from "./productSurface";
 
-export type Norm = "id" | "sequence" | "legend" | "menu-count" | "list-count" | "head-of-list" | "list-in-sentence";
+export type Norm = "id" | "sequence" | "legend" | "menu-count" | "list-count" | "head-of-list" | "list-in-sentence" | "row-identity";
 
 export interface Reading {
   /** entry, what it is about and what it says → how often it is said */
@@ -72,22 +76,38 @@ const OF = [
   "anchorFrom", "unitName", "unitNames", "name", "playerName", "targetName",
   "casterName", "unitId", "targetId", "spellId", "spellName", "spell", "role",
 ];
+/** …and, by a norm of its own: a window is of its end too — what is said of a
+ * longer one is said of another, and one whose end is not told goes whole —
+ * and what pressing a button at a moment would have been is of its answer. */
+const ALSO_OF = ["toS", "toSeconds", "windowFromSeconds", "windowToSeconds", "verdict"];
 const isCard = (o: Obj) => "type" in o && ("facts" in o || "text" in o || "unitNames" in o);
 
-/** A line's parts: the brackets out of it, and what is left at ` | ` and `; `. */
-function partsOf(line: string): string[] {
+/** A line's parts: the brackets out of it, both cut at `; `, the line at ` | ` too
+ * (a line of the prompt at ` — ` as well). The full stop is of the line, not of its last part. */
+function partsOf(line: string, at = / \| |; | · /): string[] {
   const inside: string[] = [];
-  let rest = line;
+  // (how long a dispeller was locked out is said beside that they were)
+  let rest = line.replace(/(locked out|被控\/被锁)(?: for)? (\d[\d.]* ?(?:s|秒))(?: of it)?/g, "$1 (locked $2)");
   for (;;) {
     const open = /\(([^()]*)\)/.exec(rest);
     if (!open) break;
     inside.push(open[1]!);
     rest = rest.slice(0, open.index) + rest.slice(open.index + open[0].length);
   }
+  const cut = (s: string, at: RegExp) =>
+    s
+      .split(at)
+      .map((p) => p.replace(/\s+/g, " ").trim().replace(/(?<!\.)\.$/, ""))
+      .filter(Boolean);
+  // what is said of the last entry of a list in square brackets is no part of its name
+  rest = rest.replace(/ \[([a-z][^\][]* [^\][]*)\]/g, (_, p: string) => {
+    inside.push(p);
+    return "";
+  });
   return [
-    ...rest.split(/ \| |; | · /).map((p) => p.replace(/\s+/g, " ").trim()),
-    ...inside.map((p) => `(${p.replace(/\s+/g, " ").trim()})`),
-  ].filter(Boolean);
+    ...cut(rest, at),
+    ...inside.flatMap((p) => cut(p, /; /)).map((p) => `(${p})`),
+  ];
 }
 /** `Label: a, b, c` → each entry under the label. */
 function entriesOf(part: string): string[] {
@@ -124,8 +144,8 @@ export function readingOf(
     const of = cutFrom.get(key) ?? new Set();
     cutFrom.set(key, of.add(uncut));
   };
-  const text = (about: string, line: string) => {
-    const [head, ...parts] = partsOf(line);
+  const text = (about: string, line: string, at?: RegExp) => {
+    const [head, ...parts] = partsOf(line, at);
     if (head === undefined) return;
     // a head that is itself a list has nothing more to be about
     const heads = entriesOf(head);
@@ -153,8 +173,12 @@ export function readingOf(
           say(`the lock on ${String(facts["healer"])} at ${m(t)}`, `held ${b}`);
   };
   const note = (about: string, n: string) => {
-    const sentences = n.split(/(?<=[.。]) /);
-    for (const s of sentences) text(`${about} › ${sentences[0]!.slice(0, 60)}`, s);
+    const [, label, said] = /^([^—]{1,60}) — (.*)$/s.exec(n) ?? ["", "", n];
+    if (label) text(`${about} › ${label}`, label);
+    const sentences = said!.split(/(?<=[.。]) /);
+    // (a bracket in it is of its own piece, not of the note)
+    for (const s of sentences.flatMap((x) => x.split(/; (?![^()]*\))/)))
+      text(`${about} › ${label || sentences[0]!.slice(0, 60)}`, s);
   };
   const prompt = (whole: string, input: Obj | undefined) => {
     cards = new Map();
@@ -172,7 +196,12 @@ export function readingOf(
     let anchor = "";
     const lines = whole.split("\n");
     const menu = lines.filter((l) => /^ {2}- id=/.test(l)).length;
-    for (const [i, line] of lines.entries()) {
+    for (const [i, printed] of lines.entries()) {
+      // (a header's word on another line of the prompt goes with that line)
+      const line =
+        printed.includes(POSITIONING_BURST_ANSWERED_XREF) && norm("legend")
+          ? printed.replace(POSITIONING_BURST_ANSWERED_XREF, "")
+          : printed;
       // a section is over at an empty line or a tag: what is under it is
       // about it, what comes after is not
       if (!line.trim() || line.startsWith("<")) section = "";
@@ -192,6 +221,8 @@ export function readingOf(
           continue;
         }
       }
+      // …and so is the word for a menu of none
+      if (line === "  (none)" && lines[i - 1]?.startsWith("Event menu") && norm("menu-count")) continue;
       const row = parseResRow(line);
       if (row) {
         const at = `[RES] ${anchor}`;
@@ -235,8 +266,17 @@ export function readingOf(
         continue;
       }
       under ||= line === "Event legend:";
+      // how to read a section, over it while it has a line
+      // (…and a card's fact, while a card has it)
+      if ((line === PEEL_SECTION_HEADER || line.startsWith("- For external-unused, facts.freeGapS is")) && norm("legend"))
+        continue;
+      // how to read a row with a button left off it, in the other's place
+      if (line === RES_ABSENT_LEGEND.untold && norm("legend")) {
+        text(section, RES_ABSENT_LEGEND.told);
+        continue;
+      }
       if (under && legend && norm("legend")) continue;
-      text(section, line);
+      text(section, line, / \| |; | · | — /);
     }
   };
 
@@ -264,7 +304,10 @@ export function readingOf(
     if (value === null || value === undefined) return;
     if (typeof value !== "object") read(about, `${path}: ${String(value)}`);
     if (typeof value === "string") {
-      for (const p of partsOf(sentence(value, names))) for (const e of entriesOf(p)) say(about, `${path}: ${e}`);
+      // a card's sentence says one thing between two commas
+      const clauses =
+        path === "detail" ? sentence(value, names).split(/[,，。;；]\s*(?!\d)|\. (?=[A-Z{])/).filter(Boolean) : undefined;
+      for (const p of clauses?.flatMap((c) => partsOf(c)) ?? partsOf(sentence(value, names))) for (const e of entriesOf(p)) say(about, `${path}: ${e}`);
       return;
     }
     if (typeof value !== "object") return say(about, `${path}: ${String(value)}`);
@@ -285,9 +328,10 @@ export function readingOf(
   const row = (o: Obj, about: string, path: string) => {
     const card = isCard(o);
     const nested = Object.values(o).find(isObj);
+    const keys = ALSO_OF.some((k) => o[k] !== undefined) && norm("row-identity") ? [...OF, ...ALSO_OF] : OF;
     const head = [o, ...(nested ? [nested] : [])]
       .map((x) =>
-        OF.flatMap((k) =>
+        keys.flatMap((k) =>
           x[k] === undefined || isObj(x[k]) || (card && /^spell/.test(k)) ? [] : [`${k}=${JSON.stringify(x[k])}`],
         ).join(" "),
       )

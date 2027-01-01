@@ -218,6 +218,7 @@ import {
   type Readiness,
   reading,
   type Say,
+  sayingHeld,
   type StackAsk,
   type StackCut,
   stackEver,
@@ -8596,11 +8597,15 @@ export function unitCooldownThroughout(
 export function standingFlips(
   entry: ExactCooldownEntry & { spellId: string },
   untilSeconds: number,
+  /** what the button was wherever the stack does not know */
+  unknownAs?: "ready" | "down",
 ):
   | {
       /** `ledger`: the ledger's own, where the stack says nothing */
       flips: Array<{ atSeconds: number; available: boolean; ledger: boolean }>;
       unproven: Array<{ fromSeconds: number; toSeconds: number }>;
+      /** the stack does not know it somewhere in the span */
+      unknown: boolean;
     }
   | undefined {
   const holder = holderOf(entry);
@@ -8624,6 +8629,7 @@ export function standingFlips(
   const flips: Array<{ atSeconds: number; available: boolean; ledger: boolean }> = [];
   const unproven: Array<{ fromSeconds: number; toSeconds: number }> = [];
   let available = true;
+  let unknown = false;
   [...new Set(edges)].forEach((fromMs, i, all) => {
     const nextMs = all[i + 1] ?? toMs;
     const r = reading(
@@ -8643,12 +8649,17 @@ export function standingFlips(
         flips.push({ atSeconds: at, available: (available = to), ledger: isLedgers });
     };
     const open = !PROVEN.ready(r) && !PROVEN.down(r);
+    if (r.said === "unknown") unknown = true;
+    if (unknownAs && r.said === "unknown") {
+      flip(atSeconds, unknownAs === "ready", false);
+      return;
+    }
     if (open) for (const f of here) flip(f.atSeconds, f.available, true);
     flip(atSeconds, STANDING.ready(r), open);
     if (open)
       unproven.push({ fromSeconds: atSeconds, toSeconds: (nextMs - startTime) / 1000 });
   });
-  return { flips, unproven };
+  return { flips, unproven, unknown };
 }
 
 /**
@@ -10897,7 +10908,7 @@ export function findCheaperDefensiveAlternatives(
         // 85-tk-L8-T464-1 #2: Survival of the Fittest named at 100.2 s for
         // a charge back at 100.4 s).
         ((other.charges ?? 1) <= 1 ||
-          STANDING.ready(
+          sayingHeld().ready(
             cdReadiness(other, atSeconds, { button: true, exact: true }),
           )) &&
         // H11: a self-only tool can't help a teammate — only suggest it when the cast that's

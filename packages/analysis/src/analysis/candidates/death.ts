@@ -30,7 +30,12 @@ import {
   RANGE_HITBOX_SLACK_YD,
   spellReachToAccuse,
 } from "../../utils/spellRange";
-import { PROVEN, type Say, STANDING } from "../../utils/stackReadiness";
+import {
+  PROVEN,
+  type Say,
+  STANDING,
+  toldOf,
+} from "../../utils/stackReadiness";
 import { accusing } from "../accusedButtons";
 import type { ExternalStretch } from "../externalStretch";
 import { fmtFactNum as fmt, fmtFactTime } from "../factFormat";
@@ -625,15 +630,20 @@ export function externalCoversBeforeDeath(
   input: IExternalUnusedInput,
   cd: IExternalUnusedInput["ownerExternals"][number],
   fromS: number,
+  /** what an unknown counts as (`stackReadiness.ts`) */
+  say: Say = STANDING,
 ): Array<{ fromS: number; toS: number; reason: ExternalCoverReason }> {
   const { deathT } = input;
   const groups: Array<
     [ExternalCoverReason, Array<{ atSeconds: number; durationSeconds: number }>]
   > = [
-    ["blocked", input.ownerBlockedFor?.(cd.spellId) ?? input.ownerCC],
+    ["blocked", input.ownerBlockedFor?.(cd.spellId, say) ?? input.ownerCC],
     ["cost", input.unaffordable?.(cd.spellId) ?? []],
-    ["reach", input.outOfReach?.(cd.spellId) ?? []],
-    ["cooldown", externalNotReadySpans(cd, fromS, deathT, input.victim.id)],
+    ["reach", input.outOfReach?.(cd.spellId, say) ?? []],
+    [
+      "cooldown",
+      externalNotReadySpans(cd, fromS, deathT, input.victim.id, say),
+    ],
   ];
   return groups
     .flatMap(([reason, spans]) =>
@@ -748,6 +758,16 @@ export function externalUnusedEvents(
   const avail = first?.cd;
   const maxGap = first?.freeGapS ?? 0;
   if (!avail || !first) return [];
+  // the stretch the card prints: told where it is the same whichever way what
+  // nothing is said of was (`untold`)
+  const gap = toldOf(
+    (say) =>
+      givableExternalsAtDeath(
+        { ...input, ownerExternals: [avail] },
+        true,
+        say,
+      )[0]?.freeGap,
+  );
   const lastUse = avail.casts
     .filter((c) => c.timeSeconds <= deathT)
     .sort((a, b) => b.timeSeconds - a.timeSeconds)[0];
@@ -758,6 +778,7 @@ export function externalUnusedEvents(
     deathT,
     fromS: first.freeGap.fromS,
     toS: first.freeGap.toS,
+    ...(!gap && { untold: true as const }),
     ...(lastUse
       ? {
           lastUseS: lastUse.timeSeconds,
@@ -799,7 +820,7 @@ export function externalUnusedEvents(
         victim: victim.name,
         owner: owner.name,
         external: avail.spellName,
-        freeGapS: fmt(maxGap),
+        ...(gap && { freeGapS: fmt(maxGap) }),
         ...(rangePart ? { rangeEvidence: renderPhraseEn(rangePart) } : {}),
       },
       ...(rangePart ? { factParts: { rangeEvidence: rangePart } } : {}),

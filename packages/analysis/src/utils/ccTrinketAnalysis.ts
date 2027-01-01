@@ -193,6 +193,7 @@ import {
   spellReachForCaster,
 } from "./spellRange";
 import {
+  dropsUnknown,
   MAYBE,
   PROVEN,
   type ReturnDate,
@@ -2415,6 +2416,9 @@ export interface IInterruptInstance {
   /** …and the kicks the sweep asked about, each with "would the player have
    * stood in it" (null: the log cannot place its holder) */
   kicksAsked?: (Omit<IKickAsked, "pos"> & { inReach: boolean | null })[];
+  /** …and what the row says of the kickers that is one thing with the kicks
+   * nothing is said of (`untold`) in hand and another with them gone */
+  kickerFactsUntold?: (keyof KickerFacts)[];
   /** The root or hard CC holding the OWNER at cast start (F-K6d: 9c9d8601
    * @63.9 was told to step out of range while in Entangling Roots). Roots
    * are the shared "could this unit move" predicate (`rootIntervalsOf` over
@@ -2715,6 +2719,8 @@ export function kickersAtCastStart(o: {
     kickSpellId: string;
     enemyPets: readonly ICombatUnit[];
   };
+  /** what an unknown counts as (`stackReadiness.ts`) */
+  say?: Say;
 }): {
   kickers: IKickerAtCastStart[];
   judgedPetIds: Set<string>;
@@ -2724,6 +2730,38 @@ export function kickersAtCastStart(o: {
   const kickers: IKickerAtCastStart[] = [];
   const judgedPetIds = new Set<string>();
   const { castStartMs, kickMs } = o;
+  const goneFor = (ms: number) =>
+    castStartMs + ms > kickMs + KICK_READY_SLACK_MS;
+  /** the holder's kick, and whether the stack bears out what it is taken for
+   * with `cdLeft` on it at cast start */
+  const askedButton = (
+    holder: ICombatUnit,
+    spellId: string,
+    cdLeft: number,
+  ): AccusedButton => {
+    const leftBy = (say: Say) =>
+      kickCdLeftAtCastStartMs(
+        holder,
+        spellId,
+        castStartMs,
+        o.roundCombat,
+        undefined,
+        say,
+      );
+    const late = cdLeft > 0;
+    return {
+      holderId: holder.id,
+      spellId,
+      name: getEnglishSpellName(spellId),
+      atS: (castStartMs - (o.roundCombat?.startTime ?? 0)) / 1000,
+      proven:
+        late && goneFor(cdLeft)
+          ? goneFor(leftBy(MAYBE))
+          : late
+            ? leftBy(MAYBE) > 0
+            : leftBy(PROVEN) <= 0,
+    };
+  };
   for (const enemy of o.enemies) {
     const kit = interruptForUnit(enemy);
     if (!kit) continue;
@@ -2755,6 +2793,8 @@ export function kickersAtCastStart(o: {
       kit.spellId,
       castStartMs,
       o.roundCombat,
+      undefined,
+      o.say,
     );
     // on CD at cast start and still on CD when this kick landed: not
     // a kicker of this cast. Back in between (`late`): not one of the
@@ -2762,8 +2802,6 @@ export function kickersAtCastStart(o: {
     // know (Fable review of the batch: a Hunter 20 yd away whose
     // Counter Shot returned 0.3 s into the cast, `outRangeable=yes`).
     const late = cdLeft > 0;
-    const goneFor = (ms: number) =>
-      castStartMs + ms > kickMs + KICK_READY_SLACK_MS;
     const gone = late && goneFor(cdLeft);
     // this kicker's range, range talents included (GH #83); a pet's
     // kick is a 40 yd Spell Lock when the table has no row
@@ -2771,34 +2809,14 @@ export function kickersAtCastStart(o: {
       spellRangeForCaster(kicker, kit.spellId) ?? (kickerIsPet ? 40 : 5);
     const floor = spellRangeIsFloor(kicker, kit.spellId);
     const pos = getUnitPositionAtTime(kicker, castStartMs, LOS_SWEEP_GAP_MS);
-    if (stackOn()) {
-      const leftBy = (say: Say) =>
-        kickCdLeftAtCastStartMs(
-          enemy,
-          kit.spellId,
-          castStartMs,
-          o.roundCombat,
-          undefined,
-          say,
-        );
+    if (stackOn())
       asked.push({
-        button: {
-          holderId: enemy.id,
-          spellId: kit.spellId,
-          name: getEnglishSpellName(kit.spellId),
-          atS: (castStartMs - (o.roundCombat?.startTime ?? 0)) / 1000,
-          proven: gone
-            ? goneFor(leftBy(MAYBE))
-            : late
-              ? leftBy(MAYBE) > 0
-              : leftBy(PROVEN) <= 0,
-        },
+        button: askedButton(enemy, kit.spellId, cdLeft),
         gone,
         range,
         floor,
         pos,
       });
-    }
     if (gone) continue;
     // F-K5d: a kicker in hard CC cannot kick; one in a silence cannot
     // use a silenceable kick. A `late` kicker is asked at the instants
@@ -2845,8 +2863,26 @@ export function kickersAtCastStart(o: {
   );
   if (src && petKicker) {
     const id = kickCastSpellId(src.kickSpellId);
+    const cdLeft = kickCdLeftAtCastStartMs(
+      petKicker,
+      id,
+      castStartMs,
+      o.roundCombat,
+      undefined,
+      o.say,
+    );
+    const range = spellRangeForCaster(petKicker, id) ?? 40;
+    const pos = getUnitPositionAtTime(petKicker, castStartMs, LOS_SWEEP_GAP_MS);
+    if (stackOn())
+      asked.push({
+        button: askedButton(petKicker, id, cdLeft),
+        gone: cdLeft > 0,
+        range,
+        floor: false,
+        pos,
+      });
     if (
-      kickCdLeftAtCastStartMs(petKicker, id, castStartMs, o.roundCombat) <= 0 &&
+      cdLeft <= 0 &&
       !castBlockingAuraAt(
         petKicker,
         o.hostileToEnemies as Set<string>,
@@ -2861,13 +2897,141 @@ export function kickersAtCastStart(o: {
         kicker: petKicker,
         kickerIsPet: true,
         late: false,
-        range: spellRangeForCaster(petKicker, id) ?? 40,
+        range,
         floor: false,
-        pos: getUnitPositionAtTime(petKicker, castStartMs, LOS_SWEEP_GAP_MS),
+        pos,
       });
   }
   return { kickers, judgedPetIds, asked };
 }
+
+/** What the kick-eaten row says of the kickers of a cast
+ * (`kickersAtCastStart`) from where the player stood at its start. */
+function kickerFactsFrom(
+  kickers: readonly IKickerAtCastStart[],
+  playerPos: NonNullable<ReturnType<typeof getUnitPositionAtTime>>,
+  playerGapS: number | null,
+  sourceId: string,
+  castStartMs: number,
+) {
+  let nearestKickerDistYd: number | null = null;
+  let nearestKickerName: string | null = null;
+  let nearestKickerSampleGapS: number | null = null;
+  let kickersInRange: number | null = null;
+  let countUnknown = false;
+  let maxKickRangeYd: number | null = null;
+  let maxKickRangeSlackYd: number | null = null;
+  let maxKickRangeLateYd: number | null = null;
+  let otherKickRangeFloor: number | null = null;
+  let countInRange = 0;
+  let minDist = Infinity;
+  /** the longest range among ready kickers the log has no position
+   * for (T434) */
+  let blindRange: number | null = null;
+  for (const {
+    kicker,
+    kickerIsPet,
+    enemy,
+    late,
+    range,
+    floor,
+    pos: kickerPos,
+  } of kickers) {
+    // another ready (or late) kicker whose range is only a floor: how
+    // far its kick reaches is unknown at any distance — inside the
+    // floor, the out-range verdict would still compare the spell with
+    // the floor (codex -1 #1) — so the verdict closes. Read before the
+    // position: it holds wherever the kicker stood (T434)
+    if (kicker.id !== sourceId && floor)
+      otherKickRangeFloor = Math.max(otherKickRangeFloor ?? 0, range);
+    // a ready kicker the log has no position for may have been in
+    // range: the count is a lower bound, not printed (pipeline T434,
+    // codex 82-C-bundle-analysis #2 — it was skipped, and the count
+    // printed exact)
+    if (!kickerPos) {
+      if (!late) {
+        countUnknown = true;
+        blindRange = Math.max(blindRange ?? 0, range);
+      }
+      continue;
+    }
+    const dist = distanceBetween(playerPos, kickerPos);
+    if (late) {
+      if (
+        kicker.id !== sourceId &&
+        dist <= range + RANGE_HITBOX_SLACK_YD
+      )
+        maxKickRangeLateYd = Math.max(maxKickRangeLateYd ?? 0, range);
+      continue;
+    }
+    if (dist < minDist) {
+      minDist = dist;
+      // a pet's own name is client-localized and in no roster
+      // (`checkCjkLeak`): name it through its owner
+      nearestKickerName = !kickerIsPet
+        ? enemy!.name
+        : enemy
+          ? summonNameThroughOwner(enemy, kicker)
+          : kicker.name;
+      nearestKickerSampleGapS = widerGapS(
+        playerGapS,
+        wideSampleGapS(kicker, castStartMs),
+      );
+    }
+    if (dist <= range) {
+      countInRange++;
+      maxKickRangeYd = Math.max(maxKickRangeYd ?? 0, range);
+    } else if (floor) countUnknown = true;
+    if (dist <= range + RANGE_HITBOX_SLACK_YD)
+      maxKickRangeSlackYd = Math.max(maxKickRangeSlackYd ?? 0, range);
+  }
+  if (minDist !== Infinity) {
+    nearestKickerDistYd = Math.round(minDist * 10) / 10;
+    // a ready kicker past a range that is only a floor may have been
+    // in range: the count is a lower bound, not printed (codex -1 #2,
+    // 6fe24f02 r4 1:39 — a Marksmanship Hunter 48.2 yd away landed
+    // Counter Shot from 48.1 and the line said kickersInRange=0)
+    kickersInRange = countUnknown ? null : countInRange;
+  } else {
+    nearestKickerName = null;
+    nearestKickerSampleGapS = null;
+  }
+  // a ready kicker the log cannot place may have stood nearest, and
+  // its kick may have been the longest in range: neither is printed
+  // (codex 85-tk-L2-T434-1 #1, 605 0c0a7854 r1 0:10.699 — a Hunter's
+  // 40 yd Counter Shot with no sample beside `nearestKicker` 6.8 yd and
+  // `maxKickRangeYd=15`). The verdict's slack maximum is left alone:
+  // the out-range verdict stays as it was (T434).
+  if (blindRange !== null) {
+    nearestKickerDistYd = null;
+    nearestKickerName = null;
+    nearestKickerSampleGapS = null;
+    if (maxKickRangeYd !== null && blindRange > maxKickRangeYd)
+      maxKickRangeYd = null;
+  }
+  return {
+    nearestKickerDistYd,
+    nearestKickerName,
+    nearestKickerSampleGapS,
+    kickersInRange,
+    maxKickRangeYd,
+    maxKickRangeSlackYd,
+    maxKickRangeLateYd,
+    otherKickRangeFloor,
+  };
+}
+
+type KickerFacts = ReturnType<typeof kickerFactsFrom>;
+const NO_KICKER_FACTS: KickerFacts = {
+  nearestKickerDistYd: null,
+  nearestKickerName: null,
+  nearestKickerSampleGapS: null,
+  kickersInRange: null,
+  maxKickRangeYd: null,
+  maxKickRangeSlackYd: null,
+  maxKickRangeLateYd: null,
+  otherKickRangeFloor: null,
+};
 
 /** Who may have put a cast-blocking aura on a side's units: every source on
  * their aura streams that is not one of `sideIds` (the kick-eaten row's
@@ -6009,17 +6173,10 @@ function analyzePlayerCCAndTrinketUncached(
       action.timestamp,
     );
 
-    let nearestKickerDistYd: number | null = null;
-    let nearestKickerName: string | null = null;
-    let kickersInRange: number | null = null;
-    let maxKickRangeYd: number | null = null;
-    let maxKickRangeSlackYd: number | null = null;
-    let maxKickRangeLateYd: number | null = null;
-    let otherKickRangeFloor: number | null = null;
-    let countUnknown = false;
+    let kickerFacts = NO_KICKER_FACTS;
+    let kickerFactsUntold: (keyof KickerFacts)[] | undefined;
     let sourceDistYd: number | null = null;
     let sourceDistSampleGapS: number | null = null;
-    let nearestKickerSampleGapS: number | null = null;
     let sourceKickReadyInS: number | null = null;
     let sourceGapCloser: GapCloserState | null = null;
     let sourceGapClosersAway: AccusedButton[] | undefined;
@@ -6262,8 +6419,6 @@ function analyzePlayerCCAndTrinketUncached(
       }
 
       if (playerPos) {
-        let countInRange = 0;
-        let minDist = Infinity;
         const sourcePos = sourceUnit
           ? getUnitPositionAtTime(sourceUnit, castStartMs, LOS_SWEEP_GAP_MS)
           : null;
@@ -6278,7 +6433,7 @@ function analyzePlayerCCAndTrinketUncached(
         }
         // the kickers of this cast — the sweep, then the source pet it did
         // not reach (both in `kickersAtCastStart`)
-        const swept = kickersAtCastStart({
+        const sweep = {
           enemies,
           castStartMs,
           kickMs: action.timestamp,
@@ -6290,7 +6445,8 @@ function analyzePlayerCCAndTrinketUncached(
             kickSpellId,
             enemyPets,
           },
-        });
+        };
+        const swept = kickersAtCastStart(sweep);
         if (stackOn())
           kicksAsked = swept.asked.map(({ pos, ...k }) => ({
             ...k,
@@ -6299,89 +6455,22 @@ function analyzePlayerCCAndTrinketUncached(
               distanceBetween(playerPos, pos) <=
                 k.range + RANGE_HITBOX_SLACK_YD,
           }));
-        /** the longest range among ready kickers the log has no position
-         * for (T434) */
-        let blindRange: number | null = null;
-        for (const {
-          kicker,
-          kickerIsPet,
-          enemy,
-          late,
-          range,
-          floor,
-          pos: kickerPos,
-        } of swept.kickers) {
-          // another ready (or late) kicker whose range is only a floor: how
-          // far its kick reaches is unknown at any distance — inside the
-          // floor, the out-range verdict would still compare the spell with
-          // the floor (codex -1 #1) — so the verdict closes. Read before the
-          // position: it holds wherever the kicker stood (T434)
-          if (kicker.id !== action.srcUnitId && floor)
-            otherKickRangeFloor = Math.max(otherKickRangeFloor ?? 0, range);
-          // a ready kicker the log has no position for may have been in
-          // range: the count is a lower bound, not printed (pipeline T434,
-          // codex 82-C-bundle-analysis #2 — it was skipped, and the count
-          // printed exact)
-          if (!kickerPos) {
-            if (!late) {
-              countUnknown = true;
-              blindRange = Math.max(blindRange ?? 0, range);
-            }
-            continue;
-          }
-          const dist = distanceBetween(playerPos, kickerPos);
-          if (late) {
-            if (
-              kicker.id !== action.srcUnitId &&
-              dist <= range + RANGE_HITBOX_SLACK_YD
-            )
-              maxKickRangeLateYd = Math.max(maxKickRangeLateYd ?? 0, range);
-            continue;
-          }
-          if (dist < minDist) {
-            minDist = dist;
-            // a pet's own name is client-localized and in no roster
-            // (`checkCjkLeak`): name it through its owner
-            nearestKickerName = !kickerIsPet
-              ? enemy!.name
-              : enemy
-                ? summonNameThroughOwner(enemy, kicker)
-                : kicker.name;
-            nearestKickerSampleGapS = widerGapS(
-              playerGapS,
-              wideSampleGapS(kicker, castStartMs),
-            );
-          }
-          if (dist <= range) {
-            countInRange++;
-            maxKickRangeYd = Math.max(maxKickRangeYd ?? 0, range);
-          } else if (floor) countUnknown = true;
-          if (dist <= range + RANGE_HITBOX_SLACK_YD)
-            maxKickRangeSlackYd = Math.max(maxKickRangeSlackYd ?? 0, range);
-        }
-        if (minDist !== Infinity) {
-          nearestKickerDistYd = Math.round(minDist * 10) / 10;
-          // a ready kicker past a range that is only a floor may have been
-          // in range: the count is a lower bound, not printed (codex -1 #2,
-          // 6fe24f02 r4 1:39 — a Marksmanship Hunter 48.2 yd away landed
-          // Counter Shot from 48.1 and the line said kickersInRange=0)
-          kickersInRange = countUnknown ? null : countInRange;
-        } else {
-          nearestKickerName = null;
-          nearestKickerSampleGapS = null;
-        }
-        // a ready kicker the log cannot place may have stood nearest, and
-        // its kick may have been the longest in range: neither is printed
-        // (codex 85-tk-L2-T434-1 #1, 605 0c0a7854 r1 0:10.699 — a Hunter's
-        // 40 yd Counter Shot with no sample beside `nearestKicker` 6.8 yd and
-        // `maxKickRangeYd=15`). The verdict's slack maximum is left alone:
-        // the out-range verdict stays as it was (T434).
-        if (blindRange !== null) {
-          nearestKickerDistYd = null;
-          nearestKickerName = null;
-          nearestKickerSampleGapS = null;
-          if (maxKickRangeYd !== null && blindRange > maxKickRangeYd)
-            maxKickRangeYd = null;
+        const factsOf = (kickers: readonly IKickerAtCastStart[]) =>
+          kickerFactsFrom(
+            kickers,
+            playerPos,
+            playerGapS,
+            action.srcUnitId,
+            castStartMs,
+          );
+        kickerFacts = factsOf(swept.kickers);
+        if (dropsUnknown()) {
+          const [had, gone] = [MAYBE, PROVEN].map((say) =>
+            factsOf(kickersAtCastStart({ ...sweep, say }).kickers),
+          ) as [KickerFacts, KickerFacts];
+          kickerFactsUntold = (Object.keys(had) as (keyof KickerFacts)[]).filter(
+            (k) => had[k] !== gone[k],
+          );
         }
       }
     }
@@ -6394,16 +6483,9 @@ function analyzePlayerCCAndTrinketUncached(
       switchDelayS: null,
       switchWasHardCast: null,
       switchWasEmpowered: null,
-      nearestKickerDistYd,
-      nearestKickerName,
-      kickersInRange,
-      maxKickRangeYd,
-      maxKickRangeSlackYd,
-      maxKickRangeLateYd,
-      otherKickRangeFloor,
+      ...kickerFacts,
       sourceDistYd,
       sourceDistSampleGapS,
-      nearestKickerSampleGapS,
       kickLandedFromYd,
       sourceKickReadyInS,
       sourceGapCloser,
@@ -6411,6 +6493,7 @@ function analyzePlayerCCAndTrinketUncached(
       ...(sourceGapCloserUp && { sourceGapCloserUp }),
       ...(sourceKickAsked && { sourceKickAsked }),
       ...(kicksAsked && { kicksAsked }),
+      ...(kickerFactsUntold && { kickerFactsUntold }),
       ownerImmobileBy,
       ownerImmobileEndedIntoCastS,
       kickImmunityEnded,

@@ -190,6 +190,7 @@ export const enReportCards = {
   "report.dispelCard.missedPurges": "Missed purge chances ({n})",
   "report.dispelCard.missedCleanses": "Missed CC / debuff cleanses ({n})",
   "report.dispelCard.ccRate": "Ally CC cleanse rate",
+  "report.dispelCard.cleansed": "Cleansed {cleansed}",
   "report.dispelCard.counts": "Cleansed {cleansed} / missed {missed}",
   "report.dispelCard.broken": " / broken by damage {n}",
   "report.dispelCard.rate": " — cleanse rate {pct}%",

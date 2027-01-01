@@ -12,6 +12,7 @@ import type { ICombatUnit } from "@gladlog/parser-compat";
 
 import { canRemoveAtWindow } from "../../utils/dispelAnalysis";
 import { extractAoeCCEvents } from "../../utils/drAnalysis";
+import { toldOf } from "../../utils/stackReadiness";
 import { DMG_SPIKE_THRESHOLD } from "../timelineHelpers";
 import type { TimelineCtx } from "./ctx";
 
@@ -93,11 +94,19 @@ export function prepareStateInputs(
   // kept a key moment and displaced an HP snapshot)
   for (const miss of dispelSummary.missedCleanseWindows) {
     if (
-      canRemoveAtWindow(owner, miss, {
-        matchStartMs: ctx.matchStartMs,
-        units: ctx.allUnits,
-        roundEndAtMs: ctx.roundEndAtMs,
-      })
+      !miss.untold &&
+      toldOf((say) =>
+        canRemoveAtWindow(
+          owner,
+          miss,
+          {
+            matchStartMs: ctx.matchStartMs,
+            units: ctx.allUnits,
+            roundEndAtMs: ctx.roundEndAtMs,
+          },
+          say,
+        ),
+      )
     )
       keyMomentSeconds.add(Math.floor(miss.timeSeconds));
   }

@@ -64,9 +64,11 @@ import { spellReachForCaster } from "./spellRange";
 import {
   pressReadiness,
   type Say,
+  sayingHeld,
   type StackAsk,
   stackReads,
   STANDING,
+  toldOf,
 } from "./stackReadiness";
 import { talentOwnershipOf } from "./talentOwnership";
 import { isDeadAt } from "./unitDeath";
@@ -287,6 +289,8 @@ export interface IDeathImmuneAvailable {
   wasInCC: boolean;
   /** death-kill F-M2; absent when the cannot-cast sources were not given */
   freedom?: IDeathWindowFreedom;
+  /** …and where its seconds are not told (`untold`) */
+  freedomUntold?: true;
   /** WO3 #18 (r1014-176): seconds before the death it had been off
    * cooldown, when that is shorter than `LETHAL_WINDOW_SECONDS` — the free
    * stretch above reads CC alone. Facts only. */
@@ -303,6 +307,8 @@ export interface IMissedExternal {
   casterCouldNotPay?: true;
   /** death-kill F-M2; absent when the cannot-cast sources were not given */
   casterFreedom?: IDeathWindowFreedom;
+  /** its seconds are not told (`untold`) */
+  freedomUntold?: true;
   /** as `IDeathImmuneAvailable.offCooldownForLastS`, of the caster's spell */
   offCooldownForLastS?: number;
   /** the match second the caster's spell came off cooldown, when that was
@@ -632,6 +638,7 @@ export function offCooldownForLastSeconds(
   resetSpellIds?: string[],
   lookbackS: number = LETHAL_WINDOW_SECONDS,
   ask?: StackAsk,
+  say?: Say,
 ): number | undefined {
   return offCooldownForLastSecondsBy(
     (t) =>
@@ -643,6 +650,7 @@ export function offCooldownForLastSeconds(
         matchStartMs,
         resetSpellIds,
         ask,
+        say,
       ),
     atSeconds,
     lookbackS,
@@ -1013,6 +1021,8 @@ export function deathWindowFreedom(
   // the option would land on `unit` itself (a school-limited purge counts
   // only then, `stunLetsPress`)
   optionOnSelf = false,
+  /** what an unknown counts as (`stackReadiness.ts`) */
+  say?: Say,
 ): IDeathWindowFreedom | null {
   const windowStart = Math.max(0, deathSeconds - windowSeconds);
   if (deathSeconds <= windowStart) return null;
@@ -1032,7 +1042,7 @@ export function deathWindowFreedom(
           // T659 (rulings R218 / R219): and any other hard control is read
           // per spell too — what its aura type lets through, the breakers
           // that end it, Divine Shield / Ice Block under every control
-          { lifeSavingCounts: true, hardCcPerSpell: true },
+          { lifeSavingCounts: true, hardCcPerSpell: true, say },
         );
   // fact3 D12 (20e0f243 5:57): a stretch the unit could not pay for the
   // option is no stretch free to cast it (`unaffordableIntervals`, the
@@ -1438,6 +1448,8 @@ export function deathOptionLock(p: {
   /** the option lands on the holder itself (the unit's own save) */
   optionOnSelf: boolean;
   roundUnits?: readonly ICombatUnit[];
+  /** what an unknown counts as (`stackReadiness.ts`) */
+  say?: Say;
 }): { locked: boolean; freedom?: IDeathWindowFreedom } {
   const freedom = deathWindowFreedom(
     p.unit,
@@ -1451,6 +1463,7 @@ export function deathOptionLock(p: {
       ? { startTime: p.combat.startTime, endTime: p.combat.endTime }
       : undefined,
     p.optionOnSelf,
+    p.say,
   );
   return freedom
     ? { locked: freedom.longestFreeS < MIN_FREE_GAP_SECONDS, freedom }
@@ -1528,6 +1541,7 @@ function readyWhileFreeBeforeDeath(
       ? { startTime: p.combat.startTime, endTime: p.combat.endTime }
       : undefined,
     true,
+    sayingHeld(),
   );
   return !free || free.longestFreeS >= MIN_FREE_GAP_SECONDS;
 }
@@ -1574,6 +1588,7 @@ export function cheaperDefensivesAtDeath(p: {
           optionSpellId: spellId,
           optionOnSelf: true,
           roundUnits: p.roundUnits,
+          say: sayingHeld(),
         }).locked ||
         // T464 (codex 85-tk-L8-T464-1 #1): …and free WHILE it was ready. An
         // alternative that came off cooldown inside the lethal window is
@@ -1646,6 +1661,14 @@ export function buildDeathOutcomeSummary(
   // death-kill F-M1 / F-M2: with the hostile sources, the cannot-cast
   // predicate decides the tag and supplies the free stretch; without them the
   // hard-CC test, as before
+  const controlledOf = (l: {
+    locked: boolean;
+    freedom?: IDeathWindowFreedom;
+  }): boolean =>
+    l.freedom
+      ? (l.freedom.controlFreeS ?? l.freedom.longestFreeS) <
+        MIN_FREE_GAP_SECONDS
+      : l.locked;
   const lockAt = (
     unit: ICombatUnit,
     summary:
@@ -1655,17 +1678,40 @@ export function buildDeathOutcomeSummary(
     optionSpellId: string,
     // the option lands on the holder itself (the unit's own immunity)
     optionOnSelf: boolean,
-  ): { locked: boolean; freedom?: IDeathWindowFreedom } => {
+  ):
+    | {
+        locked: boolean;
+        controlled?: boolean;
+        freedom?: IDeathWindowFreedom;
+        freedomUntold?: true;
+      }
+    | undefined => {
     if (cannotCastSourceIds) {
-      return deathOptionLock({
-        unit,
-        cannotCastSourceIds,
-        combat,
-        atSeconds,
-        optionSpellId,
-        optionOnSelf,
-        roundUnits,
-      });
+      const read = (say: Say) =>
+        deathOptionLock({
+          unit,
+          cannotCastSourceIds,
+          combat,
+          atSeconds,
+          optionSpellId,
+          optionOnSelf,
+          roundUnits,
+          say,
+        });
+      // the seconds turn on what nothing is said of (`untold`) more easily
+      // than the answer: that is told without them
+      const answer = (say: Say, seconds: boolean) => {
+        const l = read(say);
+        return {
+          locked: l.locked,
+          controlled: controlledOf(l),
+          // (as the line prints them)
+          ...(seconds && l.freedom && { note: freedomNote("", l.freedom) }),
+        };
+      };
+      if (toldOf((say) => answer(say, true))) return read(sayingHeld());
+      const bare = toldOf((say) => answer(say, false));
+      return bare && { ...bare, freedomUntold: true as const };
     }
     return {
       locked: summary ? wasLockedOutThroughWindow(summary, atSeconds) : false,
@@ -1714,6 +1760,8 @@ export function buildDeathOutcomeSummary(
             atSeconds,
             matchStartMs,
             spell.resetSpellIds,
+            undefined,
+            sayingHeld(),
           )
         )
           continue;
@@ -1748,30 +1796,35 @@ export function buildDeathOutcomeSummary(
                 ))
         )
           continue;
-        const immReadyFor = offCooldownForLastSeconds(
-          unit,
-          spellId,
-          cooldownSourceOf(
+        const immReady = toldOf((say) => ({
+          forS: offCooldownForLastSeconds(
             unit,
             spellId,
-            spell.cooldownSeconds,
-            resolvedCooldownSeconds?.(unit, spellId),
+            cooldownSourceOf(
+              unit,
+              spellId,
+              spell.cooldownSeconds,
+              resolvedCooldownSeconds?.(unit, spellId),
+              matchStartMs,
+            ),
+            atSeconds,
             matchStartMs,
+            spell.resetSpellIds,
+            undefined,
+            undefined,
+            say,
           ),
-          atSeconds,
-          matchStartMs,
-          spell.resetSpellIds,
-        );
+        }));
+        if (!immReady) continue; // since when it was in hand: not told
+        const immReadyFor = immReady.forS;
+        const lock = lockAt(unit, ccSummary, atSeconds, spellId, true);
+        if (!lock) continue; // free to press it or not: not told
         availableImmunities.push({
           spellId,
           spellName: spell.name,
-          ...(() => {
-            const l = lockAt(unit, ccSummary, atSeconds, spellId, true);
-            return {
-              wasInCC: l.locked,
-              ...(l.freedom ? { freedom: l.freedom } : {}),
-            };
-          })(),
+          wasInCC: lock.locked,
+          ...(lock.freedom ? { freedom: lock.freedom } : {}),
+          ...(lock.freedomUntold && { freedomUntold: true as const }),
           ...(immReadyFor !== undefined
             ? { offCooldownForLastS: immReadyFor }
             : {}),
@@ -1885,25 +1938,31 @@ export function buildDeathOutcomeSummary(
               matchStartMs,
               undefined,
               { target: unit.id },
+              sayingHeld(),
             )
           )
             continue;
-          const extReadyFor = offCooldownForLastSeconds(
-            teammate,
-            spellId,
-            cooldownSourceOf(
+          const extReady = toldOf((say) => ({
+            forS: offCooldownForLastSeconds(
               teammate,
               spellId,
-              spell.cooldownSeconds,
-              resolvedCooldownSeconds?.(teammate, spellId),
+              cooldownSourceOf(
+                teammate,
+                spellId,
+                spell.cooldownSeconds,
+                resolvedCooldownSeconds?.(teammate, spellId),
+                matchStartMs,
+              ),
+              atSeconds,
               matchStartMs,
+              undefined,
+              undefined,
+              { target: unit.id },
+              say,
             ),
-            atSeconds,
-            matchStartMs,
-            undefined,
-            undefined,
-            { target: unit.id },
-          );
+          }));
+          if (!extReady) continue; // since when it was in hand: not told
+          const extReadyFor = extReady.forS;
           // …pressable for this unit just before the death (Forbearance /
           // Hypothermia — `lockoutDebuffStopsPressAtDeath`) and covering
           // what was killing it (`saveCoversPressureOn`) — the [DEATH]
@@ -1922,6 +1981,14 @@ export function buildDeathOutcomeSummary(
             })
           )
             continue;
+          const l = lockAt(
+            teammate,
+            teammateCCSummary,
+            atSeconds,
+            spellId,
+            false,
+          );
+          if (!l) continue; // free to give it or not: not told
           missedExternals.push({
             casterName: teammate.name,
             casterSpec: specToString(teammate.spec),
@@ -1929,25 +1996,16 @@ export function buildDeathOutcomeSummary(
             spellName: spell.name,
             ...(reachUnsampled.length > 0 ? { reachUnsampled } : {}),
             ...(() => {
-              const l = lockAt(
-                teammate,
-                teammateCCSummary,
-                atSeconds,
-                spellId,
-                false,
-              );
               // controlled = control and lockout alone; a stretch the
               // caster could not pay for is its own fact (07c #3)
-              const controlled = l.freedom
-                ? (l.freedom.controlFreeS ?? l.freedom.longestFreeS) <
-                  MIN_FREE_GAP_SECONDS
-                : l.locked;
+              const controlled = l.controlled ?? controlledOf(l);
               return {
                 casterWasInCC: controlled,
                 ...(l.locked && !controlled
                   ? { casterCouldNotPay: true as const }
                   : {}),
                 ...(l.freedom ? { casterFreedom: l.freedom } : {}),
+                ...(l.freedomUntold && { freedomUntold: true as const }),
               };
             })(),
             ...(extReadyFor !== undefined
@@ -1971,6 +2029,8 @@ export function buildDeathOutcomeSummary(
                 // up to that slack after the window opens reads "available"
                 COUNTERFACTUAL_WINDOW_S + CD_INSTANT_SLACK_S,
                 { target: unit.id },
+                // (priced on what was shown to be in hand)
+                sayingHeld(),
               );
               return cfReadyFor !== undefined
                 ? { offCooldownSinceS: atSeconds - cfReadyFor }
@@ -2046,9 +2106,11 @@ export function formatDeathOutcomeForContext(
     for (const imm of ev.availableImmunities) {
       const ccNote = imm.freedom
         ? freedomNote("", imm.freedom, imm.offCooldownForLastS)
-        : imm.wasInCC
-          ? ", was in CC"
-          : ", was not CC'd";
+        : imm.freedomUntold
+          ? ""
+          : imm.wasInCC
+            ? ", was in CC"
+            : ", was not CC'd";
       lines.push(
         `  [${t}] ${ev.deadPlayerSpec} (${ev.deadPlayer}) — had ${imm.spellName} available${ccNote}`,
       );
@@ -2056,9 +2118,11 @@ export function formatDeathOutcomeForContext(
     for (const ext of ev.missedExternals) {
       const ccNote = ext.casterFreedom
         ? freedomNote("caster's ", ext.casterFreedom, ext.offCooldownForLastS)
-        : ext.casterWasInCC
-          ? ", caster in CC"
-          : ", caster was free";
+        : ext.freedomUntold
+          ? ""
+          : ext.casterWasInCC
+            ? ", caster in CC"
+            : ", caster was free";
       lines.push(
         `  [${t}] ${ev.deadPlayer} died — ${ext.casterName} had ${ext.spellName} available${ccNote}${missedExternalReachNote(ext.reachUnsampled)}`,
       );

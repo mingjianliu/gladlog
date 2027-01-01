@@ -231,7 +231,9 @@ import {
 import { getSpellSchoolName } from "../utils/spellSchools";
 import {
   aliveReading,
+  dropsUnknown,
   gcdReading,
+  MAYBE,
   PROVEN,
   reachReading,
   type Say,
@@ -243,6 +245,7 @@ import { medianFinite } from "../utils/stats";
 import { getTalentAvoidanceTriggers } from "../utils/talentBehaviors";
 import { firstDeathMs } from "../utils/unitDeath";
 import { withVisionObscuredCauses } from "../utils/visionObscured";
+import { roomFor } from "../utils/wholeLists";
 import { accusing, applyUnknownPolicy, chargeOn } from "./accusedButtons";
 import {
   burstWindowDecisionPoints,
@@ -330,7 +333,6 @@ import {
 import { ReviewDecisions } from "./reviewDecisions";
 import { majorWallIntervals } from "./stackedDefensives";
 import type { AccusedButton, CandidateEvent, HandClaim } from "./types";
-import { roomFor } from "../utils/wholeLists";
 
 // Cooldown-timing producers moved to `candidates/cooldownTiming.ts` in the
 // 2026-08-16 theme split; re-exported so importers keep their paths.
@@ -2197,6 +2199,7 @@ export function kickEatenEvents(
         | "sourceGapCloserUp"
         | "sourceKickAsked"
         | "kicksAsked"
+        | "kickerFactsUntold"
         | "ownerImmobileBy"
         | "kickImmunityEnded"
         | "ownerImmobileEndedIntoCastS"
@@ -2735,10 +2738,13 @@ function outRangeFact(
   };
 }
 
-/** Withheld for a gap-closer nobody can say was up. */
-const OUT_RANGE_UNSURE = {
-  facts: { outRangeable: "withhold (a gap-closer of theirs may have been ready)" },
-};
+/** The row's facts of the kickers, and the reading each prints. */
+const KICKER_FACTS = {
+  nearestKickerDistYd: "nearestKickerDistYd",
+  nearestKicker: "nearestKickerName",
+  kickersInRange: "kickersInRange",
+  maxKickRangeYd: "maxKickRangeYd",
+} as const;
 
 /** What a kick-eaten line says of the enemy's hands beside the kick itself:
  * that the cast could have gone out of reach (none of the kicker's
@@ -2752,6 +2758,7 @@ function withEnemyHands<C extends CandidateEvent>(
       | "sourceGapCloserUp"
       | "sourceKickAsked"
       | "kicksAsked"
+      | "kickerFactsUntold"
     >
   >,
   r: ReturnType<typeof kickEatenReach> | undefined,
@@ -2769,7 +2776,7 @@ function withEnemyHands<C extends CandidateEvent>(
     // a withheld one permits nothing, and still names the gap-closer it is
     // withheld for
     ...(up && card.facts.outRangeable?.startsWith(`withhold (${up.name} ready`)
-      ? [{ facts: ["outRangeable"], buttons: [up], otherwise: OUT_RANGE_UNSURE }]
+      ? claim(["outRangeable"], [up])
       : []),
     ...(card.facts.outRangeable?.startsWith("yes")
       ? claim(
@@ -2786,7 +2793,9 @@ function withEnemyHands<C extends CandidateEvent>(
         )
       : []),
     ...claim(
-      ["nearestKickerDistYd", "nearestKicker", "kickersInRange", "maxKickRangeYd"],
+      Object.entries(KICKER_FACTS).flatMap(([fact, of]) =>
+        k.kickerFactsUntold?.includes(of) === false ? [] : [fact],
+      ),
       kicks.map((x) => x.button),
     ),
     ...claim(
@@ -5743,7 +5752,15 @@ export function externalPressWindowOf(
     ownerId: owner.id,
     victimId: victim.id,
     fromS,
-    covers: externalCoversBeforeDeath(wide, cd, fromS),
+    covers: externalCoversBeforeDeath(
+      wide,
+      cd,
+      fromS,
+      dropsUnknown() ? MAYBE : STANDING,
+    ),
+    ...(dropsUnknown() && {
+      coversElse: externalCoversBeforeDeath(wide, cd, fromS, PROVEN),
+    }),
     reachYd,
     reachNotRead:
       reachYd === null

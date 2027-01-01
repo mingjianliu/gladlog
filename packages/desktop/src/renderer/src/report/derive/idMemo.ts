@@ -1,3 +1,5 @@
+import { stackSetting } from "@gladlog/analysis";
+
 import { sourceMemoReady } from "./sourceMemo";
 import type { ReportSource } from "./types";
 
@@ -62,7 +64,7 @@ export function idMemoGet<T>(
 ): T | undefined {
   const id = sourceIdentity(source);
   if (id === undefined) return undefined;
-  const k = `${key}\u0000${id}`;
+  const k = `${key}\u0000${id}\u0000${stackSetting()}`;
   const e = cache.get(k);
   if (!e) return undefined;
   const same =
@@ -82,7 +84,7 @@ export function idMemoPut<T>(
 ): void {
   const id = sourceIdentity(source);
   if (!sourceMemoReady() || id === undefined) return;
-  const k = `${key}\u0000${id}`;
+  const k = `${key}\u0000${id}\u0000${stackSetting()}`;
   cache.delete(k);
   cache.set(k, { inputs, value });
   while (cache.size > ID_MEMO_MAX) cache.delete(cache.keys().next().value!);

@@ -532,8 +532,9 @@ export interface IContestedTradeFact {
   ownerCCCasts: number;
   /** Enemy interrupts usable at segment start (`isInterruptUsable`: off
    * cooldown, kicker alive and not in a cast-blocking CC) — cast-risk context,
-   * printed only when the named CC has a cast to interrupt. */
-  enemyInterruptsReady: number;
+   * printed only when the named CC has a cast to interrupt; none where one of
+   * them is not told (`untold`). */
+  enemyInterruptsReady?: number;
 }
 
 const CONTESTED_TRADE_TEXT =
@@ -560,10 +561,10 @@ export type ContestedTailForm = "risk" | "instant" | "silent";
  */
 export function contestedTradeTail(
   interruptible: InterruptibleCast | undefined,
-  enemyInterruptsReady: number,
+  enemyInterruptsReady: number | undefined,
 ): string {
   if (interruptible === "bar" || interruptible === "channel")
-    return `; enemy interrupts ready: ${enemyInterruptsReady} — ${CONTESTED_TRADE_TEXT} ${CONTESTED_CAST_RISK_TEXT} ${CONTESTED_EV_TEXT}`;
+    return `${enemyInterruptsReady === undefined ? "" : `; enemy interrupts ready: ${enemyInterruptsReady}`} — ${CONTESTED_TRADE_TEXT} ${CONTESTED_CAST_RISK_TEXT} ${CONTESTED_EV_TEXT}`;
   if (interruptible === "none")
     return ` — ${CONTESTED_TRADE_TEXT} ${CONTESTED_INSTANT_TEXT} ${CONTESTED_EV_TEXT}`;
   return ` — ${CONTESTED_TRADE_TEXT} ${CONTESTED_EV_TEXT}`;
@@ -587,6 +588,7 @@ export function contestedTailForm(tail: string): ContestedTailForm | null {
   const risk = /^; enemy interrupts ready: (\d+) — /.exec(tail);
   if (risk)
     return tail === contestedTradeTail("bar", Number(risk[1])) ? "risk" : null;
+  if (tail === contestedTradeTail("bar", undefined)) return "risk";
   if (tail === contestedTradeTail("none", 0)) return "instant";
   if (tail === contestedTradeTail(undefined, 0)) return "silent";
   return null;
@@ -643,7 +645,7 @@ export function computeContestedTradeFacts(
   owner: ICombatUnit,
   enemies: ICombatUnit[],
   contestedSegments: IContestedSegment[],
-  offensiveWindows: IOffensiveWindow[],
+  offensiveWindows: readonly IOffensiveWindow[],
   enemyHealerCCInstances: CCWithDR,
   /** the enemy healer's DR history beyond `enemyHealerCCInstances` — its
    * `drHistoryOnly` (fact6 F20: a control reflected back onto it) */
@@ -759,7 +761,9 @@ export function computeContestedTradeFacts(
       // the shared cooldown model (GH #159 family 3, pipeline T366)
       combat as AtomicArenaCombat,
     );
-    const enemyInterruptsReady = interrupts.filter(isInterruptUsable).length;
+    const enemyInterruptsReady = interrupts.some((s) => s.untold && !s.ccd)
+      ? undefined
+      : interrupts.filter(isInterruptUsable).length;
 
     facts.push({
       fromSeconds: seg.fromSeconds,
@@ -856,6 +860,8 @@ export interface IWindowContribution {
   toSeconds: number;
   /** Full vulnerability span this contribution belongs to. */
   vulnFromSeconds: number;
+  /** `IOffensiveWindow.spanUntold` */
+  spanUntold?: true;
   vulnToSeconds: number;
   /**
    * True when the vulnerability span contained no qualifying team damage burst
@@ -1344,6 +1350,7 @@ export function computeWindowContributions(
       fromSeconds,
       toSeconds,
       vulnFromSeconds: w.fromSeconds,
+      ...(w.spanUntold && { spanUntold: true }),
       vulnToSeconds: w.toSeconds,
       unpunished,
       teamDamageInVulnSpan: w.friendlyDamageInWindow,
@@ -1399,7 +1406,7 @@ export function computeWindowCreationFacts(
   owner: ICombatUnit,
   enemies: ICombatUnit[],
   slackSegments: ISlackSegment[],
-  offensiveWindows: IOffensiveWindow[],
+  offensiveWindows: readonly IOffensiveWindow[],
   enemyHealerCCInstances: CCWithDR,
   /** the enemy healer's DR history beyond `enemyHealerCCInstances` — its
    * `drHistoryOnly` (fact6 F20: a control reflected back onto it) */
@@ -1543,6 +1550,9 @@ export function buildHealerOffenseSummary(
   enemyHealerTrinketSummary?: Parameters<
     typeof hiddenTrinketPressRemainingSeconds
   >[0],
+  /** the windows a fact of a span outside every window is held to: all that
+   * may have been (`IKillWindowsTold.ways`) */
+  anyWindow: readonly IOffensiveWindow[] = offensiveWindows,
 ): IHealerOffenseSummary {
   // One predicate for "could not cast", built as `healingGaps` and
   // `positionAnalysis` build it, for every reader of the section: the slack
@@ -1586,7 +1596,7 @@ export function buildHealerOffenseSummary(
       ownerCannotCast,
       ownerPurgeTimesSeconds,
     ).segments,
-    offensiveWindows,
+    anyWindow,
     enemyHealerCCInstances,
     enemyHealerDrHistoryOnly,
     enemyHealerTrinketSummary,
@@ -1611,7 +1621,7 @@ export function buildHealerOffenseSummary(
       owner,
       enemies,
       segments,
-      offensiveWindows,
+      anyWindow,
       enemyHealerCCInstances,
       enemyHealerDrHistoryOnly,
     ),
@@ -1799,6 +1809,7 @@ export function formatHealerOffenseForContext(
       // span itself is appended when it extends meaningfully past the burst.
       const spanNote =
         w.vulnToSeconds - w.vulnFromSeconds > w.toSeconds - w.fromSeconds + 2
+          && !w.spanUntold
           ? `; target defenseless ${fmtTime(w.vulnFromSeconds)}–${fmtTime(w.vulnToSeconds)}`
           : "";
       lines.push(

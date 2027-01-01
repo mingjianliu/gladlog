@@ -3,11 +3,11 @@ import {
   annotateMissedPurgesWithKillWindows,
   blockedSecondsText,
   chargeOn,
-  computeOffensiveWindows,
   fmtTime,
   type ICCEfficiencyStat,
   type IDispelEvent,
   type IMissedPurgeWindow,
+  killWindowsTold,
   missedPurgeNotActionable,
   missedPurgesFor,
   roundEndMs,
@@ -226,8 +226,8 @@ function deriveDispelDashUncached(
     const theirs = dispelSummaryOf(legacy, enemies, friends);
     // Annotate whether each missed purge falls inside one of our kill windows
     // (the same annotation predicate the prompt side uses)
-    const windows = computeOffensiveWindows(enemies, friends, legacy);
-    annotateMissedPurgesWithKillWindows(ours.missedPurgeWindows, windows);
+    const { ways } = killWindowsTold(enemies, friends, legacy);
+    annotateMissedPurgesWithKillWindows(ours.missedPurgeWindows, ...ways);
 
     const isDeliberate = (d: IDispelEvent): boolean =>
       d.dispelKind === "deliberate";
@@ -304,7 +304,7 @@ function deriveDispelDashUncached(
     );
 
     const missedPurges: DispelInstance[] = ours.missedPurgeWindows
-      .filter((w) => tInRange(w.timeSeconds, range))
+      .filter((w) => !w.untold && tInRange(w.timeSeconds, range))
       .map((w) => ({ w, inWindow: chargeOn(() => w.killWindowDefensesDown ?? []) }))
       .map(({ w, inWindow }) => ({
         tS: w.timeSeconds,
@@ -318,7 +318,7 @@ function deriveDispelDashUncached(
             ? translate(lang, "report.dispel.inKillWindow")
             : "",
           cd: w.purgeWasOnCD ? translate(lang, "report.dispel.purgeOnCd") : "",
-          locked: w.purgersLockedOut
+          locked: w.purgersLockedOut && !w.lockUntold
             ? translate(lang, "report.dispel.dispellersLocked", {
                 blocked: lockedSecondsSuffix(w.purgersBlockedS, lang),
               })
@@ -341,7 +341,7 @@ function deriveDispelDashUncached(
     missedPurges.sort((a, b) => a.tS - b.tS);
 
     const missedCleanses: DispelInstance[] = ours.missedCleanseWindows
-      .filter((w) => tInRange(w.timeSeconds, range))
+      .filter((w) => !w.untold && tInRange(w.timeSeconds, range))
       .map((w) => ({
         tS: w.timeSeconds,
         ...spellMessage(lang, "report.dispel.missedCleanse", {
@@ -351,7 +351,7 @@ function deriveDispelDashUncached(
           cd: w.cleanseWasOnCD
             ? translate(lang, "report.dispel.cleanseOnCd")
             : "",
-          locked: w.dispellersLockedOut
+          locked: w.dispellersLockedOut && !w.lockUntold
             ? translate(lang, "report.dispel.dispellersLocked", {
                 blocked: lockedSecondsSuffix(w.dispellersBlockedS, lang),
               })

@@ -32,6 +32,7 @@ import {
   enemySourceIds,
 } from "../utils/cannotCastIntervals";
 import { interruptForUnit, observedOwnerKick } from "../utils/enemyInterrupts";
+import { type Say, toldAmong, toldOf } from "../utils/stackReadiness";
 import { interruptImmuneWindows } from "../utils/talentBehaviors";
 
 /** A stretch of the opportunity the player's interrupt was stopped in,
@@ -106,7 +107,7 @@ export interface ChannelNoteFacts {
    * and the player's interrupt was not stopped — the two read together. 0
    * for a channel that ended in the millisecond it began. Without a known
    * interrupt: the seconds outside the immunity. */
-  openS: number;
+  openS?: number;
 }
 
 const sec = (s: number) => String(Number(s.toFixed(3)));
@@ -220,6 +221,9 @@ export function channelInterruptFacts(
 
   let ownerBlocked: ChannelNoteBlock[] = [];
   let ownerBlockedWhole = false;
+  // what stopped them turns on something nothing is said of (`untold`): the
+  // note says neither that nor what it left open
+  let ownerUntold = false;
   // only for an interrupt the player is known to have: the note does not
   // say what stopped a button it cannot say they hold
   if (kick?.confirmed && endMs > castMs) {
@@ -228,32 +232,52 @@ export function channelInterruptFacts(
       const enemyPlayers = units.filter(
         (u) => u.info && u.reaction !== owner.reaction,
       );
-      const pieces = cannotCastIntervalsForSpells(
-        owner,
-        enemySourceIds(enemyPlayers, units),
-        [kick.spellId],
-        units,
-      )
-        .filter((iv) => iv.from < endMs && iv.to > castMs)
-        .map((iv) => ({
-          from: Math.max(iv.from, castMs),
-          to: Math.min(iv.to, endMs),
-          spell: getEnglishSpellName(iv.spellId),
-          // an end inside the opportunity with no row behind it: a lockout
-          // and the player's own state end by rule, an aura by its removal
-          // (`endLogged`, the interval builder's own provenance)
-          assumedEnd: iv.to < endMs && !iv.lockout && !iv.self && !iv.endLogged,
-          workedOut: !!iv.workedOutEnd,
-        }))
-        // an aura applied and removed in one millisecond stopped nothing
-        .filter((p) => p.to > p.from)
-        .sort((a, b) => a.from - b.from);
-      let covered = castMs;
-      for (const p of pieces)
-        if (p.from <= covered) covered = Math.max(covered, p.to);
-      ownerBlockedWhole = pieces.length > 0 && covered >= endMs;
-      shut.push(...pieces);
-      ownerBlocked = pieces.map((p) => ({
+      const read = (say: Say) =>
+        cannotCastIntervalsForSpells(
+          owner,
+          enemySourceIds(enemyPlayers, units),
+          [kick.spellId],
+          units,
+          undefined,
+          say,
+        )
+          .filter((iv) => iv.from < endMs && iv.to > castMs)
+          .map((iv) => ({
+            from: Math.max(iv.from, castMs),
+            to: Math.min(iv.to, endMs),
+            spell: getEnglishSpellName(iv.spellId),
+            // an end inside the opportunity with no row behind it: a lockout
+            // and the player's own state end by rule, an aura by its removal
+            // (`endLogged`, the interval builder's own provenance)
+            assumedEnd:
+              iv.to < endMs && !iv.lockout && !iv.self && !iv.endLogged,
+            workedOut: !!iv.workedOutEnd,
+          }))
+          // (how an end the note says nothing of was found is no difference)
+          .map((p) => (p.assumedEnd ? p : { ...p, workedOut: false }))
+          // an aura applied and removed in one millisecond stopped nothing
+          .filter((p) => p.to > p.from)
+          .sort((a, b) => a.from - b.from);
+      // covered end to end, and by what
+      const wholeBy = (say: Say): string | null => {
+        const pieces = read(say);
+        let covered = castMs;
+        for (const p of pieces)
+          if (p.from <= covered) covered = Math.max(covered, p.to);
+        return pieces.length > 0 && covered >= endMs
+          ? [...new Set(pieces.map((p) => p.spell))].join()
+          : null;
+      };
+      const whole = toldOf(wholeBy);
+      // (held from end to end whichever way: the pieces both readings have)
+      const pieces = whole ? toldAmong(read) : toldOf(read);
+      ownerUntold = !pieces;
+      ownerBlockedWhole =
+        !!whole &&
+        [...new Set(pieces?.map((p) => p.spell))].join() === whole;
+      if (whole) shut.push({ from: castMs, to: endMs });
+      else shut.push(...(pieces ?? []));
+      ownerBlocked = (pieces ?? []).map((p) => ({
         fromS: rel(p.from),
         toS: rel(p.to),
         spell: p.spell,
@@ -277,6 +301,7 @@ export function channelInterruptFacts(
       at = p.to;
     }
   }
+  const openS = Math.max(0, endMs - castMs - shutMs) / 1000;
   return {
     interrupt: kick
       ? { name: kick.name, confirmed: kick.confirmed }
@@ -288,7 +313,7 @@ export function channelInterruptFacts(
     ...(casterImmuneLater.length ? { casterImmuneLater } : {}),
     ownerBlocked,
     ownerBlockedWhole,
-    openS: Math.max(0, endMs - castMs - shutMs) / 1000,
+    ...((!ownerUntold || openS === 0) && { openS }),
   };
 }
 
@@ -302,7 +327,10 @@ export function channelNoteNamesInterrupt(
   f: Pick<ChannelNoteFacts, "interrupt" | "openS">,
 ): boolean {
   return (
-    typeof f.interrupt === "object" && f.interrupt.confirmed && f.openS > 0
+    typeof f.interrupt === "object" &&
+    f.interrupt.confirmed &&
+    f.openS !== undefined &&
+    f.openS > 0
   );
 }
 
@@ -363,7 +391,7 @@ export function channelNote(f: ChannelNoteFacts): string {
             .join(", ")}.`,
     );
   }
-  if (typeof f.interrupt === "object" && f.interrupt.confirmed && f.openS <= 0)
+  if (typeof f.interrupt === "object" && f.interrupt.confirmed && f.openS === 0)
     parts.push(`${CHANNEL_NOTE_NO_OPENING} ${f.interrupt.name}.`);
   if (channelNoteNamesInterrupt(f))
     parts.push(

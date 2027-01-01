@@ -1,8 +1,15 @@
-import { type RawStreams, roundDurationSOf } from "@gladlog/analysis";
+import {
+  attachStackRound,
+  prepareAnalysedRound,
+  type RawStreams,
+  roundDurationSOf,
+  stackSetting,
+} from "@gladlog/analysis";
 
 import { bridge } from "../../bridge";
 import { sourceIdentity } from "./idMemo";
 import { toLegacySafe } from "./legacySource";
+import { onSourceMemoScope } from "./sourceMemo";
 import type { ReportSource } from "./types";
 
 /**
@@ -192,6 +199,35 @@ export function getRawStreamsSync(
   }
   return streams;
 }
+
+// With the action stack on, a page is read on the round's raw rows once they
+// are in, whichever of its derives comes first; what was kept before is not
+// asked for again.
+const streamsSeen = new WeakMap<RawStreams, number>();
+let streamsNo = 0;
+const scopeOf = (source: ReportSource): string => {
+  const setting = stackSetting();
+  const streams = setting && getRawStreamsSync(source);
+  if (!streams) return setting;
+  if (!streamsSeen.has(streams)) streamsSeen.set(streams, ++streamsNo);
+  return `${setting}|${streamsSeen.get(streams)}`;
+};
+// (by the converted copy: one dropped and made again is entered again)
+const entered = new WeakMap<object, string>();
+onSourceMemoScope({
+  of: scopeOf,
+  enter(source) {
+    const scope = scopeOf(source);
+    const round = toLegacySafe(source);
+    if (entered.get(round) === scope) return;
+    entered.set(round, scope);
+    const streams = getRawStreamsSync(source);
+    attachStackRound(round, streams);
+    // …and the copy that ends where the round was over, which the prompt and
+    // the packs read
+    prepareAnalysedRound(round, streams);
+  },
+});
 
 /** Read or join the storage-aware writer. A reader must never guess a
  * shuffle archive ID and race the report's own prefetch. */

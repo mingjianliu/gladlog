@@ -47,6 +47,7 @@ import { incomingPressureEvents } from "../utils/incomingPressure";
 import { fmtTime } from "../utils/renderGrid";
 import { buildRosterSides } from "../utils/rosterSide";
 import { isInstantCast } from "../utils/spellMechanics";
+import { toldOf } from "../utils/stackReadiness";
 import { roomFor } from "../utils/wholeLists";
 
 /** How far back from a death the window reaches (seconds). */
@@ -164,19 +165,23 @@ export function peelOptionsForDeaths(params: {
             enemyCC.find((x) => x.playerName === name)?.ccInstances ?? [],
         });
         if (!sampler) continue;
-        const secs: number[] = [];
-        let firstDist = 0;
-        let firstDr = "n/a";
-        for (let s = Math.ceil(tD - PEEL_LOOKBACK_S); s < tD; s++) {
-          const st = sampler.stateAt(attacker, s);
-          if (!st.ok) continue;
-          if (secs.length === 0) {
-            firstDist = st.distanceYards;
-            firstDr = st.dr;
+        const usable = toldOf((say) => {
+          const secs: number[] = [];
+          let firstDist = 0;
+          let firstDr = "n/a";
+          for (let s = Math.ceil(tD - PEEL_LOOKBACK_S); s < tD; s++) {
+            const st = sampler.stateAt(attacker, s, say);
+            if (!st.ok) continue;
+            if (secs.length === 0) {
+              firstDist = st.distanceYards;
+              firstDr = st.dr;
+            }
+            secs.push(s);
           }
-          secs.push(s);
-        }
-        if (secs.length < PEEL_MIN_USABLE_S) continue;
+          return { secs, firstDist, firstDr };
+        });
+        if (!usable || usable.secs.length < PEEL_MIN_USABLE_S) continue;
+        const { secs, firstDist, firstDr } = usable;
         const from = secs[0]!;
         const trinketReady = pvpTrinketReadyAtSecond(trinket, from);
         perDeath.push({

@@ -1712,9 +1712,34 @@ const INDEX_A: PredicateRow[] = [
     mod: stackReadiness,
   },
   {
+    file: `${A}/utils/stackReadiness.ts`,
+    symbol: "untold",
+    mod: stackReadiness,
+  },
+  {
+    file: `${A}/utils/stackReadiness.ts`,
+    symbol: "toldOf",
+    mod: stackReadiness,
+  },
+  {
+    file: `${A}/utils/stackReadiness.ts`,
+    symbol: "toldAmong",
+    mod: stackReadiness,
+  },
+  {
+    file: `${A}/utils/stackReadiness.ts`,
+    symbol: "stackSetting",
+    mod: stackReadiness,
+  },
+  {
     file: `${A}/utils/cooldowns.ts`,
     symbol: "standingFlips",
     mod: cooldowns,
+  },
+  {
+    file: `${A}/utils/offensiveWindows.ts`,
+    symbol: "killWindowsTold",
+    mod: offensiveWindows,
   },
   {
     file: `${A}/utils/killWindowTargetSelection.ts`,

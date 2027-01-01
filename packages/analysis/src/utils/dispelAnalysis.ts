@@ -118,6 +118,8 @@ import { roundEndMs } from "./roundEnd";
 import { spellRangeForCaster, spellReachForCaster } from "./spellRange";
 import {
   backAtMs,
+  dropsUnknown,
+  MAYBE,
   pressReadiness,
   PROVEN,
   type ReturnDate,
@@ -644,11 +646,13 @@ export function canRemoveAtWindow(
   unit: ICombatUnit,
   w: ICleanseWindowRef,
   round: ICleanseRoundRef,
+  /** what an unknown counts as (`stackReadiness.ts`) */
+  say?: Say,
 ): boolean {
   if (unit.spec === CombatUnitSpec.Warlock_Demonology &&
       !w.targetCharmed && w.dispelType === "Magic" &&
       round.matchStartMs !== undefined && round.units)
-    return removalIdsInHandForWindow(unit, w, round).length > 0;
+    return removalIdsInHandForWindow(unit, w, round, say).length > 0;
   return (
     canRemoveFrom(
       unit,
@@ -659,7 +663,7 @@ export function canRemoveAtWindow(
       round.roundEndAtMs,
     ) &&
     (removalSpellIdsFor(unit, w.dispelType, w.targetCharmed).length === 0 ||
-      removalIdsInHandForWindow(unit, w, round).length > 0) &&
+      removalIdsInHandForWindow(unit, w, round, say).length > 0) &&
     // R242 (T679): Reverse Magic only where the window found it usable —
     // the holder free to cast and the target in its radius
     (!reverseMagicIsTheRemoval(unit, w.dispelType, w.targetCharmed) ||
@@ -2275,6 +2279,11 @@ export interface IMissedCleanseWindow {
    * cast — the intersection the gate above reads (`dispellersBlockedMsInWindow`);
    * absent when there is no dispeller. Facts only (work order 2026-10-14c #12). */
   dispellersBlockedS?: number;
+  /** whether anyone could have dispelled it at all is not told (`untold`):
+   * no line and no count is made of it */
+  untold?: true;
+  /** …nor whether they were locked out of it */
+  lockUntold?: true;
   /** with the action stack on: `freedomUnproven`, unit ids */
   freedomUnproven?: string[];
   /** …the dispellers who could not have done it by themselves, unit ids
@@ -2331,12 +2340,13 @@ export interface ICCEfficiencyStat {
   totalCCWindows: number;
   /** CC windows dispelled quickly (< threshold) or explicitly dispelled by a teammate */
   cleanseCount: number;
-  /** CC windows that lasted > threshold without a friendly dispel */
-  missedCount: number;
+  /** CC windows that lasted > threshold without a friendly dispel; none, like
+   * the rate, where one of them turns on what nothing is said of (`untold`) */
+  missedCount?: number;
   /** CC windows that ended because of incoming damage (SPELL_AURA_BROKEN_SPELL), not dispelled */
   brokenCount: number;
   /** cleanseCount / (cleanseCount + missedCount), ignoring broken-by-damage windows */
-  cleanseRate: number;
+  cleanseRate?: number;
 }
 
 export interface IMissedPurgeWindow {
@@ -2381,6 +2391,10 @@ export interface IMissedPurgeWindow {
    * purger was hard-CC'd/kick-locked down to free time < the reaction
    * threshold. */
   purgersLockedOut: boolean;
+  /** …is not told (`untold`) */
+  lockUntold?: true;
+  /** …nor, at all, whether any of them could have: no line is made of it */
+  untold?: true;
   /** fact2: seconds of the window during which every purger the gate above
    * asks was unable to cast (`dispellersBlockedMsInWindow`, the gate's own
    * intersection) — the exemption prints it, so "CC'd/locked out" is a
@@ -2456,11 +2470,13 @@ export function missedPurgesFor(
   /** the round's end, for the same (`canOffensivePurge`) */
   roundEndAtMs?: number,
 ): IMissedPurgeWindow[] {
+  const told = (ws: IMissedPurgeWindow[] | undefined) =>
+    ws?.some((w) => w.untold) ? ws.filter((w) => !w.untold) : (ws ?? []);
   if (canOffensivePurge(unit, units, roundEndAtMs))
-    return summary.missedPurgeWindows;
+    return told(summary.missedPurgeWindows);
   return [
-    ...summary.missedPurgeWindows,
-    ...(summary.scopedMissedPurgeWindows ?? []),
+    ...told(summary.missedPurgeWindows),
+    ...told(summary.scopedMissedPurgeWindows),
   ]
     .sort((a, b) => a.timeSeconds - b.timeSeconds)
     .flatMap((w) => {
@@ -2514,22 +2530,30 @@ export function unpurgedForText(
 /** `unpurgedForText`, read back: 1 = the whole seconds it printed. */
 export const UNPURGED_FOR_RE_SRC = String.raw`unpurged for (\d+)s`;
 
-/** Marks missed purges that fell inside a friendly kill window. Mutates in place;
+/** Marks missed purges that fell inside a friendly kill window — with the
+ * windows read more than one way (`IKillWindowsTold.ways`), in each of them.
+ * Mutates in place;
  *  kept separate from reconstructDispelSummary so its signature (and all call sites) stay unchanged. */
 export function annotateMissedPurgesWithKillWindows(
   missedPurgeWindows: IMissedPurgeWindow[],
-  offensiveWindows: Array<{
-    fromSeconds: number;
-    toSeconds: number;
-    defensesDown?: AccusedButton[];
-  }>,
+  ...ways: ReadonlyArray<
+    ReadonlyArray<{
+      fromSeconds: number;
+      toSeconds: number;
+      defensesDown?: AccusedButton[];
+    }>
+  >
 ): void {
   for (const miss of missedPurgeWindows) {
-    const inside = offensiveWindows.filter(
-      (w) =>
-        miss.timeSeconds >= w.fromSeconds && miss.timeSeconds < w.toSeconds,
+    const insideOf = ways.map((windows) =>
+      windows.filter(
+        (w) =>
+          miss.timeSeconds >= w.fromSeconds && miss.timeSeconds < w.toSeconds,
+      ),
     );
-    miss.duringKillWindow = inside.length > 0;
+    miss.duringKillWindow = insideOf.every((inside) => inside.length > 0);
+    if (!miss.duringKillWindow) continue;
+    const inside = insideOf.flat();
     // one window that is shown is enough
     const shown =
       inside.find((w) => w.defensesDown?.every((b) => b.proven)) ?? inside[0];
@@ -3394,6 +3418,44 @@ export function dispellersBlockedMsInWindow(
   return coveredMsWithin(intersection ?? [], startMs, endMs);
 }
 
+/** The seconds every one of them was unable to cast and whether that left
+ * them no time, as a line may say it (`untold`): `both` = nothing unknown a
+ * lock, and all of it. */
+function lockTold(
+  dispellers: ICombatUnit[],
+  startMs: number,
+  endMs: number,
+  both: readonly CannotCastSrc[] | undefined,
+  freeThresholdMs: number,
+  spellIdsOf: (d: ICombatUnit) => readonly string[],
+): { lockUntold?: true; blockedUntold?: true } {
+  if (!both) return {};
+  const [least, most] = both.map((src) => ({
+    out: dispellersLockedOutForWindow(
+      dispellers,
+      startMs,
+      endMs,
+      src,
+      freeThresholdMs,
+      spellIdsOf,
+    ),
+    // as the line prints it
+    said: blockedSecondsText(
+      (dispellersBlockedMsInWindow(
+        dispellers,
+        startMs,
+        endMs,
+        src,
+        spellIdsOf,
+      ) ?? 0) / 1000,
+    ),
+  }));
+  return {
+    ...(least!.out !== most!.out && { lockUntold: true as const }),
+    ...(least!.said !== most!.said && { blockedUntold: true as const }),
+  };
+}
+
 /** Of these dispellers, the ones whose time free for the press rests on a
  * control or lock nothing proves either way: alone, they are locked out by
  * one of the two readings and not by the other. */
@@ -3977,6 +4039,7 @@ export function formatMissedCleanseExemption(
     | "cleanseWasOnCD"
     | "cdBurnedOn"
     | "dispellersLockedOut"
+    | "lockUntold"
     | "dispellersBlockedS"
     | "losReachable"
     | "reachFromSeconds"
@@ -3995,7 +4058,7 @@ export function formatMissedCleanseExemption(
   // Feasibility gates (2026-08-02): infeasible windows are still rendered (the
   // fact layer hides nothing), but carry explicit exemption context so the
   // model stops calling an impossible dispel a mistake.
-  if (w.dispellersLockedOut)
+  if (w.dispellersLockedOut && !w.lockUntold)
     out += ` | dispellers were CC'd/locked out${blockedForText(w.dispellersBlockedS)} — not actionable`;
   out += noReachText(w, "dispeller", "debuff", MISSED_CLEANSE_THRESHOLD_S);
   if (w.drChainRisk)
@@ -4146,6 +4209,7 @@ export function formatMissedPurgeExemption(
     IMissedPurgeWindow,
     | "purgersLockedOut"
     | "purgersBlockedS"
+    | "lockUntold"
     | "losReachable"
     | "reachFromSeconds"
     | "purgeReadyAtSeconds"
@@ -4161,7 +4225,7 @@ export function formatMissedPurgeExemption(
   if (w.viaScopedTool)
     out += ` | your removal for it: ${w.viaScopedTool.name} (${w.viaScopedTool.note})`;
   const why = missedPurgeNotActionable(w);
-  if (why.lockedOut)
+  if (why.lockedOut && !w.lockUntold)
     out += ` | purgers were CC'd/locked out${blockedForText(w.purgersBlockedS)} — not actionable`;
   out += noReachText(
     w,
@@ -4300,6 +4364,12 @@ function reconstructDispelSummaryUncached(
   const provenSrc: CannotCastSrc | undefined = stackOn()
     ? { ...cannotCastSrc, say: PROVEN, memo: new Map() }
     : undefined;
+  /** what a line says of the locks is said where it is the same with the
+   * unknown ones no lock and all of them one (`untold`) */
+  const eitherWay: readonly [CannotCastSrc, CannotCastSrc] | undefined =
+    dropsUnknown()
+      ? [{ ...cannotCastSrc, say: MAYBE, memo: new Map() }, provenSrc!]
+      : undefined;
   const friendlyPlayerById = new Map(friends.map((u) => [u.id, u]));
   const enemyPlayerById = new Map(enemies.map((u) => [u.id, u]));
   // the CC's possible casters for the DR history's recast test
@@ -4719,6 +4789,7 @@ function reconstructDispelSummaryUncached(
       cleanseCount: number;
       missedCount: number;
       brokenCount: number;
+      untold?: true;
     }
   >();
 
@@ -5344,20 +5415,23 @@ function reconstructDispelSummaryUncached(
             capableDispellers.length === 0
           )
             continue;
-          const allDispellersBlocked =
+          const allBlocked = (src: CannotCastSrc) =>
             capableDispellers.length > 0 &&
             capableDispellers.every((dispeller) =>
               isPurgerFullyBlockedDuringWindow(
                 dispeller,
                 applyTs,
                 removal.ts,
-                cannotCastSrc,
+                src,
                 // FT-T10: a lockout on another school leaves the
                 // dispel (the spells `removalSpellIdsFor` names)
                 removalIds(dispeller),
               ),
             );
-          if (allDispellersBlocked) {
+          const missUntold =
+            !!eitherWay && allBlocked(eitherWay[0]) !== allBlocked(eitherWay[1]);
+          if (missUntold) eff.untold = true;
+          if (allBlocked(cannotCastSrc)) {
             // Not a missed opportunity — no one could act
             continue;
           }
@@ -5599,6 +5673,7 @@ function reconstructDispelSummaryUncached(
             // a 150-match corpus, together they hold back ~24% of the blame
             // candidates):
             targetCharmed: charmed,
+            ...(missUntold && { untold: true as const }),
             dispellersLockedOut: dispellersLockedOutForWindow(
               capableDispellers,
               applyTs,
@@ -5609,6 +5684,14 @@ function reconstructDispelSummaryUncached(
               (d) => removalIds(d),
             ),
             ...(() => {
+              const { blockedUntold, ...lock } = lockTold(
+                capableDispellers,
+                applyTs,
+                removal.ts,
+                eitherWay,
+                MISSED_CLEANSE_THRESHOLD_S * 1000,
+                removalIds,
+              );
               const b = dispellersBlockedMsInWindow(
                 capableDispellers,
                 applyTs,
@@ -5616,7 +5699,9 @@ function reconstructDispelSummaryUncached(
                 cannotCastSrc,
                 (d) => removalIds(d),
               );
-              return b === null ? {} : { dispellersBlockedS: b / 1000 };
+              return b === null || blockedUntold
+                ? lock
+                : { ...lock, dispellersBlockedS: b / 1000 };
             })(),
             ...freedomUnproven(
               capableDispellers,
@@ -5838,18 +5923,21 @@ function reconstructDispelSummaryUncached(
                     purgePetOutDuring(p, applyTs, windowEndMs),
                 )
               : [];
-            const generalOpen =
+            const openUnder = (src: CannotCastSrc) =>
               generalPurgers.length > 0 &&
               !generalPurgers.every((purger) =>
                 isPurgerFullyBlockedDuringWindow(
                   purger,
                   applyTs,
                   windowEndMs,
-                  cannotCastSrc,
+                  src,
                   // FT-T10: a lockout on another school leaves the purge
                   [...purgeSpellIdsOf(purger)],
                 ),
               );
+            const generalOpen = openUnder(cannotCastSrc);
+            const windowUntold =
+              !!eitherWay && openUnder(eitherWay[0]) !== openUnder(eitherWay[1]);
             // P-P5b = C: scoped holders whose tool covers this buff and who
             // were not locked out for the whole window
             const scoped = scopedHolders.flatMap((h) => {
@@ -6050,6 +6138,7 @@ function reconstructDispelSummaryUncached(
                 spellName,
                 spellId,
                 priority,
+                ...(windowUntold && { untold: true as const }),
                 purgeWasOnCD,
                 ...(purgeWasOnCD ? { purgeReadyAtSeconds: teamReadyAt } : {}),
                 cdBurnedOn,
@@ -6078,7 +6167,19 @@ function reconstructDispelSummaryUncached(
                             .filter((x) => x.unit === u)
                             .map((x) => x.tool.castSpellId),
                       );
-                  return b === null ? {} : { purgersBlockedS: b / 1000 };
+                  const { blockedUntold, ...lock } = generalOpen
+                    ? lockTold(
+                        eligiblePurgers,
+                        applyTs,
+                        windowEndMs,
+                        eitherWay,
+                        MISSED_PURGE_THRESHOLD_S * 1000,
+                        (p) => [...purgeSpellIdsOf(p)],
+                      )
+                    : {};
+                  return b === null || blockedUntold
+                    ? lock
+                    : { ...lock, purgersBlockedS: b / 1000 };
                 })(),
                 purgersLockedOut: generalOpen
                   ? dispellersLockedOutForWindow(
@@ -6216,10 +6317,12 @@ function reconstructDispelSummaryUncached(
 
   const ccEfficiency: ICCEfficiencyStat[] = [...efficiencyMap.values()]
     .filter((e) => e.totalCCWindows > 0)
-    .map((e) => {
-      const dispelableWindows = e.cleanseCount + e.missedCount;
+    .map(({ untold: open, missedCount, ...e }) => {
+      if (open) return e;
+      const dispelableWindows = e.cleanseCount + missedCount;
       return {
         ...e,
+        missedCount,
         // Rate only counts windows where dispel was possible (excludes broken-by-damage)
         cleanseRate:
           dispelableWindows > 0 ? e.cleanseCount / dispelableWindows : 1,
@@ -6275,7 +6378,10 @@ export function formatDispelContextForAI(summary: IDispelSummary): string[] {
 
   // Cleanse summary
   const totalCCWindows = ccEfficiency.reduce((s, e) => s + e.totalCCWindows, 0);
-  const totalMissed = ccEfficiency.reduce((s, e) => s + e.missedCount, 0);
+  const totalMissed = ccEfficiency.reduce(
+    (s, e) => s + (e.missedCount ?? 0),
+    0,
+  );
   const totalCleansed = ccEfficiency.reduce((s, e) => s + e.cleanseCount, 0);
   const totalBroken = ccEfficiency.reduce((s, e) => s + e.brokenCount, 0);
 

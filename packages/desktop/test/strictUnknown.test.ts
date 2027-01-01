@@ -130,7 +130,7 @@ describe("尺子自己", () => {
     expect(said(page(["cdCcSpell"], full), page(["cdCcSpell"], { ...left, detail: "驱了 X" }), "drop")).toEqual(["detail"]);
     expect(said(page(["cdCcSpell"], full), page(["cdCcSpell"], row({}, "驱了")), "drop")).toEqual(["text › facts › x"]);
   });
-  it("撤卡:危机说明整条撤;突进不明换成「可能有」,不许放行成「可以」", () => {
+  it("撤卡:危机说明整条撤;突进不明就不说,不许放行成「可以」", () => {
     const crisis = "Crisis on A at 70s (35% HP): response recorded. Cooldown list: B. This does not prove usability.";
     const died = (claimed: boolean, notes?: string[]) => ({
       ...card("a", true),
@@ -141,12 +141,11 @@ describe("尺子自己", () => {
     expect(said(input(died(true, was)), input(died(true, ["other"])), "drop")).toEqual([]);
     expect(said(input(died(true, was)), input(died(true, [crisis])), "drop")).toContain("decisionNotes");
     expect(said(input(died(false, was)), input(died(false, ["other"])), "drop")).toContain("decisionNotes");
-    const eaten = (outRangeable: string) => ({
-      ...card("a", true, { outRangeable }),
+    const eaten = (outRangeable?: string) => ({
+      ...card("a", true, outRangeable ? { outRangeable } : {}),
       handClaims: [{ facts: ["outRangeable"], buttons: [button(false)] }],
     });
-    const unsure = "withhold (a gap-closer of theirs may have been ready)";
-    expect(said(input(eaten("withhold (Charge ready)")), input(eaten(unsure)), "drop")).toEqual([]);
+    expect(said(input(eaten("withhold (Charge ready)")), input(eaten()), "drop")).toEqual([]);
     expect(said(input(eaten("withhold (Charge ready)")), input(eaten("yes (20 yd)")), "drop")).toEqual(["facts › outRangeable"]);
   });
   it("降级:该标的没标、不该标的标了,都报", () => {

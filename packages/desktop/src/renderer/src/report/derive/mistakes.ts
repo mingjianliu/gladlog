@@ -3,9 +3,10 @@ import {
   annotateMissedPurgesWithKillWindows,
   type CandidateEvent,
   CARD_TYPES,
-  computeOffensiveWindows,
+  dropsUnknown,
   getEnglishSpellName,
   isTimedCandidate,
+  killWindowsTold,
   MENU_ONLY_TYPES,
   type MissedKickKind,
   missedKickKind,
@@ -18,6 +19,7 @@ import {
 import {
   CD_HOARD_RESPONSE_S,
   parseSyncReadyCdEntry,
+  syncReadyCdEntry,
 } from "@gladlog/analysis/src/analysis/candidates/cooldownTiming";
 import type { FactParts } from "@gladlog/analysis/src/analysis/phraseParts";
 import { CombatUnitReaction } from "@gladlog/parser-compat";
@@ -501,6 +503,30 @@ export function syncReadyCdsText(
   );
 }
 
+/** missed-sync-window's `readyCds` as the recorder reads it. A row is of the
+ * healer in the lock and comes from the menu of whichever friend had it first,
+ * so its "yours" is that friend. With the buttons nothing is said of left out
+ * (`dropsUnknown`) that is another friend than with them, and the holders are
+ * said by name; otherwise the row is printed as it is. */
+function syncHoldersAs(
+  c: CandidateEvent,
+  menuOf: string,
+  recorder: string | undefined,
+): { readyCds?: string } {
+  const said = (c.facts as Record<string, string | undefined>).readyCds;
+  if (c.type !== "missed-sync-window" || !said || !dropsUnknown()) return {};
+  return {
+    readyCds: said
+      .split("、")
+      .map((entry) => {
+        const e = parseSyncReadyCdEntry(entry);
+        const holder = e.yours ? menuOf : (e.holder ?? undefined);
+        return syncReadyCdEntry(e.spell, holder, holder === recorder);
+      })
+      .join("、"),
+  };
+}
+
 /**
  * A candidate's card sentence in `lang`. The sentence frame is translated;
  * spell and unit names are embedded as they are (spec §6.14); a fact that is
@@ -836,6 +862,7 @@ export function deriveMistakesUncached(
           kind: "candidate",
           facts: {
             ...(c.facts as Record<string, string | undefined>),
+            ...syncHoldersAs(c, p.name, ownerName),
             ...saveAllocationFacts(c),
           },
           ...(c.factParts ? { parts: c.factParts } : {}),
@@ -900,17 +927,17 @@ export function deriveMistakesUncached(
     const dispels = dispelSummaryOf(legacy, friends, enemies);
     annotateMissedPurgesWithKillWindows(
       dispels.missedPurgeWindows,
-      computeOffensiveWindows(enemies, friends, legacy),
+      ...killWindowsTold(enemies, friends, legacy).ways,
     );
     for (const w of dispels.missedPurgeWindows) {
-      if (!w.duringKillWindow) continue;
+      if (!w.duringKillWindow || w.untold) continue;
       // C3 (user 2026-10-24): a window nobody could have answered is no
       // mistake — every purger locked out, none in range / line of sight,
       // or the purge on cooldown for the whole buff: the prompt's `not
       // actionable` (`missedPurgeNotActionable`, the dispel panel's notes).
       // Before: 73 of 206 cards on 31 rounds sat on such a window.
       const why = missedPurgeNotActionable(w);
-      if (why.lockedOut || why.noReach || why.onCooldownThroughout) continue;
+      if (why.lockedOut || w.lockUntold || why.noReach || why.onCooldownThroughout) continue;
       const charge = missedPurgeCharge(w);
       if (!charge) continue;
       const rule = RULE_BY_TYPE.get("missed-purge-kill-window")!;

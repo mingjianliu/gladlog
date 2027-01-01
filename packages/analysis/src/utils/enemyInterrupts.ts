@@ -32,10 +32,13 @@ import {
 } from "./petPresence";
 import {
   backAtMs,
+  dropsUnknown,
+  pressReadiness,
   type ReturnDate,
   type Say,
   stackReads,
   STANDING,
+  untold,
 } from "./stackReadiness";
 import { isDeadAt } from "./unitDeath";
 
@@ -454,13 +457,7 @@ export function interruptCooldownRemainingMs(
 ): number {
   const ledger = interruptLedgerRemainingMs(unit, spellId, atMs, opts);
   if (!opts?.combat || !stackReads("cooldown")) return ledger;
-  // the stack counts the presses before the instant it is asked at: a kick on
-  // the instant itself is spent unless the caller left it out
-  const askMs =
-    !opts.kicksBefore &&
-    interruptCastsUpTo(unit, spellId, atMs).includes(atMs)
-      ? atMs + 1
-      : atMs;
+  const askMs = interruptAskMs(unit, spellId, atMs, opts.kicksBefore);
   const back = backAtMs(
     ledger === 0 ? -Infinity : askMs + ledger,
     unit,
@@ -472,6 +469,29 @@ export function interruptCooldownRemainingMs(
   );
   return back <= askMs ? 0 : back - askMs;
 }
+
+/** The stack counts the presses before the instant it is asked at: a kick on
+ * the instant itself is spent unless the caller left it out. */
+const interruptAskMs = (
+  unit: ICombatUnit,
+  spellId: string,
+  atMs: number,
+  kicksBefore?: boolean,
+): number =>
+  !kicksBefore && interruptCastsUpTo(unit, spellId, atMs).includes(atMs)
+    ? atMs + 1
+    : atMs;
+
+/** Is nothing to be said of this kick's cooldown at `atMs` (`untold`). */
+const interruptUntold = (
+  unit: ICombatUnit,
+  spellId: string,
+  atMs: number,
+): boolean =>
+  dropsUnknown() &&
+  untold(
+    pressReadiness(true, unit, spellId, interruptAskMs(unit, spellId, atMs)),
+  );
 
 /** `interruptCooldownRemainingMs` as the ledger alone reads it. */
 function interruptLedgerRemainingMs(
@@ -738,6 +758,10 @@ export interface IEnemyInterruptState {
    * now (triage res-readiness F-C5b, ruling A′16). false when the round's
    * units were not handed in — unknown is never "blocked". */
   ccd: boolean;
+  /** whether it was off cooldown is not told (`untold`) — it is on none of
+   * the lists the cooldown decides (`isInterruptUsable`), and a line that
+   * says no kick was up needs every one of them told */
+  untold?: true;
 }
 
 /** Of several units (an owner's pets over a round), the one present at
@@ -772,7 +796,7 @@ function activeUnitAt(
  * and its caster able to cast. The one reading of "enemy interrupts UP"
  * (ruling A′16, 2026-09-30: "usable now", not "off cooldown"). */
 export function isInterruptUsable(s: IEnemyInterruptState): boolean {
-  return s.cdRemainingSeconds === 0 && !s.ccd;
+  return s.cdRemainingSeconds === 0 && !s.ccd && !s.untold;
 }
 
 /**
@@ -852,6 +876,8 @@ export function computeEnemyInterruptAvailability(
       seen,
       assumedReady: cdRemainingSeconds === 0 && !seen,
       ccd,
+      ...(combat &&
+        interruptUntold(enemy, def.spellId, atMs) && { untold: true as const }),
     });
   }
   return result;

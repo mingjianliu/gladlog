@@ -110,7 +110,9 @@ import {
   type Say,
   stackOn,
   STANDING,
+  toldOf,
 } from "../../utils/stackReadiness";
+import { listsAreWhole, roomFor } from "../../utils/wholeLists";
 import { accusing } from "../accusedButtons";
 import {
   type DecisionPoint,
@@ -132,7 +134,6 @@ import {
   INTENT_GUARD_GCD_S,
   NOT_READY_REASONS,
 } from "./shared";
-import { listsAreWhole, roomFor } from "../../utils/wholeLists";
 
 /**
  * HARD_CC_CATEGORIES (P1 sync-lens, 2026-08-15, `missedSyncWindowEvents`):
@@ -2205,6 +2206,8 @@ export function cdHoardedEvents(
     /** the press would land on the owner (their own crisis): what lets a
      * school-limited purge count under a stun (I05 c, `stunLetsPress`) */
     onSelf?: boolean,
+    /** what an unknown counts as (`stackReadiness.ts`) */
+    say?: Say,
   ) => ActWindowState | null,
   /** Triage 2026-09-29 F-H7 / F-H9 (user ruling 2026-09-30, R4 = B, R5 = B):
    * every friendly's own major-cooldown ledger. A save the crisis unit
@@ -2692,6 +2695,27 @@ export function cdHoardedEvents(
           readySpellIds,
           own,
         ) ?? null;
+      // …and the seconds the card prints of it: told where they are the same
+      // whichever way what nothing is said of was (`untold`)
+      const free =
+        act &&
+        toldOf((say) => {
+          const ids = (say === PROVEN ? proven : ready).map((cd) => cd.spellId);
+          const of = ownerActState!(
+            windowFromS,
+            freeSpan.toS,
+            freeSpan.fromS,
+            ids,
+            own,
+            say,
+          );
+          return (
+            of && {
+              all: of.freeAfterS.toFixed(1),
+              longest: of.freeLongestS.toFixed(1),
+            }
+          );
+        });
       // T565 (GH #225 E14, f19caa3b r0): a press the game rejected after the
       // owner died ("You are dead") or after the round ended is no attempt —
       // the rejected presses are read over the window F-H5 states
@@ -3131,10 +3155,10 @@ export function cdHoardedEvents(
           ...(ownerCc && act
             ? {
                 ownerCc,
-                ownerFreeS: act.freeAfterS.toFixed(1),
+                ...(free && { ownerFreeS: free.all }),
                 // only when the free time is in pieces: the longest one
-                ...(act.freeLongestS.toFixed(1) !== act.freeAfterS.toFixed(1)
-                  ? { ownerFreeLongestS: act.freeLongestS.toFixed(1) }
+                ...(free && free.longest !== free.all
+                  ? { ownerFreeLongestS: free.longest }
                   : {}),
               }
             : {}),

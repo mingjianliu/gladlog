@@ -232,15 +232,13 @@ describe("两种世界:按卡种放行的几处,旁边一格都要报", () => {
       ).filter((v) => v.world === "ready"),
     ).toHaveLength(1);
   });
-  it("站远些:「可能有位移」哪边都成立;点名说好了的不成立", () => {
+  it("站远些:不明就不说;「可能有」和点名说好了的都不成立", () => {
     const eaten = (outRangeable: string) =>
       card({ type: "kick-eaten", facts: { t: "10", outRangeable } });
     const unsure = "withhold (a gap-closer of theirs may have been ready)";
     for (const was of ["yes (20 yd)", "withhold (kicker 5.7 yd beyond)"]) {
-      expect(kept(eaten(unsure), [eaten(was)]).out).toEqual([]);
-      expect(kept(eaten("withhold (Harpoon ready)"), [eaten(was)]).out).toEqual(
-        ["outRangeable"],
-      );
+      for (const now of [unsure, "withhold (Harpoon ready)"])
+        expect(kept(eaten(now), [eaten(was)]).out).toEqual(["outRangeable"]);
     }
     expect(kept(eaten("yes (20 yd)"), [eaten(unsure)]).out).toEqual([
       "outRangeable",
