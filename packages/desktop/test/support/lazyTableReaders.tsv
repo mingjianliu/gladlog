@@ -6,7 +6,7 @@ analysisData.ts#failed	module let	hero+talents+names	the state itself	test/lazyT
 analysisData.ts#listeners	module Set	hero+talents+names	listeners of the state	test/lazyTablesFailed.test.tsx › 一直没加载完:30 秒算失败
 batch/autoAnalyze.ts#pendingLabels	module Map	given+hero+talents+names	match id -> its list label, off the stored meta	test/autoAnalyze.test.ts › 开关开 + live → 入队且 startBatch 收到该 id
 batch/autoAnalyze.ts#waitingForIdle	module let	hero+talents+names	an unsubscribe handle	test/autoAnalyze.test.ts › 批量运行中 → 挂起
-batch/batchAnalysis.ts#inFlight	module Set	hero+talents+names	ids of the running units	test/batchAnalysis.test.ts › 取消:逐个定点 cancel 在飞单元
+batch/batchAnalysis.ts#batchId	module let	hero+talents+names	identifier issued by main for cancellation	test/batchAnalysis.test.ts › 代号还没拿到就取消
 batch/batchAnalysis.ts#subscribers	module Set
 matchDocLoader.ts#isolatedOpen	module let
 openTrace.ts#active	module let

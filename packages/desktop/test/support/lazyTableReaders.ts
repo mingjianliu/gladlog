@@ -294,11 +294,14 @@ function scan(): { sites: KeptSite[]; entries: ModelEntry[] } {
       ? from.name.text
       : ts.isIdentifier(from)
         ? (resolved(from)?.declarations ?? [])
-            .map((d) =>
-              ts.isVariableDeclaration(d) && d.initializer
+            .map((d) => {
+              // The batch uses const { analysis, compare } = bridge().
+              if (ts.isBindingElement(d) && ts.isObjectBindingPattern(d.parent))
+                return (d.propertyName ?? d.name).getText();
+              return ts.isVariableDeclaration(d) && d.initializer
                 ? /\.(\w+)\W*$/.exec(d.initializer.getText())?.[1]
-                : undefined,
-            )
+                : undefined;
+            })
             .find(Boolean)
         : // `(bridge() as X).learning` and the like
           /\.(\w+)\W*$/.exec(from.getText())?.[1];

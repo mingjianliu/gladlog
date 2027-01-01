@@ -1,7 +1,8 @@
 # Calls that send something to a model, store, copy or export it (lazyTableReaders.ts).
 # place	call	gate	what stands in front of it instead	the test that shows it
+batch/batchAnalysis.ts#compareSource.outcome	compare.run		startBatch awaits the tables before the first unit	test/lazyTablesFailed.test.tsx › 批量:每场记失败
+batch/batchAnalysis.ts#deepenSource	analysis.deepen		startBatch awaits the tables before the first unit	test/lazyTablesFailed.test.tsx › 批量:每场记失败
 batch/batchAnalysis.ts#processSource	analysis.run		startBatch awaits the tables before the first unit	test/lazyTablesFailed.test.tsx › 批量:每场记失败
-batch/batchAnalysis.ts#processSource	analysis.deepen		startBatch awaits the tables before the first unit	test/lazyTablesFailed.test.tsx › 批量:每场记失败
 components/DevPanel.tsx#AiZone.copy	clipboard.writeText		a call main already made, as it was made	test/devpanel.workbench.test.tsx › code 文本过滤与清空
 components/DevPanel.tsx#InspectZone.copyNode	clipboard.writeText		a node of the stored document	test/devpanel.workbench.test.tsx › key path 搜索命中后自动展开到该节点
 components/StatsDashboard.tsx#StatsDashboard.practiceCard	learning.consolidate		allowed while the tables are missing: main builds the prompt from stored findings and the ledger, and reads none of the three tables	src/main/learning.test.ts › 归并发出的提示不读三张懒加载表
@@ -11,6 +12,6 @@ report/components/ExportButtons.tsx#ExportButtons.handleCopyMarkdown	clipboard.w
 report/components/MatchReport.tsx#MatchReport.copyMarkdown	clipboard.writeText	awaits
 report/components/MatchReport.tsx#MatchReport.exportImage	matches.exportImage	awaits
 report/components/MatchReport.tsx#MatchReport.runWindowAi.r	analysis.analyzeWindow	awaits
-report/components/ProComparisonVerified.tsx#ProComparisonVerified.handleCompare	compare.run		no input before useAnalysisData()	test/lazyTablesFailed.test.tsx › 同水平对比:自动补跑和分析按钮带起都不发
+report/components/ProComparisonVerified.tsx#ProComparisonVerified.handleCompare.outcome	compare.run		no input before useAnalysisData()	test/lazyTablesFailed.test.tsx › 同水平对比:自动补跑和分析按钮带起都不发
 report/components/StructuredAnalysisPanel.tsx#StructuredAnalysisPanel	analysis.deepen		needs `input`, none before useAnalysisData()	test/lazyTablesFailed.test.tsx › AI 分析:按钮不可按
 report/components/StructuredAnalysisPanel.tsx#StructuredAnalysisPanel.runAnalyze	analysis.run		needs `input`, none before useAnalysisData()	test/lazyTablesFailed.test.tsx › AI 分析:按钮不可按
