@@ -1,7 +1,13 @@
+import { Fragment } from "react";
+
 import { useT } from "../../i18n/LangProvider";
 import type { DispelDash } from "../derive/dispelDash";
 import type { KickDashRow } from "../derive/kickDash";
-import { type Mistake, mistakeMomentLists } from "../derive/mistakes";
+import {
+  countMomentsBySeverity,
+  type Mistake,
+  mistakeMomentLists,
+} from "../derive/mistakes";
 import type { VulnBand } from "../derive/vulnWindows";
 
 /**
@@ -36,15 +42,12 @@ export function KpiChips({
   // Without a recorder: every moment of our side, and no "teammates".
   const { main, mates } = mistakeMomentLists(mistakes, recorderKnown);
   const mateMoments = mates.length;
-  const major = main.filter((m) => m.severity === "major").length;
-  const rest = main.length - major;
-  // That list stands above the card's own three-way filter: one number per
-  // severity, in its labels. (With a recorder the chip keeps its two parts.)
-  const bySeverity = (["major", "average", "minor"] as const)
-    .map((s) => ({ s, n: main.filter((m) => m.severity === s).length }))
-    .filter(({ n }) => n > 0)
-    .map(({ s, n }) => `${n} ${t(`report.mistakeSev.${s}`)}`)
-    .join(" · ");
+  // One number per severity that has any, in the card filter's own labels;
+  // a clean round keeps its "0 average".
+  const counts = countMomentsBySeverity(main);
+  const shown = main.length
+    ? counts.filter(({ n }) => n > 0)
+    : counts.filter(({ severity }) => severity === "average");
 
   const bursts = bands.filter((b) => b.kind === "burst");
   const converted = bursts.filter((b) => b.targetDied).length;
@@ -61,19 +64,16 @@ export function KpiChips({
       <span className="rpt-kpi">
         <span className="rpt-kpi-k">{t("report.kpi.findings")}</span>
         <span className="rpt-kpi-v">
-          {!recorderKnown && main.length > 0 ? (
-            bySeverity
-          ) : (
-            <>
-              {major > 0 && (
-                <span className="rpt-kpi-major">
-                  {t("report.kpi.majorN", { n: major })}
-                </span>
-              )}
-              {major > 0 && rest > 0 && " · "}
-              {(rest > 0 || major === 0) && t("report.kpi.restN", { n: rest })}
-            </>
-          )}
+          {shown.map(({ severity, n }, i) => (
+            <Fragment key={severity}>
+              {i > 0 && " · "}
+              <span
+                className={severity === "major" ? "rpt-kpi-major" : undefined}
+              >
+                {n} {t(`report.mistakeSev.${severity}`)}
+              </span>
+            </Fragment>
+          ))}
           {mateMoments > 0 && (
             <span className="rpt-kpi-passive">
               {t("report.kpi.matesN", { n: mateMoments })}

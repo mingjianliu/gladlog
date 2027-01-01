@@ -66,12 +66,12 @@ describe("T664 [UNCLEANSED DEBUFF] 读漏驱散菜单的「当时」能力", () 
   });
 
   it("时间线:本人的群体驱散用掉了就不出这一行,转好后照出", () => {
-    const lines = (atS: number): string[] => {
+    const lines = (atS: number, actionableRemovals?: IMissedCleanseWindow["actionableRemovals"]): string[] => {
       const p = shadow();
       const out: string[] = [];
       emitCleanseEntries({
         dispelSummary: {
-          missedCleanseWindows: [windowAt(atS)],
+          missedCleanseWindows: [{ ...windowAt(atS), actionableRemovals }],
           ourPurges: [],
           allyCleanse: [],
         } as never,
@@ -90,10 +90,13 @@ describe("T664 [UNCLEANSED DEBUFF] 读漏驱散菜单的「当时」能力", () 
     };
     expect(lines(124.506)).toEqual([]);
     expect(lines(211)).toHaveLength(1);
+    expect(lines(211, [])).toEqual([]);
+    expect(lines(211, [{ unitId: "other", spellId: MASS_DISPEL, fromMs: START + 211000 }])).toEqual([]);
+    expect(lines(211, [{ unitId: "p", spellId: MASS_DISPEL, fromMs: START + 211000 }])).toHaveLength(1);
   });
 
   it("[STATE] 的关键秒:不出那一行的窗口不再占一个关键秒(审查 T664-1 #2)", () => {
-    const keySeconds = (atS: number): Set<number> => {
+    const keySeconds = (atS: number, actionableRemovals?: IMissedCleanseWindow["actionableRemovals"]): Set<number> => {
       const p = shadow();
       return prepareStateInputs({
         friendlyDeaths: [],
@@ -104,7 +107,7 @@ describe("T664 [UNCLEANSED DEBUFF] 读漏驱散菜单的「当时」能力", () 
         ccTrinketSummaries: [],
         pressureWindows: [],
         dispelSummary: {
-          missedCleanseWindows: [windowAt(atS)],
+          missedCleanseWindows: [{ ...windowAt(atS), actionableRemovals }],
           allyCleanse: [],
         },
         allUnits: [p],
@@ -120,5 +123,6 @@ describe("T664 [UNCLEANSED DEBUFF] 读漏驱散菜单的「当时」能力", () 
     };
     expect(keySeconds(124.506).has(124)).toBe(false);
     expect(keySeconds(211).has(211)).toBe(true);
+    expect(keySeconds(211, []).has(211)).toBe(false);
   });
 });

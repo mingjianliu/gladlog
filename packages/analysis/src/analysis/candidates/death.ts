@@ -10,6 +10,7 @@
  */
 import { type AtomicArenaCombat, LogEvent } from "@gladlog/parser-compat";
 
+import { MENU_TYPES } from "../../context/promptCarrierGrammar";
 import { getEnglishSpellName } from "../../data/spellEffectData";
 import { isAuraCloseEvent } from "../../utils/auraIntervals";
 import { CASTER_SIDE_LINK_AURA_IDS } from "../../utils/brokenRowBreaker";
@@ -384,7 +385,7 @@ export function deathSetupEvents(parts: DeathSetupParts): CandidateEvent[] {
     out.push({
       ...(repeated.length ? { repeatedControls: repeated } : {}),
       id: `death-setup:${victim.id}:${Math.round(deathT)}:healer-locked`,
-      type: "death-setup",
+      type: MENU_TYPES.death,
       t: lock.atSeconds,
       unitNames: [parts.healerCC!.healerName, victim.name],
       spell: lock.spellName,

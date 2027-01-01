@@ -10239,3 +10239,7 @@ v758（2026-12-31）是下一轮修复的第一批。闪避行在至少两发远
 v759 (2026-12-31) adds a timeline line and legend when a friendly shield lands on a mind-controlled enemy. When the recording cannot show refused presses, the prompt describes which successful casts were logged. Touch of Karma distinguishes damage that cannot be traced to a cast from individual shares below 1k. Darkness uses an eight-yard radius. When even the highest possible mana balance falls short, the resource line and legend use `(no mana)` without guessing a balance. The 0.3.2 corrections and team cleanse replay also change which casts and dispel charges count in a given window.
 
 v759（2026-12-31）己方护盾落在被心灵控制的敌人身上时，时间线会补一行记录和对应图例。录制无法显示被拒按键时，提示只说明日志中能否查到成功施法。业报之触区分无法追溯到施法的伤害与每人不足 1k 的伤害。黑暗按八码半径判定。法力余额上界仍不足以施法时，资源行和图例用 `(no mana)` 表示，不推测具体余额。继承自 0.3.2 的修正和团队驱散充能回放也会改变特定窗口中计入的施法和可用驱散次数。
+
+v760 (2027-01-01) updates the `missed-cleanse` field guide and timeline. A dispel opportunity requires three continuous seconds with the same removal ready, its caster free to act and the target within reach. For a late dispel, `facts.latencyS` starts at the beginning of the earliest qualifying interval. The player who could act first may differ from the player who dispelled.
+
+v760（2027-01-01）更新 `missed-cleanse` 字段说明和时间线。判定驱散机会时，同一个驱散技能须连续三秒处于就绪状态，施法者在这段时间内能施法且够得着目标。迟驱的 `facts.latencyS` 从最早符合条件的区间起点算起。最早能驱散的人与实际驱散者可能不同。

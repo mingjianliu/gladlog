@@ -393,6 +393,36 @@ const INDEX_A: PredicateRow[] = [
   },
   {
     file: `${A}/context/promptCarrierGrammar.ts`,
+    symbol: "MENU_TYPES",
+    mod: grammar,
+  },
+  {
+    file: `${A}/analysis/candidateFindings.ts`,
+    symbol: "POST_KICK_CLAUSES",
+    mod: candidateFindings,
+  },
+  {
+    file: `${A}/context/promptCarrierGrammar.ts`,
+    symbol: "MENU_FACT_KEYS",
+    mod: grammar,
+  },
+  {
+    file: `${A}/context/promptCarrierGrammar.ts`,
+    symbol: "MENU_FIELDS",
+    mod: grammar,
+  },
+  {
+    file: `${A}/analysis/candidateFindings.ts`,
+    symbol: "KICK_OUTRANGE_YES",
+    mod: candidateFindings,
+  },
+  {
+    file: `${A}/context/promptCarrierGrammar.ts`,
+    symbol: "KICK_CLAUSE_HEADS",
+    mod: grammar,
+  },
+  {
+    file: `${A}/context/promptCarrierGrammar.ts`,
     symbol: "KARMA_FEED_LABELS",
     mod: grammar,
   },
@@ -7359,6 +7389,21 @@ const INDEX_B: PredicateRow[] = [
     symbol: "checkSyncWindowReadyCdHolders",
     mod: promptQualityCheck,
   },
+  {
+    file: `${A}/analysis/candidates/cooldownTiming.ts`,
+    symbol: "syncSetupBy",
+    mod: cooldownTiming,
+  },
+  {
+    file: `${A}/analysis/candidates/cooldownTiming.ts`,
+    symbol: "lockChainName",
+    mod: cooldownTiming,
+  },
+  {
+    file: `${A}/analysis/candidates/cooldownTiming.ts`,
+    symbol: "SYNC_ENTER_LEAD_S",
+    mod: cooldownTiming,
+  },
   // L04 (c): in Solo Shuffle a row reaches the owner's menu only when part
   // of it is the owner's; the gate asks the row the producer's two questions.
   {
@@ -8569,6 +8614,11 @@ const INDEX_B: PredicateRow[] = [
     symbol: "rankMistakeMoments",
     mod: reportMistakes,
   },
+  {
+    file: `${D}/derive/mistakes.ts`,
+    symbol: "countMomentsBySeverity",
+    mod: reportMistakes,
+  },
   // whose row it is: the card's two parts, the KPI chip, the export and the
   // recording markers all read its result
   {
@@ -9623,4 +9673,13 @@ it("producer primary tags are registered", () => {
   }
   expect([...grammar.TIMELINE_TAGS].filter((t) => !tags.has(t))).toEqual([]);
   expect([...tags].filter((t) => !grammar.TIMELINE_TAGS.has(t))).toEqual([]);
+});
+
+it("registered menu reader types match producer and consumer keys", () => {
+  const readers = [
+    ...readRepo(join(E, "quality/promptQualityCheck.ts")).matchAll(
+      /menuItem\("([^"]+)"/g,
+    ),
+  ].map((m) => m[1]);
+  expect(new Set(readers)).toEqual(new Set(Object.keys(grammar.MENU_TYPES)));
 });

@@ -16,7 +16,7 @@ const DEATH =
   "3:05  [DEATH]  2(HPaladin) (Holy Paladin — friendly) | dampening: 40%";
 const MATCH_END = "3:07  [MATCH END]   damp: 40%";
 const row = (facts: string) =>
-  `  - id=missed-sync-window:Verial-EmeraldDream-US:853:94 type=missed-sync-window t=94s units=Verial-EmeraldDream-US facts={${facts}, refN=48745, refKillEntered=9, refKillUnentered=5, cellKey=Rated Solo Shuffle}`;
+  `  - id=missed-sync-window:Verial-EmeraldDream-US:853:94 type=missed-sync-window t=${facts.match(/^t=(\d+)/)![1]}s units=Verial-EmeraldDream-US facts={${facts}, refN=48745, refKillEntered=9, refKillUnentered=5, cellKey=Rated Solo Shuffle}`;
 const facts = (
   t: number,
   windowEndT: number,

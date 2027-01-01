@@ -2,8 +2,8 @@
 /**
  * Feasibility gates for blaming a missed cleanse (decided by the user
  * 2026-08-02) — a "you didn't dispel" accusation must first pass:
- *  gate a LoS/range: every dispeller holding that answer was out of reach
- *    (only judged when position data exists; no data → no change of verdict)
+ *  gate a LoS/range: a positive opportunity requires evidence of reach.
+ *    Missing positions remain unknown and cannot support an accusation.
  *  gate b+c unable to cast: hard CC / silence auras ∪ kick lockout, leaving
  *    less free time inside the window than the reaction threshold (3s)
  *  gate d DR context: the target's DR category is fully fresh AND they are
@@ -179,13 +179,21 @@ describe("postCcDamage — a teammate's redistribution is not damage taken (tria
   });
 });
 
+function inReach(target: ICombatUnit, healer: ICombatUnit) {
+  for (const unit of [target, healer]) {
+    Object.assign(unit, { advancedActions: Array.from({ length: 17 }, (_, i) =>
+      makeAdvancedAction(S(10 + i), 100, 100)) });
+  }
+  return summarize([target, healer]);
+}
+
 describe("门 b+c 无法施法(硬控∪踢锁,自由时间 < 3s 反应阈值)", () => {
-  it("基线:无任何门数据 → 窗口成立且不豁免,候选照常产出", () => {
-    const ds = summarize([targetWithBinding(10, 16), discPriest("h1")]);
+  it("基线：驱散转好、未被控且够得着满三秒，候选照常产出", () => {
+    const ds = inReach(targetWithBinding(10, 16), discPriest("h1"));
     expect(ds.missedCleanseWindows).toHaveLength(1);
     const w = ds.missedCleanseWindows[0];
     expect(w.dispellersLockedOut).toBe(false);
-    expect(w.losReachable).toBeNull(); // no position data: tri-state null, verdict unchanged
+    expect(w.losReachable).toBe(true);
     expect(
       missedCleanseEvents(ds.missedCleanseWindows, DISPEL_OWNER, [], false),
     ).toHaveLength(1);
@@ -213,7 +221,7 @@ describe("门 b+c 无法施法(硬控∪踢锁,自由时间 < 3s 反应阈值)",
         makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, POLY, S(13), "e1", "h1"),
       ],
     });
-    const ds = summarize([targetWithBinding(10, 26), h1]);
+    const ds = inReach(targetWithBinding(10, 26), h1);
     expect(ds.missedCleanseWindows[0].dispellersLockedOut).toBe(false);
     expect(
       missedCleanseEvents(ds.missedCleanseWindows, DISPEL_OWNER, [], false),
@@ -260,7 +268,7 @@ describe("门 b+c 无法施法(硬控∪踢锁,自由时间 < 3s 反应阈值)",
   });
 });
 
-describe("门 a LoS/射程(三态:有数据且全员够不着才豁免)", () => {
+describe("门 a 射程与视线：有可达证据才点名", () => {
   const far = (id: string) =>
     discPriest(id, {
       advancedActions: [
@@ -294,7 +302,7 @@ describe("门 a LoS/射程(三态:有数据且全员够不着才豁免)", () => 
     ).toHaveLength(1);
   });
 
-  it("无位置数据 → null,不改判(非 advanced 语料的教学不许被吞)", () => {
+  it("无位置数据时可达性为未知，保留窗口但不出候选", () => {
     const ds = summarize([targetWithBinding(10, 16), discPriest("h1")], {
       ...COMBAT,
       zoneId: "0",
@@ -302,7 +310,7 @@ describe("门 a LoS/射程(三态:有数据且全员够不着才豁免)", () => 
     expect(ds.missedCleanseWindows[0].losReachable).toBeNull();
     expect(
       missedCleanseEvents(ds.missedCleanseWindows, DISPEL_OWNER, [], false),
-    ).toHaveLength(1);
+    ).toHaveLength(0);
   });
 });
 
@@ -326,7 +334,7 @@ describe("门 d DR 语境(全新鲜 + 10s 内同类续控 → 注解不拦)", ()
         "t1",
       ),
     ]);
-    const ds = summarize([t1, discPriest("h1")]);
+    const ds = inReach(t1, discPriest("h1"));
     const w = ds.missedCleanseWindows.find((x) => x.timeSeconds === 10)!;
     expect(w.drChainRisk).toBe(true);
     // Annotating is not blocking: the candidate survives (carrying the DR fact)
@@ -717,7 +725,7 @@ describe("triage missed-cleanse F-C13 / F-C16", () => {
         makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, id!, S(5), "e1", "t1"),
       ]);
       (t1 as any).auraEvents.sort((a: any, b: any) => a.timestamp - b.timestamp);
-      const ds = summarize([t1, discPriest("h1")]);
+      const ds = inReach(t1, discPriest("h1"));
       const w = ds.missedCleanseWindows[0]!;
       expect(w.coRemovesBacklash).toBe(name);
       expect(

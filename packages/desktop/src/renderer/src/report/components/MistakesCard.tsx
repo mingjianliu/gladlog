@@ -9,6 +9,7 @@ import type {
   MistakeSeverity,
 } from "../derive/mistakes";
 import {
+  countMomentsBySeverity,
   mistakeActors,
   mistakeMomentLists,
   rankMistakeMoments,
@@ -75,15 +76,7 @@ export function MistakesCard({
     [mistakes, recorderKnown],
   );
 
-  const counts = useMemo(() => {
-    const c: Record<MistakeSeverity, number> = {
-      major: 0,
-      average: 0,
-      minor: 0,
-    };
-    for (const m of main) c[m.severity]++;
-    return c;
-  }, [main]);
+  const counts = useMemo(() => countMomentsBySeverity(main), [main]);
 
   const [sel, setSel] = useState<MistakeSeverity | null>(null);
   const [showAll, setShowAll] = useState(false);
@@ -130,13 +123,13 @@ export function MistakesCard({
           >
             {t("report.mistakesCard.allN", { n: main.length })}
           </button>
-          {(Object.keys(SEVERITY_CHIP) as MistakeSeverity[]).map((s) => (
+          {counts.map(({ severity: s, n }) => (
             <button
               key={s}
               className={sel === s ? "active" : ""}
               onClick={() => setSel((cur) => (cur === s ? null : s))}
             >
-              {t(SEVERITY_CHIP[s].label)} {counts[s]}
+              {t(SEVERITY_CHIP[s].label)} {n}
             </button>
           ))}
         </div>

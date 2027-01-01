@@ -52,8 +52,29 @@ d("real logs → prompts → every hardFailure gate", () => {
   // Count across all six combinations. VULNERABLE has no healer example
   // in the public fixtures; promptCarriers tests its renderer directly.
   const parsed = new Map<string, number>();
+  const checked = new Map<string, number>();
   afterAll(() => {
+    // Waited-out and outRangeable=yes do not occur in these public logs.
+    // menuCarriers exercises both with real producer functions.
     for (const gate of [
+      "checkKickEatenRefusedForAnotherReason",
+      "checkKickEatenOwnCdInsideLockout",
+      "checkKickEatenLowInsideLockout",
+      "checkSyncWindowLockLength",
+      "checkSyncWindowReadyCdHolders",
+      "checkSyncWindowOwnerPart",
+    ])
+      expect(checked.get(gate) ?? 0, gate).toBeGreaterThan(0);
+
+    for (const gate of [
+      "checkKickWaitedOutConsistency",
+      "checkKickEatenRefusedForAnotherReason",
+      "checkKickEatenOwnCdInsideLockout",
+      "checkKickEatenLowInsideLockout",
+      "checkKickEatenRangeFacts",
+      "checkSyncWindowLockLength",
+      "checkSyncWindowReadyCdHolders",
+      "checkSyncWindowOwnerPart",
       "checkRootSampledSeconds",
       "checkDeathSetupGaps",
       "checkSyncWindowRefConsistency",
@@ -113,8 +134,15 @@ d("real logs → prompts → every hardFailure gate", () => {
             .split("\n")
             .filter((l) => l.trimStart().startsWith("- id=")).length;
           const { hardFailures, carrierCounts } = checkMatch(e, text, manifest);
-          for (const [gate, counts] of Object.entries(carrierCounts))
+          // No missed-sync window in the reference logs lacks a complete
+          // timeline join. A rename or dropped row must not lower coverage.
+          const locks = carrierCounts.checkSyncWindowLockLength;
+          expect(locks?.unjudged).toEqual({});
+          expect(locks?.checkedRows).toBe(locks?.parsed);
+          for (const [gate, counts] of Object.entries(carrierCounts)) {
+            checked.set(gate, (checked.get(gate) ?? 0) + (counts.checked ?? 0));
             parsed.set(gate, (parsed.get(gate) ?? 0) + counts.parsed);
+          }
           for (const f of hardFailures)
             failures.push(`${nnn} ${e.matchId.slice(0, 8)}: ${f}`);
         }

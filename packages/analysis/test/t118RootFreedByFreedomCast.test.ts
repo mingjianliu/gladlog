@@ -19,6 +19,7 @@ import {
   wasFreedByTargetBoundCast,
 } from "../src/utils/dispelAnalysis";
 import {
+  makeAdvancedAction,
   makeAuraEvent,
   makeSpellCastEvent,
   makeUnit,
@@ -29,6 +30,7 @@ beforeAll(async () => {
 });
 
 const START = 1_000_000;
+const positions = [10, 11, 12, 13, 14].map(t => makeAdvancedAction(START + t * 1000, 100, 100));
 const FROST_NOVA = "122";
 const TIGERS_LUST = "116841";
 const aura = (event: LogEvent, spellId: string, s: number, dest: string) => ({
@@ -45,6 +47,7 @@ function summary(
 ) {
   const healer = makeUnit("h", {
     name: "Healer",
+    advancedActions: positions,
     spec: CombatUnitSpec.Monk_Mistweaver,
     spellCastEvents:
       castAtS === null
@@ -62,6 +65,7 @@ function summary(
   });
   const melee = makeUnit("m", {
     name: "Melee",
+    advancedActions: positions,
     spec: CombatUnitSpec.Warrior_Fury,
     auraEvents: [
       aura(LogEvent.SPELL_AURA_APPLIED, ccId, 10, "m"),
@@ -103,6 +107,7 @@ describe("T118 — a root freed by a target-bound freedom cast is cleansed", () 
     // the summary fixture's victim, with an Entangling Roots first
     const healer = makeUnit("h", {
       name: "Healer",
+      advancedActions: positions,
       spec: CombatUnitSpec.Monk_Mistweaver,
       spellCastEvents: [
         makeSpellCastEvent(
@@ -117,6 +122,7 @@ describe("T118 — a root freed by a target-bound freedom cast is cleansed", () 
     });
     const melee = makeUnit("m", {
       name: "Melee",
+      advancedActions: positions,
       spec: CombatUnitSpec.Warrior_Fury,
       auraEvents: [
         aura(LogEvent.SPELL_AURA_APPLIED, "339", 1, "m"),
@@ -138,6 +144,7 @@ describe("T118 — a root freed by a target-bound freedom cast is cleansed", () 
   it("codex 85-tk-L-T118-1c #1: an end the loop inferred (lost REMOVED, a re-APPLIED) earns no freedom credit", () => {
     const healer = makeUnit("h", {
       name: "Healer",
+      advancedActions: positions,
       spec: CombatUnitSpec.Monk_Mistweaver,
       spellCastEvents: [
         makeSpellCastEvent(
@@ -152,6 +159,7 @@ describe("T118 — a root freed by a target-bound freedom cast is cleansed", () 
     });
     const melee = makeUnit("m", {
       name: "Melee",
+      advancedActions: positions,
       spec: CombatUnitSpec.Warrior_Fury,
       auraEvents: [
         aura(LogEvent.SPELL_AURA_APPLIED, FROST_NOVA, 10, "m"),
@@ -194,6 +202,7 @@ describe("T118 — a root freed by a target-bound freedom cast is cleansed", () 
   it("batch review 80-PIPE-91-B80b #1: a window closed by a bare BROKEN row earns no freedom credit", () => {
     const healer = makeUnit("h", {
       name: "Healer",
+      advancedActions: positions,
       spec: CombatUnitSpec.Monk_Mistweaver,
       spellCastEvents: [
         makeSpellCastEvent(
@@ -212,6 +221,7 @@ describe("T118 — a root freed by a target-bound freedom cast is cleansed", () 
           healer,
           makeUnit("m", {
             name: "Melee",
+            advancedActions: positions,
             spec: CombatUnitSpec.Warrior_Fury,
             auraEvents: [
               aura(LogEvent.SPELL_AURA_APPLIED, FROST_NOVA, 10, "m"),
