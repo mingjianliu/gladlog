@@ -5,7 +5,12 @@
  * before; and every object the readings are kept by, to each thing that must
  * make them be read again.
  */
-import { CombatUnitClass, CombatUnitSpec, LogEvent } from "@gladlog/parser-compat";
+import {
+  CombatUnitClass,
+  CombatUnitSpec,
+  CombatUnitType,
+  LogEvent,
+} from "@gladlog/parser-compat";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { setActionStack } from "../src/actionWindows/enable";
@@ -23,7 +28,12 @@ import {
   stackRoundOf,
   stackRoundOfUnit,
 } from "../src/utils/stackReadiness";
-import { makeAuraEvent } from "./ported/testHelpers";
+import {
+  makeAdvancedAction,
+  makeAuraEvent,
+  makeDamageEvent,
+  makeUnit,
+} from "./ported/testHelpers";
 import {
   cast,
   FOE,
@@ -31,6 +41,7 @@ import {
   KICK,
   lines,
   MATE,
+  PET,
   rogue,
   round,
   START,
@@ -319,6 +330,40 @@ describe("同一个回合的另一份拷贝", () => {
     }
     expect(roundDigest({ f: () => 1 })).toBeUndefined();
     expect(roundDigest({ m: new Map() })).toBeUndefined();
+  });
+});
+
+describe("切面上不知道的事", () => {
+  it("给宠物上的技能:不去读宠物那一刻的血量,答案照有", () => {
+    use("D", { unknown: "drop" });
+    const combat = written();
+    const hp = (ms: number, max: number, now: number) => ({
+      ...makeAdvancedAction(ms, 0, 0, max, now),
+      advancedActorId: PET,
+    });
+    combat.units[PET] = makeUnit(PET, {
+      type: CombatUnitType.Pet,
+      ownerId: MATE,
+      // its maximum goes up with a hit between: the reading sums the hits
+      advancedActions: [
+        hp(START + 19_800, 1000, 900),
+        hp(START + 19_900, 1000, 950),
+        hp(START + 20_000, 1100, 1000),
+      ],
+      damageIn: [makeDamageEvent(START + 19_850, 50, PET)],
+    } as never);
+    combat.units[HERO]!.spellCastEvents[1] = cast(SACRIFICE, 20, HERO, PET) as never;
+    attachStackRound(combat, witnessed(lines().join("\n"), START));
+    const said = stackProvider().cooldown(
+      stackRoundOf(combat),
+      HERO,
+      SACRIFICE,
+      START + 30_000,
+      undefined,
+      "after",
+    );
+    expect(said?.code).not.toBe("stack-error");
+    expect(said?.state).toBe("down");
   });
 });
 

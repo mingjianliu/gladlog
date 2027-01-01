@@ -229,6 +229,7 @@ import {
   stackStretches,
   stackThroughout,
   STANDING,
+  withinStack,
 } from "./stackReadiness";
 import { swiftRecallTriggers } from "./swiftRecall";
 import {
@@ -9447,12 +9448,17 @@ function buildCooldownEntry(
           // `externalDefensiveSpellIds` lands a same-id heal at its press.
           // `→ X (N% HP)` on the cast's own line reads the same predicate;
           // the gate `checkUnnecessaryNoteHpAgreement` holds the two equal.
-          const hp = hpAtPress(targetUnit, e.logLine.timestamp, {
-            spellId: String(e.spellId ?? spell.spellId),
-            srcUnitId: unit.id,
-            // its cast row, for a reading logged before it (GH #225 B4)
-            presser: unit,
-          });
+          // (what a pet was hit for is settled at the round's end, so a cut of
+          // it does not know — and the stack prints nobody's HP)
+          const hp =
+            withinStack() && !targetUnit.info
+              ? null
+              : hpAtPress(targetUnit, e.logLine.timestamp, {
+                  spellId: String(e.spellId ?? spell.spellId),
+                  srcUnitId: unit.id,
+                  // its cast row, for a reading logged before it (GH #225 B4)
+                  presser: unit,
+                });
           if (hp !== null) cast.targetHpPct = hp;
         }
       }

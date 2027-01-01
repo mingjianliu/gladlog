@@ -76,6 +76,9 @@ export function stackReads(condition: StackCondition): boolean {
   return inside === 0 && ACTION_STACK_FLAGS[condition];
 }
 
+/** Is this the stack at work, on a round cut at a place? */
+export const withinStack = (): boolean => inside > 0;
+
 export function stackOn(): boolean {
   return inside === 0 && anySwitch();
 }
