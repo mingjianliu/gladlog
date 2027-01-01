@@ -3655,6 +3655,70 @@ export function ordinaryCleanseBackAt(
   return state.charges > 0 ? -Infinity : state.nextRecharge;
 }
 
+/** Use successful ordinary removals, never delayed ticks of an earlier press. */
+function ordinaryCleanseHistory(
+  unit: ICombatUnit,
+  spellId: string,
+  cleanses: readonly IDispelEvent[],
+  through: number,
+): IDispelEvent[] {
+  return cleanses.filter((c) =>
+    c.sourceName === unit.name && c.dispelSpellId === spellId &&
+    c.dispelKind === "deliberate" && !c.delayedRepeat && c.timeSeconds <= through,
+  );
+}
+
+/** Team exemption at application. Preserve the prior shared pool of
+ * deliberate removals (including unknown types, multiple ordinary buttons
+ * and charm). A queued recharge can extend that exemption, never revoke it.
+ * Cast-priced buttons must each be down independently (T631). */
+export function outOfCleanses(
+  unit: ICombatUnit,
+  type: DispelType,
+  atMs: number,
+  startMs: number,
+  cleanses: readonly IDispelEvent[],
+  pets: readonly ICombatUnit[],
+  held: readonly string[] = removalSpellIdsFor(unit, type),
+  onBurn?: (event: IDispelEvent) => void,
+): boolean {
+  const priced = held.filter(isCastPricedRemoval);
+  if (!priced.every(id => castPricedRemovalOnCooldown(unit, id, atMs, pets)))
+    return false;
+  const at = (atMs - startMs) / 1000;
+  const bySpell = new Map<string, number[]>();
+  const talents = playerTalentIdSets(unit);
+  const pvp = new Set((unit.info?.pvpTalents ?? []).map(String));
+  let charges = 1;
+  for (const c of cleanses) {
+    if (c.sourceName !== unit.name || c.timeSeconds >= at ||
+        c.dispelKind !== "deliberate" || isCastPricedRemoval(c.dispelSpellId)) continue;
+    const types = dispelTypesRemovedBy(c.dispelSpellId, unit.spec);
+    if (types.size && !types.has(type)) continue;
+    const recovery = cleanseRecoveryOf(c.dispelSpellId, pvp, unit.spec, talents);
+    if (c.timeSeconds + recovery.cooldownSeconds <= at) continue;
+    const times = bySpell.get(c.dispelSpellId) ?? [];
+    times.push(c.timeSeconds);
+    bySpell.set(c.dispelSpellId, times);
+    charges = Math.max(charges, recovery.charges);
+    onBurn?.(c);
+  }
+  if (priced.length && priced.length === held.length) return true;
+  const presses = [...bySpell.values()].reduce(
+    (sum, times) => sum + distinctDispelPressSeconds(times).length, 0,
+  );
+  // If the pooled exemption is retired, remove BOTH this early return
+  // and the charges > 1 guard below so single-charge buttons still count.
+  if (presses >= charges) return true;
+  // Outside the old exemption, only extend a multi-charge lockout. The
+  // first charge may still be recharging the second when spent again.
+  const ordinary = held.filter(id => !isCastPricedRemoval(id));
+  return charges > 1 && ordinary.length > 0 && ordinary.every(id => {
+    const history = ordinaryCleanseHistory(unit, id, cleanses, at);
+    return ordinaryCleanseBackAt(unit, id, history.map(c => c.timeSeconds), at) > at;
+  });
+}
+
 /** A teammate's ready button cannot prove the owner's button ready.
  * Keep the team exemption at application and leave partial windows alone.
  * An observed removal during the window disproves a full lockout. */
@@ -3669,10 +3733,7 @@ export function spentOrdinaryRemovals(
   for (const unit of units) {
     for (const id of removalSpellIdsFor(unit, type)) {
       if (isCastPricedRemoval(id)) continue;
-      const times = cleanses.filter((c) =>
-        c.sourceName === unit.name && c.dispelSpellId === id &&
-        c.dispelKind === "deliberate" && !c.delayedRepeat && c.timeSeconds <= to,
-      ).map((c) => c.timeSeconds);
+      const times = ordinaryCleanseHistory(unit, id, cleanses, to).map(c => c.timeSeconds);
       if (!times.length || times.some((t) => t >= from)) continue;
       if (ordinaryCleanseBackAt(unit, id, times, from) >= to)
         spent.push({ unitId: unit.id, spellId: id });
@@ -3979,29 +4040,15 @@ export function reconstructDispelSummary(
   };
 }
 
-function reconstructDispelSummaryUncached(
+/** Build the round's shared opportunity reader once. Pet availability,
+ * charm, death and school lockouts all affect the eligible buttons. */
+export function cleanseOpportunitiesForRound(
   friends: ICombatUnit[],
   enemies: ICombatUnit[],
-  // zoneId lets feasibility gate a look up arena geometry (LoS); omit it and
-  // the gate judges on range alone (still tri-state). The legacy match carries
-  // it under startInfo (triage missed-cleanse F-C9: every caller passed the
-  // legacy match, so LoS was never evaluated).
-  combat: {
-    startTime: number;
-    endTime: number;
-    zoneId?: string;
-    startInfo?: { zoneId?: string; bracket?: string };
-    // the round's units, for `roundEndMs` (missed-cleanse F-C3); absent =
-    // the round ends at `endTime`
-    units?: Record<string, unknown> | ReadonlyArray<unknown>;
-  },
-  // B45: friendly pet/guardian units whose dispels should be attributed to their owner player
+  combat: Parameters<typeof reconstructDispelSummary>[2],
   friendlyPets: ICombatUnit[] = [],
-  // Coverage tail fix: dispels by enemy pets (Felhunter Devour Magic etc.)
-  // previously landed in no bucket at all, leaving hostilePurges blind to pet
-  // purges — completed symmetrically with friendlyPets.
   enemyPets: ICombatUnit[] = [],
-): IDispelSummary {
+) {
   const zoneId = combat.zoneId ?? combat.startInfo?.zoneId;
   const roundEnd = roundEndMs(combat);
   // Whose side a damage row's source is on, for `postCcDamage`'s
@@ -4016,12 +4063,6 @@ function reconstructDispelSummaryUncached(
     roundUnits.length > 0
       ? roundUnits
       : [...friends, ...enemies, ...friendlyPets, ...enemyPets];
-  const rosterSides = buildRosterSides(rosterUnits);
-  const friendlyIds = new Set(friends.map((u) => u.id));
-  const enemyIds = new Set(enemies.map((u) => u.id));
-  // B45: pets are also considered friendly sources; owner lookup is via ownerId
-  const friendlyPetIds = new Set(friendlyPets.map((u) => u.id));
-  const enemyPetIds = new Set(enemyPets.map((u) => u.id));
   // "dispeller / purger was locked out" reads the one cannot-cast predicate
   // with pets and totems as sources (a Felhunter's Spell Lock locks as hard
   // as a Kick; triage 2026-09-29 H23) — `enemyIds` stays players-only for its
@@ -4030,15 +4071,10 @@ function reconstructDispelSummaryUncached(
   // (Devour Magic, Singe Magic) is asked of the pet and not of its owner
   // (`cannotCastIntervalsForSpells`).
   const cannotCastSrc: CannotCastSrc = {
-    enemyIds: new Set([...enemyIds, ...enemyPetIds]),
+    enemyIds: new Set([...enemies, ...enemyPets].map(u => u.id)),
     units: rosterUnits,
     memo: new Map(),
   };
-  const friendlyPlayerById = new Map(friends.map((u) => [u.id, u]));
-  const enemyPlayerById = new Map(enemies.map((u) => [u.id, u]));
-  // the CC's possible casters for the DR history's recast test
-  const rosterUnitById = new Map(rosterUnits.map((u) => [u.id, u]));
-  const teamDispelTypes = buildTeamDispelTypes(friends);
   const teamDispelCapability = buildTeamDispelCapability(friends, rosterUnits);
   // Reliability round 2 W1d (2026-09-25): a charmed teammate (Mind Control)
   // is hostile for the duration — a friendly Cleanse cannot touch anything
@@ -4184,6 +4220,59 @@ function reconstructDispelSummaryUncached(
           // or not (the no-one-alive guard reads it)
           heldThisRound: (teamDispelCapability.get(type) ?? []).length > 0,
         };
+  const activeFor = (type: DispelType, target: ICombatUnit, fromMs: number, toMs: number) => {
+    const cap = capableFor(type, target, fromMs, toMs);
+    const removalIds = (d: ICombatUnit) =>
+      removalIdsForOpportunity(d, type, cap.charmed, target, fromMs, toMs);
+    const capableDispellers = aliveAt(cap.units, fromMs);
+    const activeDispellers = capableDispellers.filter(d =>
+      !isPurgerFullyBlockedDuringWindow(d, fromMs, toMs, cannotCastSrc, removalIds(d)));
+    return { ...cap, removalIds, capableDispellers, activeDispellers };
+  };
+  return {
+    zoneId, roundEnd, roundUnits, rosterUnits, cannotCastSrc, friendlyPurgers, purgePetOutDuring,
+    capableFor, removalIdsForOpportunity, activeFor,
+  };
+}
+
+function reconstructDispelSummaryUncached(
+  friends: ICombatUnit[],
+  enemies: ICombatUnit[],
+  // zoneId lets feasibility gate a look up arena geometry (LoS); omit it and
+  // the gate judges on range alone (still tri-state). The legacy match carries
+  // it under startInfo (triage missed-cleanse F-C9: every caller passed the
+  // legacy match, so LoS was never evaluated).
+  combat: {
+    startTime: number;
+    endTime: number;
+    zoneId?: string;
+    startInfo?: { zoneId?: string; bracket?: string };
+    // the round's units, for `roundEndMs` (missed-cleanse F-C3); absent =
+    // the round ends at `endTime`
+    units?: Record<string, unknown> | ReadonlyArray<unknown>;
+  },
+  // B45: friendly pet/guardian units whose dispels should be attributed to their owner player
+  friendlyPets: ICombatUnit[] = [],
+  // Coverage tail fix: dispels by enemy pets (Felhunter Devour Magic etc.)
+  // previously landed in no bucket at all, leaving hostilePurges blind to pet
+  // purges — completed symmetrically with friendlyPets.
+  enemyPets: ICombatUnit[] = [],
+): IDispelSummary {
+  const {
+    zoneId, roundEnd, roundUnits, rosterUnits, cannotCastSrc, friendlyPurgers, purgePetOutDuring,
+    capableFor, removalIdsForOpportunity, activeFor,
+  } = cleanseOpportunitiesForRound(friends, enemies, combat, friendlyPets, enemyPets);
+  const rosterSides = buildRosterSides(rosterUnits);
+  const friendlyIds = new Set(friends.map((u) => u.id));
+  const enemyIds = new Set(enemies.map((u) => u.id));
+  // B45: pets are also considered friendly sources; owner lookup is via ownerId
+  const friendlyPetIds = new Set(friendlyPets.map((u) => u.id));
+  const enemyPetIds = new Set(enemyPets.map((u) => u.id));
+  const friendlyPlayerById = new Map(friends.map((u) => [u.id, u]));
+  const enemyPlayerById = new Map(enemies.map((u) => [u.id, u]));
+  // the CC's possible casters for the DR history's recast test
+  const rosterUnitById = new Map(rosterUnits.map((u) => [u.id, u]));
+  const teamDispelTypes = buildTeamDispelTypes(friends);
   const unitMap = new Map<string, ICombatUnit>(
     [...friends, ...enemies, ...friendlyPets, ...enemyPets].map((u) => [
       u.id,
@@ -4976,11 +5065,8 @@ function reconstructDispelSummaryUncached(
           const {
             units: teamCapable,
             charmed,
-            heldThisRound,
-          } = capableFor(windowDispelType, unit, applyTs, removal.ts);
-          const removalIds = (d: ICombatUnit) =>
-            removalIdsForOpportunity(d, windowDispelType, charmed, unit, applyTs, removal.ts);
-          const capableDispellers = aliveAt(teamCapable, applyTs);
+            heldThisRound, removalIds, capableDispellers, activeDispellers,
+          } = activeFor(windowDispelType, unit, applyTs, removal.ts);
           // …nor is a warlock whose Imp was not out for the window (codex
           // 85-tk-L13-T631-1 #5: the span filter emptied the list, and the
           // empty list then read as "a team with no dispeller", which keeps
@@ -4990,19 +5076,7 @@ function reconstructDispelSummaryUncached(
             capableDispellers.length === 0
           )
             continue;
-          const allDispellersBlocked =
-            capableDispellers.length > 0 &&
-            capableDispellers.every((dispeller) =>
-              isPurgerFullyBlockedDuringWindow(
-                dispeller,
-                applyTs,
-                removal.ts,
-                cannotCastSrc,
-                // FT-T10: a lockout on another school leaves the
-                // dispel (the spells `removalSpellIdsFor` names)
-                removalIds(dispeller),
-              ),
-            );
+          const allDispellersBlocked = capableDispellers.length > 0 && activeDispellers.length === 0;
           if (allDispellersBlocked) {
             // Not a missed opportunity — no one could act
             continue;
@@ -5029,135 +5103,21 @@ function reconstructDispelSummaryUncached(
             | undefined;
 
           if (capableDispellers.length > 0) {
-            const activeDispellers = capableDispellers.filter(
-              (d) =>
-                !isPurgerFullyBlockedDuringWindow(
-                  d,
-                  applyTs,
-                  removal.ts,
-                  cannotCastSrc,
-                  // FT-T10: the gate's spells above
-                  removalIds(d),
-                ),
-            );
-
-            const activeDispellerNames = new Set(
-              activeDispellers.map((u) => u.name),
-            );
             const applyRelative = (applyTs - combat.startTime) / 1000;
-            const pvpTalentsByName = new Map<string, ReadonlySet<string>>(
-              activeDispellers.map((u) => [
-                u.name,
-                new Set((u.info?.pvpTalents ?? []).map(String)),
-              ]),
-            );
-            const specByName = new Map(
-              activeDispellers.map((u) => [u.name, u.spec as string]),
-            );
-            const talentsByName = new Map(
-              activeDispellers.map((u) => [u.name, playerTalentIdSets(u)]),
-            );
-            // Look back dynamically based on the spell ID of each dispel event
-            const recentCleanses = allyCleanse.filter((c) => {
-              if (!activeDispellerNames.has(c.sourceName)) return false;
-              if (c.timeSeconds >= applyRelative) return false;
-              // A rider/proc dispel costs the caster nothing, so it can never be
-              // the reason their cleanse was unavailable. `dispelKind` already
-              // decides this (dispelKind.ts) — reuse it instead of a second list.
-              // Measured: Cleanse the Weak's second-ally strip (199427, classified
-              // `proc`, 484 events per 250 logs) used to count here as a burned
-              // 8s cleanse cooldown and suppressed real missed-cleanse findings.
-              if (c.dispelKind !== "deliberate") return false;
-              // a press of a cast-priced removal (Mass Dispel, Singe Magic)
-              // is read off its cast row below, on its own cooldown — it
-              // never spends the dispeller's ordinary cleanse (T631)
-              if (CAST_PRICED_REMOVAL_IDS.has(c.dispelSpellId)) return false;
-              // …and only a press of a spell that removes this debuff's type:
-              // the cleanse that was "on CD" must be the one that could take
-              // it (fact5 D1, 04a1bde9 2:27: a Naturalize — Magic / Poison —
-              // read as the burned cleanse for a Curse of Tongues while the
-              // Curse removal Cauterizing Flame was ready). A spell the type
-              // table does not know keeps the old reading.
-              const removes = dispelTypesRemovedBy(
-                c.dispelSpellId,
-                specByName.get(c.sourceName) as CombatUnitSpec,
-              );
-              if (removes.size > 0 && !removes.has(windowDispelType))
-                return false;
-              const { cooldownSeconds } = cleanseRecoveryOf(
-                c.dispelSpellId,
-                pvpTalentsByName.get(c.sourceName),
-                specByName.get(c.sourceName),
-                talentsByName.get(c.sourceName),
-              );
-              if (cooldownSeconds === 0) return false;
-              return c.timeSeconds + cooldownSeconds > applyRelative;
-            });
-
-            // Charges: one recent press does not lock out a two-charge cleanse
-            // (Purification — 19% of consecutive Purify pairs are closer than
-            // the single-charge cooldown). Count per dispeller, compare with
-            // what that dispeller actually holds.
-            const recentByName = new Map<string, Map<string, number[]>>();
-            const chargesByName = new Map<string, number>();
-            for (const c of recentCleanses) {
-              const bySpell = recentByName.get(c.sourceName) ?? new Map<string, number[]>();
-              const times = bySpell.get(c.dispelSpellId) ?? [];
-              times.push(c.timeSeconds);
-              bySpell.set(c.dispelSpellId, times);
-              recentByName.set(c.sourceName, bySpell);
-              const { charges } = cleanseRecoveryOf(
-                c.dispelSpellId,
-                pvpTalentsByName.get(c.sourceName),
-                specByName.get(c.sourceName),
-                talentsByName.get(c.sourceName),
-              );
-              chargesByName.set(
-                c.sourceName,
-                Math.max(chargesByName.get(c.sourceName) ?? 1, charges),
-              );
-            }
-            const dispellersWhoUsedCD = new Set(
-              [...recentByName]
-                .filter(([name, bySpell]) => {
-                  const presses = [...bySpell.values()].reduce(
-                    (n, times) => n + distinctDispelPressSeconds(times).length, 0,
-                  );
-                  return presses >= (chargesByName.get(name) ?? 1);
-                })
-                .map(([name]) => name),
-            );
-            // T631 (ruling R185): a dispeller is out of cleanses only when
-            // every removal it holds for this type is — its ordinary
-            // cleanse by the count above (none held: nothing to count),
-            // and each cast-priced one (Mass Dispel, Singe Magic) by its
-            // own press inside its own cooldown
-            const outOfCleanses = (d: ICombatUnit): boolean => {
-              const held = removalIds(d);
-              const ordinary = held.filter(
-                (id) => !CAST_PRICED_REMOVAL_IDS.has(id),
-              );
-              if (ordinary.length > 0 && !dispellersWhoUsedCD.has(d.name))
-                return false;
-              const castPriced = held.filter((id) =>
-                CAST_PRICED_REMOVAL_IDS.has(id),
-              );
-              if (ordinary.length === 0 && castPriced.length === 0)
-                return dispellersWhoUsedCD.has(d.name);
-              return castPriced.every((id) =>
-                castPricedRemovalOnCooldown(d, id, applyTs, friendlyPets),
-              );
+            let lastCleanse: IDispelEvent | undefined;
+            const recordBurn = (c: IDispelEvent) => {
+              if (!lastCleanse || lastCleanse.timeSeconds <= c.timeSeconds) lastCleanse = c;
             };
-
-            // If every active dispeller who wasn't CC'd had used their cleanse recently...
             if (
               activeDispellers.length > 0 &&
-              activeDispellers.every(outOfCleanses)
+              activeDispellers.every(d => outOfCleanses(
+                d, windowDispelType, applyTs, combat.startTime, allyCleanse,
+                friendlyPets, removalIds(d), recordBurn,
+              ))
             ) {
               cleanseWasOnCD = true;
               // allyCleanse is sorted by timeSeconds; a dispeller whose only
               // removal is cast-priced leaves no cleanse event to name
-              const lastCleanse = recentCleanses[recentCleanses.length - 1];
               if (lastCleanse)
                 cdBurnedOn = {
                   spellName: lastCleanse.removedSpellName,

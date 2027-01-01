@@ -20,7 +20,7 @@ function sample(
   id: string,
   gapMs: number,
   { teammate = false, talent = false, magic = false, charges = false,
-    effects = 1, shuffle = true, duration = 6000 } = {},
+    effects = 1, shuffle = true, duration = 6000, presses = [10000], mass = "absent" } = {},
 ) {
   const timestamp = START + 10_000;
   const at = timestamp + gapMs;
@@ -28,7 +28,7 @@ function sample(
   const talents = id === "475"
     ? [[62116, 80175], ...(talent ? [[110078, 136576]] : [])]
     : id === "2782" ? [[82241, 103320]] : [];
-  const row = (event: LogEvent, lineIndex: number) => ({
+  const row = (event: LogEvent, lineIndex: number, timestamp: number) => ({
     timestamp,
     logLine: { timestamp, event, lineIndex, parameters: [] },
     srcUnitId: "h", destUnitId: "t", destUnitName: "t",
@@ -37,15 +37,21 @@ function sample(
   const owner = makeUnit("h", {
     spec: spec as CombatUnitSpec,
     info: id === "32375" ? {} : {
-      talents: talents.map(([id1, id2]) => ({ id1, id2, count: 1 })),
+      talents: (mass === "absent" ? talents : [[109890, 136157]]).map(([id1, id2]) => ({ id1, id2, count: 1 })),
       pvpTalents: charges ? ["196439"] : [],
     },
-    spellCastEvents: [row(LogEvent.SPELL_CAST_SUCCESS, 1)],
-    actionOut: Array.from({ length: effects }, (_, i) => {
+    spellCastEvents: [
+      ...presses.map((t, j) => row(LogEvent.SPELL_CAST_SUCCESS, j * (effects + 1), START + t)),
+      ...(mass === "spent" ? [{
+        ...row(LogEvent.SPELL_CAST_SUCCESS, 7, START + 5000),
+        spellId: "32375", spellName: "Mass Dispel",
+      }] : []),
+    ].sort((a, b) => a.timestamp - b.timestamp),
+    actionOut: presses.flatMap((t, j) => Array.from({ length: effects }, (_, i) => {
       const extraSpellId = magic ? (i ? "122" : "118") : (i ? "702" : "1714");
-      return { ...row(LogEvent.SPELL_DISPEL, i + 2), extraSpellId,
+      return { ...row(LogEvent.SPELL_DISPEL, j * (effects + 1) + i + 1, START + t), extraSpellId,
         extraSpellName: getEnglishSpellName(extraSpellId) };
-    }),
+    })),
   });
   const target = makeUnit("t", {
     spec: "71" as CombatUnitSpec,
@@ -67,7 +73,7 @@ function sample(
   const ds = reconstructDispelSummary(friends, enemies, combat as never);
   const windows = ds.missedCleanseWindows.filter((w) => CORPUS_OBSERVED_DISPEL_IDS.has(w.spellId));
   expect(windows).toHaveLength(1);
-  expect(ds.allyCleanse.filter((c) => c.dispelKind === "deliberate")).toHaveLength(effects);
+  expect(ds.allyCleanse.filter((c) => c.dispelKind === "deliberate")).toHaveLength(presses.length * effects);
   const menu = missedCleanseEvents(windows, owner, friends, shuffle,
     { matchStartMs: START, enemyIds: new Set(enemies.map((u) => u.id)) },
     { roundUnits: units, roundEndAtMs: combat.endTime });
@@ -131,4 +137,25 @@ it.each([false, true])("only excludes a fully spent window with talent %s", (tal
   expect(sample("64", "475", cd - 1, opts).menu).toHaveLength(1);
   expect(sample("64", "475", cd, opts).menu).toHaveLength(1);
   expect(sample("64", "475", 1700, { ...opts, effects: 0 }).menu).toHaveLength(1);
+});
+
+
+it("replays queued Purify charges for the team at application", () => {
+  const opts = { magic: true, charges: true, shuffle: false, presses: [0, 1000, 8500] };
+  const atTen = sample("257", "527", 0, opts);
+  expect.soft(atTen.menu).toHaveLength(0);
+  expect.soft(atTen.spent).toBe(true);
+  expect(sample("257", "527", 5999, opts).spent).toBe(true);
+  expect(sample("257", "527", 6000, opts).spent).toBe(false);
+  expect(sample("257", "527", 0, { ...opts, teammate: true }).spent).toBe(false);
+});
+
+it("requires both Purify and Mass Dispel to be spent at application", () => {
+  const opts = { magic: true, charges: true, shuffle: false, presses: [0, 1000, 8500] };
+  expect(sample("257", "527", 0, { ...opts, mass: "ready" }).spent).toBe(false);
+  expect(sample("257", "527", 0, { ...opts, mass: "spent" }).spent).toBe(true);
+});
+
+it("preserves the team's existing exemption after an unlisted deliberate removal", () => {
+  expect(sample("270", "115310", 2000, { magic: true, shuffle: false }).spent).toBe(true);
 });
