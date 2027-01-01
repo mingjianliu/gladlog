@@ -96,6 +96,7 @@ import {
   ownStacksBefore,
   PER_PRESS_OWN_DOSE_MS,
   PER_PRESS_STACK_COOLDOWNS,
+  SHARED_COOLDOWN_MATES,
   STACKED_RATE_CARRIERS,
   TIME_SPIRAL_AURA_MS,
   TIME_SPIRAL_PAIR_MS,
@@ -9707,6 +9708,30 @@ function buildCooldownEntry(
         .filter((c) => c.timeSeconds >= 0 && inRound(c)),
     );
 
+  // The other button of one DB2 cooldown category (`SHARED_COOLDOWN_MATES`):
+  // its press locks this one for that press's own cooldown
+  const mateCasts: ICooldownCast[] = (
+    SHARED_COOLDOWN_MATES[spell.spellId] ?? []
+  ).flatMap((mate) => {
+    const own = unitCooldownOf(unit, mate)?.cooldownSeconds;
+    if (own === undefined) return [];
+    return unit.spellCastEvents
+      .filter(
+        (e) =>
+          e.spellId === mate &&
+          e.srcUnitId === unit.id &&
+          e.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+          e.logLine.timestamp >= matchStartMs &&
+          !isNoPressRow(e, unit.spellCastEvents),
+      )
+      .map((e) => ({
+        timeSeconds: (e.logLine.timestamp - matchStartMs) / 1000,
+        baseCooldownSeconds: own,
+      }))
+      .filter(inRound);
+  });
+  sharedCasts.push(...mateCasts);
+
   // An on-interrupt give-back (Light of the Sun: Solar Beam −15 s when it
   // interrupts): each press's own cooldown, the number the [KICK] line and
   // the kick readiness already read (`interruptPressCooldownSeconds`). GH
@@ -9975,7 +10000,9 @@ function buildCooldownEntry(
       (buffOwnerCastMs.has(atMs) &&
         buffPressMs.some((ms) => Math.abs(ms - atMs) < 1));
     applyEventReductions(
-      casts.filter((c) => !spiralFree.has(c)),
+      [...casts.filter((c) => !spiralFree.has(c)), ...mateCasts].sort(
+        (a, b) => a.timeSeconds - b.timeSeconds,
+      ),
       cooldownSeconds,
       [
         ...eventTriggersFor(
@@ -10043,7 +10070,7 @@ function buildCooldownEntry(
     };
   }
   // no event reduction ran: a stack-set press is its own base
-  for (const c of casts)
+  for (const c of [...casts, ...mateCasts])
     if (
       c.baseCooldownSeconds !== undefined &&
       c.cooldownSecondsOverride === undefined

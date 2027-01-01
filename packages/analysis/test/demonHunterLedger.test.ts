@@ -215,4 +215,18 @@ describe("浩劫", () => {
     ])("232893");
     expect(back(e, 10.1)).toBeCloseTo(19.5, 5);
   });
+  it("刃舞与死亡横扫互相锁,各按自己的时长", () => {
+    const after = (pressed: string, asked: string) => {
+      const at = ledger(Spec.DemonHunter_Havoc, [], [["cast", pressed, 10]]);
+      const e = at(asked);
+      return cdAvailableAt(e, 10 + at(pressed).cooldownSeconds - 0.7);
+    };
+    for (const pressed of ["188499", "210152"])
+      for (const asked of ["188499", "210152"])
+        expect([pressed, asked, after(pressed, asked)]).toEqual([
+          pressed,
+          asked,
+          false,
+        ]);
+  });
 });

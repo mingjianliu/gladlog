@@ -4788,6 +4788,17 @@ export const FRENZIED_REGENERATION_STARLORD = {
   maxStacks: 3,
 };
 
+/** Two buttons on one DB2 cooldown category with a cooldown each: a press of
+ * either locks both for its OWN length. Blade Dance 188499 (15 s, -5 s from
+ * the spec passive) and Death Sweep 210152 (9 s), category 1640. 175 logs,
+ * 3,403 pairs on the haste clock with no reset between: after Blade Dance the
+ * pile-up starts at 10 s whichever comes next (376 / 773), after Death Sweep
+ * at 9 s (761 / 1,493). */
+export const SHARED_COOLDOWN_MATES: Readonly<Record<string, readonly string[]>> = {
+  "188499": ["210152"],
+  "210152": ["188499"],
+};
+
 // GH #219: for Unhindered Assault, a logged Vengeful Retreat can separate
 // two genuine Felblade presses that the ledger would otherwise fold.
 export const FELBLADE_RETREAT_SPENDS = {
