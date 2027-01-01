@@ -9658,6 +9658,15 @@ function buildCooldownEntry(
       c.timeSeconds = (pressMs - matchStartMs) / 1000;
   }
 
+  // Eradicate is a press of the Reap button that writes no cast row
+  if (spell.spellId === "1226019") {
+    const eradicates = eradicatePressMs(unit)
+      .map((ms) => ({ timeSeconds: (ms - matchStartMs) / 1000 }))
+      .filter((c) => c.timeSeconds >= 0 && inRound(c));
+    casts.push(...eradicates);
+    casts.sort((x, y) => x.timeSeconds - y.timeSeconds);
+  }
+
   // Presses of another spell from the same DB2 charge pool
   // (`spendsSharedChargeOf`): not X's casts, but they spend X's charge.
   // A pool-mate's free press (a Time Spiral-encoded proc it consumed) spends
@@ -9697,14 +9706,6 @@ function buildCooldownEntry(
       (c) =>
         c.timeSeconds <= matchDurationSeconds &&
         !casts.some((k) => Math.abs(k.timeSeconds - c.timeSeconds) < 0.05),
-    );
-
-  // Eradicate spends one of Reap's charges and writes no cast row
-  if (spell.spellId === "1226019")
-    sharedCasts.push(
-      ...eradicatePressMs(unit)
-        .map((ms) => ({ timeSeconds: (ms - matchStartMs) / 1000 }))
-        .filter((c) => c.timeSeconds >= 0 && inRound(c)),
     );
 
   // An on-interrupt give-back (Light of the Sun: Solar Beam −15 s when it

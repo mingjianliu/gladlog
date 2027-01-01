@@ -10,6 +10,7 @@ import { ensureAnalysisData } from "../src/data/ensure";
 import {
   cdAvailableAt,
   cdChargesReadyAt,
+  cooldownEntryExactAt,
   unitCooldownEntry,
 } from "../src/utils/cooldowns";
 import {
@@ -214,4 +215,37 @@ describe("浩劫", () => {
     ])("232893");
     expect(back(e, 10.1)).toBeCloseTo(19.5, 5);
   });
+});
+
+/** when the spell is back, read at `s` on the exact model */
+const exactBack = (
+  e: ReturnType<ReturnType<typeof ledger>>,
+  s: number,
+): number => {
+  const read = cooldownEntryExactAt(e, s)!;
+  return read.remainingS ? s + read.remainingS : read.readySinceS!;
+};
+
+describe("审查第一轮的反例", () => {
+  const entered: Row[] = [
+    ["off", "1225789", 45],
+    ["on", "1217607", 45],
+  ];
+  it("单层充能:根除之后的吞噬照样减秒", () => {
+    const e = ledger(
+      Spec.DemonHunter_Devourer,
+      [T.metamorphosis, T.craving],
+      [
+        ...entered,
+        ["on", "1239524", 50],
+        ["fury", "1261679", 51],
+        ["off", "1239524", 51],
+        ["cast", "1217610", 53],
+        ["cast", "1217610", 55],
+      ],
+    )("1226019");
+    expect(e.charges).toBe(1);
+    expect(exactBack(e, 56.5)).toBeCloseTo(57, 5);
+  });
+
 });
