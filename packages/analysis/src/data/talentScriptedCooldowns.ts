@@ -521,6 +521,10 @@ export interface IPowerSpendTrigger {
     set: string;
     durationMs: number;
   };
+  /** the give-back acts on a button pressed up to
+   * `SAME_INSTANT_CREDIT_MS` after the spending cast's row
+   * (utils/sameInstantCredit.ts has the evidence) */
+  landsOnPressAfter?: true;
   costReductions?: ReadonlyArray<{
     castIds: readonly string[];
     pct?: number;
@@ -2231,6 +2235,7 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
       powerType: 4,
       // points per second given back: 1 / 0.8 s (R119)
       unitsPerSecond: { base: 1.25 },
+      landsOnPressAfter: true,
       // Triple Threat 1214935 / Jackpot 1214937 (Roll the Bones outcomes,
       // GH #176): aura 108 +30 % on mask 0/0/8192/0 — Restless Blades' own
       // Dragon-Bone Dice 1259481 (T136): 「Bonuses to Restless Blades
@@ -3227,6 +3232,8 @@ export interface IEventTrigger {
    * of them, read without that press, is read without this too
    * (`cooldownViewBefore`) */
   earnedByCastIds?: readonly string[];
+  /** `IPowerSpendTrigger.landsOnPressAfter` */
+  landsOnPressAfter?: true;
 }
 
 /**
@@ -4264,7 +4271,11 @@ export function powerSpendTriggers(
             (b.addWith && holds?.(b.addWith.talentId) ? b.addWith.pct : 0)) /
             100;
     if (cost > 0)
-      out.push({ atMs: e.logLine.timestamp, seconds: (cost / units) * mult });
+      out.push({
+        atMs: e.logLine.timestamp,
+        seconds: (cost / units) * mult,
+        ...(p.landsOnPressAfter ? { landsOnPressAfter: true as const } : {}),
+      });
   }
   return out;
 }

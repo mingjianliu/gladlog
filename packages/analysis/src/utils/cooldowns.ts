@@ -201,6 +201,7 @@ import { fmtTime, toRenderSecond } from "./renderGrid";
 import { isResyncBatchAt, RESYNC_BATCH_SPAN_MS } from "./resyncBatch";
 import { buildRosterSides, type RosterSides } from "./rosterSide";
 import { roundDamageEndMs, roundEndMs } from "./roundEnd";
+import { creditsForPress, creditsOnChargePool } from "./sameInstantCredit";
 import {
   isSpecGatedOffensiveFor,
   OFFENSIVE_CD_SPELL_IDS,
@@ -4678,6 +4679,8 @@ export function applyEventReductions(
      * cooldown running then, never on the one that press starts */
     beforeOwnMsPress?: true;
     pressAtSeconds?: number;
+    /** may act on a press logged just after it (`creditsForPress`) */
+    landsOnPressAfter?: true;
   }>,
   idleCapSeconds = 0,
   /** the entry's rate windows' clock (`warpClock`): the reductions act on
@@ -4706,26 +4709,53 @@ export function applyEventReductions(
     );
   // ready since the preparation phase: the first press gets the whole cap
   let prevReady = Number.NEGATIVE_INFINITY;
+  // the same, with only the triggers before a real instant counted; kept only
+  // when a trigger may act on a press logged after it
+  const marked = triggers.filter((g) => g.landsOnPressAfter);
+  let prevReadyBefore = (_atSeconds: number) => Number.NEGATIVE_INFINITY;
   for (const c of casts) {
     const at = tau(c.timeSeconds);
     if (c.cooldownSecondsOverride !== undefined) {
-      prevReady = at + c.cooldownSecondsOverride;
+      const ready = at + c.cooldownSecondsOverride;
+      prevReady = ready;
+      prevReadyBefore = () => ready;
       continue;
     }
+    const own = forPress(c);
+    if (marked.length)
+      own.unshift(
+        ...creditsForPress(
+          marked,
+          c.timeSeconds,
+          (s) => prevReadyBefore(s) <= tau(s) + 1e-9,
+        ).map((g) => ({
+          atSeconds: at,
+          seconds: g.seconds,
+          real: { ...g, atSeconds: c.timeSeconds },
+        })),
+      );
     const credit = Math.min(idleCapSeconds, Math.max(0, at - prevReady));
     const eff = eventReducedCooldownSeconds(
       at,
       (c.baseCooldownSeconds ?? cooldownSeconds) - credit,
-      forPress(c),
+      own,
     );
     prevReady = at + eff;
+    if (marked.length)
+      prevReadyBefore = (s) =>
+        at +
+        eventReducedCooldownSeconds(
+          at,
+          (c.baseCooldownSeconds ?? cooldownSeconds) - credit,
+          own.filter((g) => g.real.atSeconds < s),
+        );
     if (eff < cooldownSeconds) {
       c.cooldownSecondsOverride = eff;
       if (credit > 0) c.idleCreditSeconds = credit;
       // the same window `eventReducedCooldownSeconds` counts, the press's
       // own ms included (codex 20-F17-06 #2, 711dfd7b r0 19.057 s:
       // Stormkeeper's same-ms 3 s reduction left out — `(35–59s)` for 56)
-      const pulledIn = forPress(c)
+      const pulledIn = own
         .filter((g) => g.atSeconds >= at && g.atSeconds < at + eff + 1e-9)
         .map(({ real }) => ({
           atSeconds: real.atSeconds,
@@ -6285,6 +6315,8 @@ export interface IChargeEffects {
     /** Receipt proven later in log order than its own same-time spend.
      * Ordinary credits and resets still precede that spend. */
     afterSpend?: true;
+    /** may act on a press logged just after it (`creditsOnChargePool`) */
+    landsOnPressAfter?: true;
   }>;
   /** the time spent at full charges before a press, up to this cap, comes
    * off the recharge that press starts (a round starts full) */
@@ -9952,6 +9984,7 @@ function buildCooldownEntry(
           ...(precededItsPress(g.atMs)
             ? { beforeOwnMsPress: true as const }
             : {}),
+          ...(g.landsOnPressAfter ? { landsOnPressAfter: true as const } : {}),
         })),
       idleCap,
       rateWindows ? warpClock(rateWindows) : undefined,
@@ -9988,9 +10021,30 @@ function buildCooldownEntry(
           g.earnedByCastIds?.includes(spell.spellId)
             ? { earnedAtSeconds: (g.earnedAtMs - matchStartMs) / 1000 }
             : {}),
+          ...(g.landsOnPressAfter ? { landsOnPressAfter: true as const } : {}),
         })),
       ...(idleCap > 0 ? { idleCapSeconds: idleCap } : {}),
     };
+    const earned: IChargeEffects = chargeEffects;
+    if (earned.reductions?.some((g) => g.landsOnPressAfter)) {
+      const paid = casts
+        .filter((c) => !spiralFree.has(c))
+        .map((c) => c.timeSeconds);
+      const pool = { cooldownSeconds, charges: baselineCharges, rateWindows };
+      chargeEffects = {
+        ...earned,
+        reductions: creditsOnChargePool(
+          earned.reductions,
+          paid,
+          (s, before) =>
+            cdChargeStateAt(
+              { ...pool, chargeEffects: { ...earned, reductions: before } },
+              paid.filter((t) => t < s),
+              s,
+            ).charges >= baselineCharges,
+        ),
+      };
+    }
   }
   // no event reduction ran: a stack-set press is its own base
   for (const c of casts)
