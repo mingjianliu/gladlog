@@ -995,7 +995,9 @@ Holy Fire（GH #251，T332）由 `buildAuraIntervalsUncached` 定价：Empyreal 
 4. 黑暗。栈 8 码,带黑暗掩护 357419 时 12 码;其余一律 8 码。
 5. 余量。`RANGE_HITBOX_SLACK_YD`(2 码)由 `spellReachToAccuse` / `externalReachYd` 与栈的外沿加上,`canReachTargetAt` 的调用者和 `pairInReachAt` 不加。
 
-26 回合实测,每对队友、每个救援技能每 2 秒问一次,栈对 `canReachTargetAt`:33,743 问,纯几何相反 174(0.5 %:只有栈说够得着 142,只有另一边说够得着 32);另有 1,192 问是栈因接受者的条件(自律、对友方无效果)不许、几何上够得着。「这个按钮能不能给他」是栈的问题;距离、定身、柱子是几何的问题。有一张卡两样都用:external-unused 的空档按栈判,印出来的却是 `saveReachEvidence` 的样本。
+26 回合实测,每对队友、每个救援技能每 2 秒问一次,栈对 `canReachTargetAt`:33,743 问,纯几何相反 174(0.5 %:只有栈说够得着 142,只有另一边说够得着 32);另有 1,192 问是栈因接受者的条件(自律、对友方无效果)不许、几何上够得着。「这个按钮能不能给他」是栈的问题;距离、定身、柱子是几何的问题。有一张卡两样都用:external-unused 的空档按栈判,印出来的却是 `saveReachEvidence` 的样本(14 张真实卡片,没有一张相反)。
+
+待办:几何结论用来判「那一刻能不能做」时(外部减伤、打断、驱散、控制、治疗;不含控制落地时的柱子、定身、按在射程外),只在两个样本之间走得到的距离内插值,隔着冲锋或闪现就算未知。它最多改变上面那 174 问。
 
 **2026-12-31 登记** —— _没有施法行的按键证据。_ 台账给这种证据定时刻并扣冷却,行动栈答不知道(`packages/analysis/src/actionWindows/castlessDoubt.ts` → `castlessDoubtAt`),回放读数看不见:牺牲祝福 6940 和毁灭之风 384352,台账只在整回合没有该按键施法行时才看证据;被遗忘的女王护卫 228049,台账和 `[ENEMY DEF]` 行(`castlessImmunityPressesMs`)把金色瓦格里的礼物在血量低于 30% 时挂上的标记也当按键;升腾附带的毁灭之风,`auraOnlyActivationSeconds` 仍算按键。此外:84714、198149、205021、116849 丢掉的施法行,只有台账补得回来;没有生存战术的猎人 —— 台账把 `unconscious=1` 那一行当按键,回放读数只凭它列出这个按键(`cooldownLifecycle.test.ts` 自 2026-12-14 起钉住;待裁);台账的隐藏按键和按效果推的按键(`hiddenPressMs`),时刻只是上界。
 

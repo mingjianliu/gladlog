@@ -26,6 +26,7 @@ import {
   BASELINE_DEFENSIVE_BY_SPEC,
   canonicalSpellId,
   spendsSharedChargeOf,
+  talentReplacementsOf,
 } from "../utils/cooldowns";
 import {
   canDefensiveCleanse,
@@ -63,6 +64,9 @@ export function heldBasis(
 ): string | undefined {
   if (PET_COMMAND_SPELL_IDS.has(spellId)) return undefined;
   if (talentOwnershipFromTables(unit, spellId) !== "yes") return undefined;
+  // (a talent the player took put another button in its place)
+  const { pressedAs, procOnly } = talentReplacementsOf(unit);
+  if (pressedAs.has(spellId) || procOnly.has(spellId)) return undefined;
   // (the talent's own id, or that of the talent that brings the button:
   // Spirit of Redemption 215769 is Spirit of the Redeemer 215982's)
   const picked = unit.info?.pvpTalents;
