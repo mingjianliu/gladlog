@@ -27,6 +27,7 @@ import type {
   Finding,
   RawFinding,
 } from "@gladlog/analysis/src/analysis/types";
+import { recordProductionFailure } from "@gladlog/analysis/src/utils/productionDiagnostics";
 import { randomUUID } from "crypto";
 import {
   existsSync,
@@ -1210,6 +1211,7 @@ export function createAnalysisService(deps: {
         renameSync(tmp, target);
         persisted = true;
       } catch {
+        recordProductionFailure("analysis.writeResult");
         /* the result is still shown from the done event below; the event says
            it never reached disk (GH #230) */
       }
@@ -1231,6 +1233,7 @@ export function createAnalysisService(deps: {
               : {}),
           });
         } catch {
+          recordProductionFailure("analysis.writeAudit");
           /* a failed record write must not affect the main analysis flow */
         }
       }
@@ -1242,6 +1245,7 @@ export function createAnalysisService(deps: {
             candidates: input.candidates,
           });
         } catch {
+          recordProductionFailure("analysis.writeLedger");
           /* a failed ledger write must not affect the main analysis flow */
         }
       }
@@ -1781,6 +1785,7 @@ export function createAnalysisService(deps: {
               : null,
           );
         } catch {
+          recordProductionFailure("analysis.updateRecord");
           /* best-effort, as in run() */
         }
         // slotKey = doc.lastSlotKey: the deep dive only modifies this slot,
@@ -1793,6 +1798,7 @@ export function createAnalysisService(deps: {
           contentLang: lang,
         });
       } catch {
+        recordProductionFailure("analysis.writeMerged");
         // Disk write failed: emit the in-memory result only, **without
         // slotKey** (a misjudgment caught by agy flash review) --
         // `doc.lastSlotKey` here is merely the value from "the old file we
@@ -1845,6 +1851,7 @@ export function createAnalysisService(deps: {
       if (signal.aborted) return; // the audit repair keeps the first answer on any failure
       writeMerged(merged);
     } catch {
+      recordProductionFailure("analysis.deepDive");
       // cut off by the quit it is not done: the next visit asks again
       if (signal.aborted || aiQuitting()) return;
       writeMerged(source); // a failed deep dive is not fatal; keep the first round
@@ -1928,6 +1935,7 @@ export function createAnalysisService(deps: {
       );
       return audit(repair);
     } catch (err) {
+      recordProductionFailure("analysis.repair");
       // "nothing found" would be kept for good; next time it is asked again
       if (aiQuitting()) throw err;
       return first; // refused too, while the first call may still run
@@ -2114,6 +2122,7 @@ export function createAnalysisService(deps: {
           raw: String(err),
         });
       } catch {
+        recordProductionFailure("analysis.debugRecord");
         /* a failed debug record must not affect the main flow */
       }
       return { status: "error" }; // network/stream failure: retryable, not
@@ -2374,6 +2383,7 @@ export function createAnalysisService(deps: {
         writeFileSync(tmp, JSON.stringify(cur, null, 2), "utf-8");
         renameSync(tmp, flagsPath(matchId));
       } catch {
+        recordProductionFailure("analysis.writeFlags");
         /* best-effort */
       }
       return pageFlags(cur);
