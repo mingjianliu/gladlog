@@ -86,11 +86,16 @@ function isExplained(
   id: string,
   { given }: CastlessDoubt,
   ms: number,
+  atMs: number,
 ): boolean {
   const near = (at: readonly number[], withinMs: number) =>
     at.some((t) => Math.abs(t - ms) <= withinMs);
   return (
-    near(castsOf(unit, id), PAIR_MS) ||
+    // (a press whose row is late went out with the aura: till then it is a doubt)
+    near(
+      castsOf(unit, id).filter((t) => t <= atMs),
+      PAIR_MS,
+    ) ||
     (!!given &&
       near(
         given.by === "cast"
@@ -101,9 +106,9 @@ function isExplained(
   );
 }
 
-/** The last instant evidence of the button went up that nothing logged so far
- * explains, while the press it may have been would still be recharging.
- * `combat` is the round cut at `ms`: what comes later is not in it. */
+/** The last instant before `ms` at which evidence of the button went up that
+ * nothing in the round explains, while the press it may have been would still
+ * be recharging. */
 export function castlessDoubtAt(
   combat: AtomicArenaCombat,
   unit: ICombatUnit,
@@ -112,7 +117,10 @@ export function castlessDoubtAt(
 ): { fromMs: number; code: string } | undefined {
   const doubt = CASTLESS_DOUBTS[id];
   const open = castlessEvidenceMs(unit, id).filter(
-    (at) => at >= combat.startTime && !isExplained(unit, id, doubt!, at),
+    (at) =>
+      at >= combat.startTime &&
+      at < ms &&
+      !isExplained(unit, id, doubt!, at, ms),
   );
   if (!open.length) return undefined;
   const entry = unitCooldownEntry(unit, combat, id);

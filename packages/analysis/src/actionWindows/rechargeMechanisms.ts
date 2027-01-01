@@ -6,12 +6,11 @@
  * returns stands, "down" included; undefined leaves the button as it was.
  *
  * What a mechanism may read:
- * - `combat` is the round as logged up to the place asked about: the first n
- *   rows and none after. `combat.endTime` is where it was cut, no end of the
- *   round, and there is no outcome.
+ * - `combat` is the whole round and `ms` the instant asked about, between two
+ *   milliseconds. What the button was at `ms` may be shown by a later row; what
+ *   became of the round is no evidence of it.
  * - Raw rows only through `roundLinesOf(combat)`.
- * - It is a function of its query: nothing kept but by `unit` or `combat`,
- *   which are the cut's own.
+ * - It is a function of its query: nothing kept but by `unit` or `combat`.
  * - A place where the log's clock runs back, or a round without its rows, is
  *   the stack's to answer for, not a mechanism's.
  */
@@ -22,7 +21,6 @@ import type {
 } from "@gladlog/parser-compat";
 
 export interface RechargeQuery {
-  /** cut at the place asked about */
   readonly combat: AtomicArenaCombat;
   readonly unit: ICombatUnit;
   /** the id the last press really went out as (a variant's own) */
@@ -30,7 +28,7 @@ export interface RechargeQuery {
   /** the id the reader asked by */
   readonly asked: string;
   readonly ms: number;
-  /** the unit's last SPELL_CAST_SUCCESS row of `spellId` */
+  /** the unit's last SPELL_CAST_SUCCESS row of `spellId` by `ms` */
   readonly past: ISpellEvent | undefined;
   /** what the replay said */
   readonly said: {

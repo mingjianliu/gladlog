@@ -192,8 +192,12 @@ function wholeOf(round: StackRound): Whole {
   const streams = round.streams as RawStreams | undefined;
   const logged = withRoundLines(round.combat, streams?.roundLines);
   const lines = roundLinesOf(logged);
+  const units = Object.fromEntries(
+    Object.entries(logged.units).filter(([, unit]) => unit),
+  );
+  const seen = withLineSource({ ...logged, units }, lines);
   const combat = {
-    ...withPetPresses(logged),
+    ...withPetPresses(seen),
     // (a question at the last instant is one of the round)
     endTime: round.combat.endTime + 2,
   };
@@ -264,7 +268,15 @@ function askAt(
     return !whole || ms > endMs ? at(whole ? near : atMs) : cut === "before" ? before() : after();
   if (!whole || ms > endMs) return { state: "unknown", code: "no-such-row" };
   const unit = round.combat.units[what.split("|")[1]!];
-  const there = (unit ? [...unit.spellCastEvents, ...unit.auraEvents] : []).filter(
+  const there = (
+    unit
+      ? [
+          ...unit.spellCastEvents,
+          ...(unit.petSpellCastEvents ?? []),
+          ...unit.auraEvents,
+        ]
+      : []
+  ).filter(
     ({ logLine }) => logLine.timestamp === ms,
   );
   const sides = new Set(

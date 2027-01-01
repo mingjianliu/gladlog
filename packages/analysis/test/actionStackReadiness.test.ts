@@ -382,10 +382,9 @@ describe("冷却(A 臂)", () => {
     // a button the ledger tracks is asked about too
     expect(answers({ state: "ready", code: "given-back" }, VIAL)[1]!.state).toBe("ready");
     expect(answers(undefined, VIAL)[1]!.state).toBe("down");
-    // only where the replay says down, and with nothing later than the place
-    expect(new Set(asked.map((q) => q.ms))).toEqual(new Set([START + 12_000]));
+    // only where the replay says down, and with the last press by then
+    expect(new Set(asked.map((q) => q.ms))).toEqual(new Set([START + 11_999.5]));
     for (const q of asked) {
-      expect(q.unit.spellCastEvents.every((c) => c.logLine.timestamp <= q.ms)).toBe(true);
       expect(q.past?.logLine.timestamp).toBe(START + 10_000);
       expect(q.said.state).toBe("down");
     }
@@ -934,7 +933,7 @@ describe("未知只能撤卡,不能拿走免责证据(复核 P1-1、P1-6、P1-7)
   });
 });
 
-describe("只读问的那一刻以前(复核 P1-2 … P1-5)", () => {
+describe("整回合读一遍,按那一刻答(复核 P1-2 … P1-5)", () => {
   const ms = (s: number) => Math.round(START + s * 1000);
   const state = (combat: AtomicArenaCombat, id: string, s: number, cut?: StackCut) =>
     stackProvider().cooldown(
@@ -982,8 +981,9 @@ describe("只读问的那一刻以前(复核 P1-2 … P1-5)", () => {
       );
       return [11.9, 12, 20].map((s) => state(combat, VIAL, s));
     };
-    expect(read([])).toEqual(["ready", "unknown", "unknown"]);
-    expect(read([30])).toEqual(["ready", "unknown", "unknown"]);
+    // (12 s is asked before its own rows: the proof still holds)
+    expect(read([])).toEqual(["ready", "ready", "unknown"]);
+    expect(read([30])).toEqual(["ready", "ready", "unknown"]);
   });
 
   const hunter = {
@@ -997,7 +997,7 @@ describe("只读问的那一刻以前(复核 P1-2 … P1-5)", () => {
     return row;
   };
   // P1-4
-  it("宠物按键:主人以后才写的同一次成功不删已经看见的消耗", () => {
+  it("宠物按键:主人晚 0.1 秒才写的同一次成功还是一次;两行之间不答「能按」", () => {
     use("A");
     const read = (ownerS: number[]) => {
       const combat = round({
@@ -1008,7 +1008,7 @@ describe("只读问的那一刻以前(复核 P1-2 … P1-5)", () => {
       return [16.6, 16.7, 20].map((s) => state(combat, CALL, s));
     };
     expect(read([])).toEqual(["down", "down", "down"]);
-    expect(read([16.65])).toEqual(["down", "down", "down"]);
+    expect(read([16.65])).toEqual(["unknown", "down", "down"]);
     // the owner's row first: still one press
     expect(read([16.5])).toEqual(["down", "down", "down"]);
   });

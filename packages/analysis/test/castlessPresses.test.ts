@@ -19,7 +19,6 @@ import {
   CASTLESS_PRESSES,
 } from "../src/data/auraActivation";
 import { ensureAnalysisData } from "../src/data/ensure";
-import { standingFlips, unitCooldownEntry } from "../src/utils/cooldowns";
 import { LEDGER_PRESS_SOURCES } from "../src/utils/ledgerPressSources";
 import {
   ASCENDANCE_ENH_ID,
@@ -225,10 +224,10 @@ describe("行动栈:没有施放行的证据只产生「不知道」", () => {
   });
   // review 2026-12-31: 1.5 s after the buff the stack said "down until 160 s",
   // and took it back when Ascendance came
-  it.each([0, 0.02, 2.5, 3])("升腾在增益之后 %s 秒才写:之前不知道,一写就恢复原状", (lag) => {
+  it.each([0, 0.02, 2.5, 3])("升腾在增益之后 %s 秒才写:是它送的,从头到尾照常", (lag) => {
     const r = roundOf(WINDS, [["cast", WINDS, 10], ["on", "466772", 100], ["cast", "114051", 100 + lag]], BEFORE);
     const before = [100, 101.502].filter((s) => s < 100 + lag);
-    expect(says(r, WINDS, before)).toEqual(before.map(() => STORM));
+    expect(says(r, WINDS, before)).toEqual(before.map(() => "ready"));
     expect(says(r, WINDS, [100 + lag, 104, 150, 161])).toEqual(["ready", "ready", "ready", "ready"]);
   });
   it("升腾早于增益也是赠送;超出窗口就不是", () => {
@@ -270,9 +269,8 @@ describe("行动栈:没有施放行的证据只产生「不知道」", () => {
     expect(Object.keys(CASTLESS_PRESSES)).toEqual(["5384", "206803"]);
   });
 
-  // Fourth review, 2026-12-31: Ascendance logged 0.7 s after the buff. The
-  // question at 100.120 s stays unknown whatever comes later; so must every
-  // reader that goes over a stretch, or asks both sides of a row.
+  // Ascendance logged 0.7 s after the buff it gives: the round shows there was
+  // no press, and the button was what it was.
   describe.each([["先前没按过(好了)", 10], ["先前刚按过(没好)", 75]])("%s", (_, first) => {
     const rows = (...more: Row[]): Row[] => [["cast", WINDS, first], ...more];
     const doubt: Row = ["on", "466772", 100.1];
@@ -283,19 +281,16 @@ describe("行动栈:没有施放行的证据只产生「不知道」", () => {
         .filter((x) => x.fromMs <= r.at(s))
         .at(-1)!.state;
     };
-    it("后来的赠送抹不掉中间那段不知道", () => {
+    it("后来的赠送说明中间那段没按过", () => {
       const [without, withIt] = [rows(doubt), rows(doubt, gift)].map((x) => roundOf(WINDS, x, BEFORE));
-      expect([at(without!, 100.12), at(withIt!, 100.12)]).toEqual(["unknown", "unknown"]);
+      expect([at(without!, 100.12), at(withIt!, 100.12)]).toEqual(["unknown", first === 10 ? "ready" : "down"]);
       // 赠送一写,恢复原状
       expect(at(withIt!, 100.8)).toBe(first === 10 ? "ready" : "down");
-      setActionStack("D");
-      const entry = unitCooldownEntry(withIt!.hero, withIt!.combat, WINDS)!;
-      expect(standingFlips(entry, 200)!.unproven).toContainEqual({ fromSeconds: 100.1, toSeconds: 100.8 });
       setActionStack("D");
       const ever = stackProvider().everPlaces(stackRoundOf(withIt!.combat), HERO)!;
       expect(ever).toEqual(expect.arrayContaining([withIt!.at(100.1), withIt!.at(100.8)]));
     });
-    it("同一毫秒:行号不知道的一行,赠送写在后面也还是不知道", () => {
+    it("同一毫秒:没有赠送是不知道,有赠送就不是", () => {
       // 行 2 光环、行 3 被拒、行 4 升腾,都在 100 秒
       const says = (more: Row[], cut: { line?: number }) => {
         const r = roundOf(WINDS, rows(["on", "466772", 100], ...more), BEFORE);
@@ -304,8 +299,9 @@ describe("行动栈:没有施放行的证据只产生「不知道」", () => {
       };
       const same: Row = ["cast", "114051", 100];
       expect(says([], {})).toBe("unknown");
-      expect(says([same], { line: 3 })).toBe("unknown");
-      expect(says([same], {})).toBe("unknown");
+      const was = first === 10 ? "ready" : "down";
+      expect(says([same], { line: 3 })).toBe(was);
+      expect(says([same], {})).toBe(was);
     });
   });
 });

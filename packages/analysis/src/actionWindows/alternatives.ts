@@ -41,8 +41,8 @@ import { withPetPresses } from "../utils/petPresses";
 import { INTERP_MAX_GAP_MS } from "../utils/positionSampling";
 import { isAutomaticCastRow } from "../utils/pressRow";
 import { MEDALLION_SPELL_ID } from "../utils/pvpTrinketUses";
-import { STACK_EVIDENCE } from "../utils/replayCooldown";
 import type { RawStreams } from "../utils/rawStreams";
+import { STACK_EVIDENCE } from "../utils/replayCooldown";
 import { pastPositionAt } from "../utils/replayPosition";
 import {
   buildRescueState,

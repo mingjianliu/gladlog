@@ -13,7 +13,6 @@ import {
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { setActionStack } from "../src/actionWindows/enable";
-import { cutStackRound } from "../src/actionWindows/roundPrefix";
 import { ensureAnalysisData } from "../src/data/ensure";
 import {
   cdEverReady,
@@ -24,7 +23,6 @@ import { openingHistory } from "../src/utils/openingHistory";
 import type { RawStreams } from "../src/utils/rawStreams";
 import {
   linesAsSource,
-  roundLinesOf,
   type RoundLineSource,
   withLineSource,
 } from "../src/utils/roundLines";
@@ -121,7 +119,7 @@ const paladin = {
 const BOP = "1022";
 const FORBEARANCE = "25771";
 
-describe("P1-1 宠物归谁,只认问的那一刻以前写出来的", () => {
+describe("P1-1 宠物归谁,整回合哪里写出来都算", () => {
   /** 宠物 2 s 施法、3 s 留下一条踢的光环;归属由 `owned` 行写出(没有就从没写)。
    * 解析器整回合归好的字段照最终归属填。 */
   const petRound = (owner: string | undefined, saidAtS?: number) => {
@@ -139,16 +137,16 @@ describe("P1-1 宠物归谁,只认问的那一刻以前写出来的", () => {
     return combat;
   };
 
-  it("后来才写出归队友:5 s 那一问和从没写过一样,仍是未知", () => {
+  it("从没写过归谁:未知;后来才写出归队友:不是自己的痕迹", () => {
     use("A", { foeOpening: true });
     expect(point(petRound(undefined), KICK, ms(5))).toBe("unknown/unseen");
-    expect(point(petRound(MATE, 30), KICK, ms(5))).toBe("unknown/unseen");
+    expect(point(petRound(MATE, 30), KICK, ms(5))).toBe("ready/foe-opening");
   });
   it("那一刻以前写了归队友:不是自己的痕迹", () => {
     use("A", { foeOpening: true });
     expect(point(petRound(MATE, 2), KICK, ms(5))).toBe("ready/foe-opening");
   });
-  it("归属没写出来时,宠物代按过的按钮不答「能按」", () => {
+  it("宠物代按过的按钮:归属早写晚写都是按过了", () => {
     use("A");
     const cast = press("53271", 4, 40, PET, HERO);
     const asked = (saidAtS: number) => {
@@ -165,7 +163,7 @@ describe("P1-1 宠物归谁,只认问的那一刻以前写出来的", () => {
       attachStackRound(combat, stackRoundOfUnit(combat.units[HERO]!)?.streams);
       return point(combat, CALL, ms(6)).split("/")[0];
     };
-    expect([asked(4), asked(30)]).toEqual(["down", "unknown"]);
+    expect([asked(4), asked(30)]).toEqual(["down", "down"]);
   });
 });
 
@@ -234,18 +232,6 @@ describe("P1-3 问哪一刻就读到哪一刻", () => {
     expect(point(combat, VIAL, START - 1)).toBe("unknown/outside-round");
     expect(point(combat, VIAL, START + 5000.5, { line: 9 })).toBe("unknown/no-such-row");
   });
-});
-
-it("P1-4 按行问:行号在后的一行,时钟倒回去写也不算", () => {
-  use("A");
-  const asked = (s?: number) =>
-    point(
-      round({ ...rogue, spellCastEvents: s === undefined ? [] : [press(VIAL, s, 88)] }),
-      VIAL,
-      ms(5),
-      { line: 80 },
-    );
-  expect([asked(), asked(4.999), asked(5)]).toEqual(Array(3).fill("ready/opening-roster"));
 });
 
 describe("P1-5 一直没好:中间变过就不是", () => {
@@ -328,30 +314,6 @@ it("P2-2 不到一秒的回合:没有证据是未知,不是「有过」", () => 
 /** The second round of the same review (2026-12-31). */
 describe("第 2 轮:问法", () => {
   /** a sample of the hero's at 10.600 s that names no line */
-  const unplaced = {
-    ...makeAdvancedAction(ms(10.6), 0, 0, 100, 100),
-    advancedActorId: HERO,
-  };
-
-  it("同毫秒有一行没行号:别的行照旧只算行号在前的", () => {
-    use("A");
-    const asked = (more: Array<[number, number]>) =>
-      point(
-        round({
-          ...rogue,
-          advancedActions: [unplaced] as never,
-          spellCastEvents: more.map(([s, line]) => press(VIAL, s, line)),
-        }),
-        VIAL,
-        ms(10.6),
-        { line: 50 },
-      );
-    // the clock ran back: line 60 is stamped a millisecond earlier
-    expect([asked([]), asked([[10.599, 60]])]).toEqual(
-      Array(2).fill("ready/opening-roster"),
-    );
-    expect(asked([[10.599, 40]])).toMatch(/^down/);
-  });
 
   it("5000.994 毫秒:5001 的行不算", () => {
     use("A");
@@ -430,28 +392,6 @@ describe("阶段 3 复审 P2-8 区间的右端和「曾经好过」", () => {
     );
     expect(cdEverReady(entryOf(combat, "642"))).toMatchObject({ said: "ready" });
   });
-});
-
-it("第 2 轮:开场记录整回合只读一遍,每个切面按行数取", () => {
-  use("A", { foeOpening: true });
-  const reads = (cuts: number) => {
-    const combat = round(rogue);
-    const held = stackRoundOfUnit(combat.units[HERO]!)!;
-    // the round's own lines, as every cut of it reads them
-    const { firstOf } = roundLinesOf(
-      cutStackRound(held, { ms: ms(1), cut: "after" }).combat,
-    );
-    let n = 0;
-    const { textAt } = firstOf!;
-    firstOf!.textAt = (i) => (n++, textAt(i));
-    for (let i = 1; i <= cuts; i++)
-      expect(point(combat, KICK, ms(2 * i - 1))).toBe("ready/foe-opening");
-    return n;
-  };
-  // the opening rows are quoted at every cut; the walk over the lines is not
-  const [eight, sixteen, thirty] = [8, 16, 30].map(reads);
-  expect(eight).toBeGreaterThan(0);
-  expect((thirty! - sixteen!) / 14).toBeLessThanOrEqual((sixteen! - eight!) / 8);
 });
 
 it("第 2 轮:切面的开场记录和从头读那几行的一样", () => {

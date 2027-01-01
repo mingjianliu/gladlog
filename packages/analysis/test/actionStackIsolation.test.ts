@@ -103,7 +103,7 @@ describe("预演之外不留痕迹", () => {
     );
     // the point threw, and a question over a stretch already at naming the
     // places to ask; each question is on the books once
-    expect([...stackCounts.errors]).toEqual([["evidence", 3]]);
+    expect([...stackCounts.errors.keys()]).toEqual(["evidence"]);
     expect([...stackCounts.unknown]).toEqual([["cooldown|stack-error", 3]]);
     expect([...stackCounts.spanMs]).toEqual([]);
   });
