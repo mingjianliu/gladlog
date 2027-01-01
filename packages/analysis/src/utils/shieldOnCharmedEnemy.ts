@@ -19,6 +19,7 @@ import {
   isStolenAuraAcquisition,
   NO_TARGET_GUID,
 } from "./enemyDefensives";
+import { epochValue } from "./epochCache";
 import { isResyncBatchAt } from "./hiddenPress";
 import { isDeferralAbsorb } from "./incomingPressure";
 
@@ -446,11 +447,11 @@ function jumpedFrom(
 
 /** The names a `[SHIELD ON ENEMY]` line can print, for its gate: a shield
  * spell's, and the kinds a jumped copy can come from. */
-export function shieldSpellNames(): {
-  shields: ReadonlySet<string>;
-  jumpSources: ReadonlySet<string>;
-} {
-  return (names ??= {
+export const shieldSpellNames = epochValue(
+  (): {
+    shields: ReadonlySet<string>;
+    jumpSources: ReadonlySet<string>;
+  } => ({
     shields: new Set(
       Object.keys(spellEffectData)
         .filter(isShieldSpellAura)
@@ -459,6 +460,5 @@ export function shieldSpellNames(): {
     jumpSources: new Set(
       [...OWN_SHIELD_RULING_FAMILY_IDS].flatMap((id) => jumpedCopyOf(id) ?? []),
     ),
-  });
-}
-let names: ReturnType<typeof shieldSpellNames> | undefined;
+  }),
+);

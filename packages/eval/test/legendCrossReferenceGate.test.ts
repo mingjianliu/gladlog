@@ -15,9 +15,9 @@ import { checkLegendCrossReferences } from "../src/quality/promptQualityCheck";
 const row = (type: string): CandidateEvent => ({
   id: `${type}:P1:10`,
   type,
-  t: 10,
+  t: type === "cd-waste" ? 0 : 10,
   unitNames: ["Me"],
-  facts: { t: "10" },
+  facts: type === "cd-waste" ? { spell: "Ice Block", unit: "Me" } : { t: "10" },
 });
 const promptOf = (types: string[]) =>
   buildFindingsPrompt(types.map(row), "", "Restoration Druid").split("\n");

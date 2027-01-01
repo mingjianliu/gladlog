@@ -146,6 +146,9 @@ const heroLoad = import("../data/talentIdMap.json").then((mod) => {
     );
   heroReady = true;
 });
+// a failed load is told to whoever awaits it; until someone does it is no
+// unhandled rejection
+heroLoad.catch(() => {});
 export const ensureHeroTalents = (): Promise<void> => heroLoad;
 /** Whether the hero-talent table has loaded (synchronous probe). */
 export const heroTalentsReady = (): boolean => heroReady;

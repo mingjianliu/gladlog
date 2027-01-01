@@ -44,6 +44,7 @@ import {
   METAMORPHOSIS_LANDING_ID,
   PRESS_LANDING_LAG_S,
 } from "./demonForm";
+import { epochWeakMap } from "./epochCache";
 import { relistedRunAt } from "./hiddenPress";
 import { logInstantOf } from "./logEra";
 import { isResyncBatchAt } from "./resyncBatch";
@@ -686,8 +687,8 @@ export function isSourcelessLifeClose(
   );
 }
 
-const cache = new WeakMap<object, Map<string, IAuraOccurrenceResult>>();
-const boundsCache = new WeakMap<object, Bounds | null>();
+const cache = epochWeakMap<object, Map<string, IAuraOccurrenceResult>>();
+const boundsCache = epochWeakMap<object, Bounds | null>();
 
 /**
  * The aura-evidenced offensive occurrences of one unit inside `bounds`.

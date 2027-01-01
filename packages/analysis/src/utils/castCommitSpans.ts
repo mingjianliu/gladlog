@@ -8,6 +8,7 @@ import { dropAuraRebroadcasts, supersededAuraBreaks } from "./auraIntervals";
 import { buffFullDurationForCaster } from "./buffDuration";
 import { isNoPressRow, noPressForUnit } from "./castPress";
 import { AURA_BEFORE_CAST_ROW_MAX_MS } from "./castRowLag";
+import { epochValue } from "./epochCache";
 import { fmtTime } from "./renderGrid";
 
 /**
@@ -695,7 +696,15 @@ export function channelSpans(
 
 /** English name → the channelled ids that carry it (`CHANNELED_SPELL_IDS`,
  * derived, never hand-listed). */
-let channelledIdsByName: Map<string, string[]> | undefined;
+const channelledIdsByName = epochValue(() => {
+  const byName = new Map<string, string[]>();
+  for (const id of CHANNELED_SPELL_IDS) {
+    const n = getEnglishSpellName(id, "");
+    if (n === "") continue;
+    byName.set(n, [...(byName.get(n) ?? []), id]);
+  }
+  return byName;
+});
 
 /**
  * The channelled ids a press of `spellId` is carried by: a press that is not
@@ -712,15 +721,9 @@ function carrierIdsOf(
   spellName: string,
 ): string[] {
   if (CHANNELED_SPELL_IDS.has(spellId)) return [];
-  if (!channelledIdsByName) {
-    channelledIdsByName = new Map();
-    for (const id of CHANNELED_SPELL_IDS) {
-      const n = getEnglishSpellName(id, "");
-      if (n === "") continue;
-      channelledIdsByName.set(n, [...(channelledIdsByName.get(n) ?? []), id]);
-    }
-  }
-  const ids = channelledIdsByName.get(getEnglishSpellName(spellId, spellName));
+  const ids = channelledIdsByName().get(
+    getEnglishSpellName(spellId, spellName),
+  );
   if (!ids) return [];
   const seen = new Set<string>();
   for (const r of [

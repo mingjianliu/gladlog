@@ -219,3 +219,34 @@ Replay estimates use a direct hit for Frozen Orb, one shared consumption for arm
 - [大法师之触](damageEvidence.ts) 在同来源其他目标同时移除时保留溅射歧义，宠物移除也算竞争。生命绽放只在离线审计输出驱散、移除和实际直接治疗的原行关联，不能指认唯一触发原因。
 
 Cast time, the cost of each resource, and delivered effects require separate proof. Check both endpoints of activation and application for competing consumption. A Mana waiver applies only at the queried point and preserves the cost of the breaker. A recorded receipt establishes an association, with competing sources and targets checked separately.
+
+## 临时次数和免耗的按键反查 · 12.1.7.71319
+
+[按键门](alternatives.ts)与[合成反例](../../test/actionTemporaryCharge.test.ts)调用
+[temporaryCharge](../../../analysis/src/actionWindows/temporaryCharge.ts)。固定冷却的两个否定出口共用此谓词，见[接线回归](../../test/actionCooldownGrants.test.ts)。查询只读此前的行，历史消耗同毫秒按行号截断。除明确的剩余剂量外，以下授权不证明就绪。
+
+[行序与计时](../../../analysis/src/actionWindows/grantTiming.ts) 对 1833、198793、703 的授权移除保留 `CAST_ROW_LAG_MAX_MS`。1833 和 1480 的 198793 在当前无授权时追溯最近一次可证付费，按类别的 12、25 秒扣显示余量。中间可能免费的施放不重启恢复。SpellCooldowns 191、22851 的独立短锁分别为 1000、750 毫秒。实测最短间隔 968、751 毫秒，两者均预留整个行延迟余量。
+
+| 按键 | 授权与边界 |
+| --- | --- |
+| 1833 | 261 选 257505，检查消耗时或当前本人 257506。1254943/1254944 指向类别 2432，另计的短锁不受影响。 |
+| 198793 | 1480 选 1239519，1223157 临时改变类别 1601（1341959/1341972）。577 选 444926 时，444929 在同池临时加一层（1351393），名义 3 秒，另容许提前与延迟移除回执。389688 减秒未接入。 |
+| 466930 | 254 选 343248，378770 新获得可改变库存。321460 双层按 2 × 8 秒追溯连续消费，单层 10 秒。类别 1873 从生成表读取，含 53351。最后一次新获得按返满上界试算，同毫秒消耗不扣次。连续历史中串行恢复后上界仍为零才保留否定。 |
+| 14914 | 257 选 372616，372617 的掩码 1048576 覆盖该键。须连续见到 88625、授予、首次消耗及剩余一层才能肯定。 |
+| 703 | 259 选 381632。392403 与 392401 的效果 1030592、1030587 均命中类别族 8 的掩码 256。除刚移除外只查消耗当时，前者看实际施加和移除，后者共用回放的时长等级。 |
+| 257044 | 已接入 [actionVariable](../../../analysis/src/actionWindows/actionVariable.ts)。选 391559 且上次消耗后有 19434 成功时，1289952 的随机机会足以撤销否定，只有独立回执才能入账。 |
+
+未见移除时，`withinGrantWindow` 只延后否定，界限为名义时长加各自最晚移除延迟，含最后一毫秒。687 份日志按回合、本人来源和目标、专精及所选天赋配对，取移除前末次获得或刷新。392401 只从施加计时，按参赛记录的 108208 等级加时。实测晚移除数、配对数及最大延迟如下。
+
+| 光环 | 晚移除 / 配对 | 最大延迟（毫秒） |
+| --- | --- | --- |
+| 1223157 | 271 / 1856 | 1277 |
+| 444929 | 23 / 46 | 16 |
+| 392401 | 900 / 2296 | 247 |
+| 372617 | 381 / 2088 | 545 |
+
+372617 的肯定仍以原时长为限。257506、392403 没有固定时长，分别配对 4933、2331 次，沿用移除证据。378770 有 42 / 1955 次晚移除，最多晚 1514 毫秒。其返满上界从新获得算起，移除不清空库存，不用时长判定。
+
+### 神圣骑圣疗术的武装修正上界
+
+[armamentOpportunities](../../../analysis/src/actionWindows/armamentOpportunities.ts) 只处理 471195，要求开场购买记录、连续前缀、单层、同目标同毫秒的治疗与成功行。效果 127297、1084066 将 600 秒改为 420 或 252 秒。按既有 432866 规则（1121857，每次 15 秒）提前扣掉两种可能已有的武装和此后的每次施加、刷新、未配对结束。余额再缩短 20%，保留 500 毫秒。仅可撤销未知给出否定，不登记实际退款。用 [合成边界](../../test/actionArmament.test.ts) 和 [菜单外反查](../../test/actionTemporaryCharge.test.ts) 核对。

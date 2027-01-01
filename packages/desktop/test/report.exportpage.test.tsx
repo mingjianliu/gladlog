@@ -23,7 +23,7 @@ describe("C3 导出页(离屏渲染 + 就绪信号)", () => {
     expect(parseExportHash("")).toBeNull();
   });
 
-  it("加载 doc → 渲染战报 → 置 __gladlogExportReady", async () => {
+  it("加载 doc → 渲染战报 → 报 ready", async () => {
     (window as never as { __gladlogFixture: unknown }).__gladlogFixture = {
       matches: {
         get: async () => ({ schemaVersion: 1, kind: "match", data: m }),
@@ -31,8 +31,8 @@ describe("C3 导出页(离屏渲染 + 就绪信号)", () => {
       icon: { get: async () => null },
     };
     (
-      window as unknown as { __gladlogExportReady?: boolean }
-    ).__gladlogExportReady = undefined;
+      window as unknown as { __gladlogExport?: string }
+    ).__gladlogExport = undefined;
 
     render(
       <ExportReportPage matchId="fixture-match" roundSeq={null} range={null} />,
@@ -43,29 +43,29 @@ describe("C3 导出页(离屏渲染 + 就绪信号)", () => {
     await waitFor(
       () =>
         expect(
-          (window as unknown as { __gladlogExportReady?: boolean })
-            .__gladlogExportReady,
-        ).toBe(true),
+          (window as unknown as { __gladlogExport?: string })
+            .__gladlogExport,
+        ).toBe("ready"),
       { timeout: 3000 },
     );
     delete (window as never as { __gladlogFixture?: unknown }).__gladlogFixture;
   });
 
-  it("对局不存在 → 错误文案,仍置就绪(别让导出窗口挂死等待)", async () => {
+  it("对局不存在 → 错误文案,告诉主进程是错误(不挂死等待,也不截图)", async () => {
     (window as never as { __gladlogFixture: unknown }).__gladlogFixture = {
       matches: { get: async () => null },
     };
     (
-      window as unknown as { __gladlogExportReady?: boolean }
-    ).__gladlogExportReady = undefined;
+      window as unknown as { __gladlogExport?: string }
+    ).__gladlogExport = undefined;
     render(<ExportReportPage matchId="nope" roundSeq={null} range={null} />);
     expect(await screen.findByText(/不存在/)).toBeTruthy();
     await waitFor(
       () =>
         expect(
-          (window as unknown as { __gladlogExportReady?: boolean })
-            .__gladlogExportReady,
-        ).toBe(true),
+          (window as unknown as { __gladlogExport?: string })
+            .__gladlogExport,
+        ).toBe("error"),
       { timeout: 3000 },
     );
     delete (window as never as { __gladlogFixture?: unknown }).__gladlogFixture;

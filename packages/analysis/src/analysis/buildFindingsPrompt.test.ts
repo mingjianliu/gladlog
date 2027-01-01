@@ -55,7 +55,15 @@ describe("buildFindingsPrompt", () => {
     );
     expect(withDeath).not.toContain("facts.side=enemy");
     const noDeath = buildFindingsPrompt(
-      [{ ...candidates[0]!, id: "cd-waste:x", type: "cd-waste" }],
+      [
+        {
+          id: "cd-waste:x",
+          type: "cd-waste",
+          t: 0,
+          unitNames: ["Me-R"],
+          facts: { spell: "Ice Block", unit: "Me-R" },
+        },
+      ],
       "",
       "Discipline Priest",
     );
@@ -695,7 +703,11 @@ describe("FT-T15 M1–M4 (2026-10-10): a legend names every fact key its rows ca
     facts,
   });
   const legendOf = (type: string, facts: Record<string, string>): string => {
-    const p = buildFindingsPrompt([ev(type, facts)], "", "Holy Paladin");
+    const p = buildFindingsPrompt(
+      [ev(type, facts, type === "cd-waste" ? 0 : 30)],
+      "",
+      "Holy Paladin",
+    );
     const line = p.split("\n").find((l) => l.startsWith(`- "${type}":`));
     expect(line, `${type} has a legend`).toBeDefined();
     return line!;
@@ -830,7 +842,10 @@ describe("FT-T15 M1–M4 (2026-10-10): a legend names every fact key its rows ca
       ["backlash-dispel", ["refKey"]],
     ];
     for (const [type, keys] of cases) {
-      const legend = legendOf(type, { t: "30" });
+      const legend = legendOf(
+        type,
+        type === "cd-waste" ? { spell: "Ice Block", unit: "Me-R" } : { t: "30" },
+      );
       for (const key of keys)
         expect(legend, `${type} names facts.${key}`).toMatch(
           new RegExp(`facts\\.${key}\\b`),

@@ -1,11 +1,15 @@
-import { ensureAnalysisData, type Finding } from "@gladlog/analysis";
+import type { Finding } from "@gladlog/analysis";
 
+import { deepDiveDue } from "../../../shared/deepDiveDue";
 import type { Language } from "../../../shared/i18n/index";
+import type { BatchCompare } from "../../../shared/protocol";
+import { loadAnalysisData } from "../analysisData";
 import { bridge } from "../bridge";
 import {
   buildAnalysisInput,
   buildDeepenPacks,
 } from "../report/derive/analysisInput";
+import { buildCompareInput } from "../report/derive/compareInput";
 import { ensureRawStreams } from "../report/derive/rawStreamsCache";
 import type { ReportSource } from "../report/derive/types";
 import type { BatchItemLabel } from "./itemLabel";
@@ -17,18 +21,26 @@ export type BatchItem = { id: string; label: BatchItemLabel };
 
 export type BatchStatus = {
   running: boolean;
+  /** A start the user asked for is choosing its matches (`reserveBatch`). */
+  starting: boolean;
   total: number;
   /** Matches processed so far (including skipped/failed). */
   done: number;
   ok: number;
   skipped: number;
   failed: number;
+  /** Matches with a comparison that failed or was not saved. Their analysis
+   * stands: they count under ok (or skipped) all the same. */
+  compareFailed: number;
   /** Labels of the matches in flight, in start order (empty when none). */
   currentLabels: BatchItemLabel[];
   cancelled: boolean;
   /** End time of the most recent batch (drives showing/hiding the completion
    * summary); cleared when a new batch starts. */
   finishedAt: number | null;
+  /** The analysis tables did not load: nothing was sent, every match counts
+   * as failed, and the summary says why. */
+  noData: boolean;
 };
 
 type CachedResult = {
@@ -50,14 +62,17 @@ function inLang(r: CachedResult, lang: string | undefined): CachedResult {
 
 const status: BatchStatus = {
   running: false,
+  starting: false,
   total: 0,
   done: 0,
   ok: 0,
   skipped: 0,
   failed: 0,
+  compareFailed: 0,
   currentLabels: [],
   cancelled: false,
   finishedAt: null,
+  noData: false,
 };
 
 /** Concurrency (2026-08-01 production feedback "batch is too slow": switched
@@ -71,9 +86,8 @@ const status: BatchStatus = {
  * queue, so rounds run in parallel too. */
 const BATCH_CONCURRENCY = 3;
 
-/** Ids of the analysis units currently in flight (used for targeted cancel);
- * empty when idle. */
-const inFlight = new Set<string>();
+/** The number main gave the batch in progress; null: not yet, or none. */
+let batchId: number | null = null;
 
 const subscribers = new Set<() => void>();
 const notify = () => {
@@ -94,18 +108,14 @@ export function subscribeBatch(cb: () => void): () => void {
 export function cancelBatch(): void {
   if (!status.running) return;
   status.cancelled = true;
-  // Cancel each in-flight unit individually (main judges staleness by
-  // generation, the run invoke resolves in place, and the worker then sees
-  // cancelled and exits). NEVER call cancel with no argument — that would abort
-  // an analysis the user started manually on another match (agy flash review
-  // F1).
-  for (const mid of inFlight) {
-    try {
-      void bridge().analysis.cancel(mid, true);
-    } catch {
-      /* the test stub has no such surface */
-    }
-  }
+  // Main stops what the batch has in flight, and only that, and refuses what
+  // an open page is about to ask for, in one tick (batchOwnership.ts). Each
+  // round's invoke then settles, and its worker sees `cancelled` and exits.
+  // Without a number yet nothing is in flight: `startBatch` ends it then.
+  if (batchId !== null)
+    void bridge()
+      .batch?.end(batchId, true)
+      .catch(() => {});
   notify();
 }
 
@@ -123,7 +133,8 @@ type UnitOutcome = "ok" | "skipped" | "failed" | "cancelled";
 /**
  * Run one source (a whole match, or a single shuffle round) through the full
  * single-match pipeline: getState for cache/running → buildAnalysisInput → run
- * → read the cache for the result → deep dive.
+ * → read the cache for the result → deep dive → comparison. One call after
+ * the other, so the lanes stay the limit of the calls in flight.
  * The output is identical to clicking "AI analysis" manually (it shares the
  * build predicates in analysisInput.ts, main's same run/deepen service, and the
  * same on-disk cache).
@@ -131,6 +142,7 @@ type UnitOutcome = "ok" | "skipped" | "failed" | "cancelled";
 async function processSource(
   source: ReportSource,
   matchId: string,
+  batch: number,
   skipAnalyzed: boolean,
   /** Intent guard (BACKLOG #26 Task 2): the on-disk storage id (`item.id` —
    * for a shuffle, the lobby directory; for a regular match, identical to
@@ -140,8 +152,17 @@ async function processSource(
    * MatchReport.tsx's UI path, where a user always takes seconds to click
    * "Analyze" after the report opens. */
   storageId: string,
+  onCompareFailed: () => void,
+  /** The user's click came first while this unit was prepared. */
+  userWasHere = false,
 ): Promise<UnitOutcome> {
+  const unit: BatchCompare = { id: batch, again: !skipAnalyzed };
   const ai = bridge().analysis;
+  // Somebody else's work on this match goes first (the user's click, or what
+  // the page began before the batch did); then it is looked at again. The wait
+  // has a limit, and nobody is stopped.
+  const idle = (await ai.idle?.(matchId, batch)) ?? true;
+  if (status.cancelled) return "cancelled";
   const {
     cached: anyLangCached,
     running,
@@ -155,22 +176,35 @@ async function processSource(
   // no hit (display only, spec §6.13). For the batch it is "not analyzed" --
   // the same per-language judgment as listAnalyzed.
   const cached = inLang(anyLangCached, lang);
-  // Running elsewhere (the user clicked it manually): never double-run,
-  // whatever the mode — two concurrent runs on one match id would race the
-  // same cache file.
-  if (running) return "skipped";
+  // Still not free: never double-run, whatever the mode — two concurrent runs
+  // on one match id would race the same cache file.
+  if (running || !idle) {
+    onCompareFailed();
+    return "skipped";
+  }
   // Already cached: skipped in the default mode; in re-analyze mode
   // (skipAnalyzed=false, the batch bar's 跳过已分析 unchecked) the run
   // proceeds and main overwrites the slot — same semantics as the panel's
-  // 重新分析 button.
-  if (skipAnalyzed && cached) return "skipped";
+  // 重新分析 button. Never what the user has just made themselves.
+  if (cached && (skipAnalyzed || userWasHere)) {
+    // What the page would start by itself on opening, as for a new one. A
+    // match an earlier cancel left without its deep dive gets that first.
+    if (deepDiveDue(cached)) {
+      await ensureRawStreams(source, storageId);
+      if (status.cancelled) return "skipped";
+      const input = buildAnalysisInput(source, matchId);
+      if (input)
+        await deepenSource(source, cached, langOf(cached, lang), input, batch);
+    }
+    await compareSource(source, matchId, unit, onCompareFailed);
+    return "skipped";
+  }
 
   await ensureRawStreams(source, storageId);
   // Reading the raw log can take seconds: the batch may be over by now.
   if (status.cancelled) return "cancelled";
   const input = buildAnalysisInput(source, matchId);
   if (!input) return "failed";
-  inFlight.add(matchId);
   // This round's own completion (codex A#4): main emits done before the run
   // invoke resolves, carrying the result it wrote and the language it pinned
   // at the start. That -- not a later getCached under whatever language the
@@ -198,8 +232,20 @@ async function processSource(
   try {
     // invoke only resolves once the whole round is done (including the disk
     // write and the done emit)
-    // false: main refused, the user ran this match while it was prepared
-    if ((await ai.run(input, { skipAnalyzed })) === false) return "skipped";
+    // false: main refused, the user ran this match while it was prepared.
+    // Once more, behind them.
+    if ((await ai.run(input, { id: batch, skipAnalyzed })) === false)
+      return userWasHere
+        ? "skipped"
+        : await processSource(
+            source,
+            matchId,
+            batch,
+            skipAnalyzed,
+            storageId,
+            onCompareFailed,
+            true,
+          );
   } catch {
     return "failed";
   } finally {
@@ -254,13 +300,30 @@ async function processSource(
 
   // The round is saved; a batch cancelled since starts no deep dive.
   if (status.cancelled) return "ok";
-  // Deep-dive round: same trigger conditions as the panel (narration present,
-  // findings present, not yet deepened)
-  if (result.hadNarration && result.findings.length > 0 && !result.deepened) {
-    // the chips' language = the language main's deepen pins (checked above:
-    // the result is in langNow)
-    const resultLang: Language =
-      result.contentLang ?? (langNow === "en" ? "en" : "zh");
+  if (deepDiveDue(result))
+    // the language main's deepen pins (checked above: the result is in
+    // langNow)
+    await deepenSource(source, result, langOf(result, langNow), input, batch);
+  await compareSource(source, matchId, unit, onCompareFailed);
+  return "ok";
+}
+
+/** The language of `r`, a result in `lang` (`inLang`). */
+const langOf = (
+  r: NonNullable<CachedResult>,
+  lang: string | undefined,
+): Language => r.contentLang ?? (lang === "en" ? "en" : "zh");
+
+/** The deep dive of `result`, `resultLang` being the language of its chips.
+ * Never rejects: a failed one is not fatal, the first round stays. */
+async function deepenSource(
+  source: ReportSource,
+  result: NonNullable<CachedResult>,
+  resultLang: Language,
+  input: NonNullable<ReturnType<typeof buildAnalysisInput>>,
+  batch: number,
+): Promise<void> {
+  try {
     const packs = buildDeepenPacks(
       source,
       result.findings,
@@ -268,24 +331,55 @@ async function processSource(
       input.ownerName,
       resultLang,
     );
-    try {
-      await ai.deepen(
-        {
-          matchId,
-          findings: result.findings,
-          // main refuses the deep dive when this is not its current language
-          contentLang: resultLang,
-          packs,
-          spec: input.spec,
-          ownerName: input.ownerName,
-        },
-        true,
-      );
-    } catch {
-      /* a failed deep dive isn't fatal; keep the first round */
-    }
+    await bridge().analysis.deepen(
+      {
+        matchId: input.matchId,
+        findings: result.findings,
+        // main refuses the deep dive when this is not its current language
+        contentLang: resultLang,
+        packs,
+        spec: input.spec,
+        ownerName: input.ownerName,
+      },
+      batch,
+    );
+  } catch {
+    /* keep the first round */
   }
-  return "ok";
+}
+
+/**
+ * The comparison the page would start by itself when the match is opened (user
+ * ruling 2026-12-31: opening a match after a batch costs nothing), under the
+ * page's own condition: an analysis in the current language. Main decides
+ * whether one is still needed, and answers when that is settled. Never
+ * rejects; `onFailed`: it did not come about (a cancelled one is no failure).
+ */
+async function compareSource(
+  source: ReportSource,
+  matchId: string,
+  unit: BatchCompare,
+  onFailed: () => void,
+): Promise<void> {
+  try {
+    const { analysis, compare } = bridge();
+    if (!compare) return; // the test stub has no such surface
+    const { cached, lang } = (await analysis.getState(matchId)) as {
+      cached: CachedResult;
+      lang?: string;
+    };
+    const current = inLang(cached, lang);
+    if (!current) return; // a batch cancelled by now: main refuses it
+    const input = buildCompareInput(source, matchId);
+    if (input) {
+      const contentLang = langOf(current, lang);
+      const outcome = await compare.run({ ...input, contentLang }, unit);
+      if (outcome !== "unsaved") return;
+    }
+  } catch {
+    /* counted below */
+  }
+  onFailed();
 }
 
 /** Bookkeeping for one batch entry (a whole match, or one shuffle match): with
@@ -296,8 +390,34 @@ type ItemState = {
   pendingUnits: number;
   anyOk: boolean;
   anyFailed: boolean;
+  compareFailed: boolean;
   settled: boolean;
 };
+
+type BatchOptions = {
+  /** Default true (the behavior before the option existed). False = 重新分析:
+   * cached units run again and overwrite; in-flight units are still never
+   * doubled. */
+  skipAnalyzed?: boolean;
+};
+
+/**
+ * For a start that has to look something up before it knows its matches: takes
+ * the place in the same tick, so a second click or a new match's
+ * auto-analysis cannot begin a batch meanwhile (review t6r6). Null: one is
+ * running or about to. The caller must call what it gets, once: it starts the
+ * batch, and with no matches gives the place back.
+ */
+export function reserveBatch(): typeof startBatch | null {
+  if (status.running || status.starting) return null;
+  status.starting = true;
+  return (list, opts) => {
+    status.starting = false;
+    const batch = startBatch(list, opts);
+    if (!status.running) notify(); // who waits for its end may go on
+    return batch;
+  };
+}
 
 /**
  * Batch analysis: a unit-level concurrency pool (BATCH_CONCURRENCY units in
@@ -310,14 +430,10 @@ type ItemState = {
  * done/ok/skipped/failed are still counted per **match**.
  */
 export async function startBatch(
-  items: BatchItem[],
-  opts?: {
-    /** Default true (the behavior before the option existed). False = 重新分析:
-     * cached units run again and overwrite; in-flight units are still never
-     * doubled. */
-    skipAnalyzed?: boolean;
-  },
+  list: BatchItem[],
+  opts?: BatchOptions,
 ): Promise<void> {
+  const items = [...new Map(list.map((it) => [it.id, it])).values()];
   if (status.running || items.length === 0) return;
   const skipAnalyzed = opts?.skipAnalyzed ?? true;
   status.running = true;
@@ -326,8 +442,10 @@ export async function startBatch(
   status.ok = 0;
   status.skipped = 0;
   status.failed = 0;
+  status.compareFailed = 0;
   status.cancelled = false;
   status.finishedAt = null;
+  status.noData = false;
   status.currentLabels = [];
   notify();
 
@@ -346,6 +464,7 @@ export async function startBatch(
     if (st.anyFailed) status.failed++;
     else if (st.anyOk) status.ok++;
     else status.skipped++;
+    if (st.compareFailed) status.compareFailed++;
     status.done++;
     notify();
   };
@@ -355,11 +474,16 @@ export async function startBatch(
   // the queue drains, keeping resident memory to "units in flight + the match
   // just loaded".
   type MatchDoc = { kind?: string; data?: unknown };
+  // What the batch owns, main knows (main/batchOwnership.ts). Older stubs have
+  // no such surface.
+  const own = bridge().batch;
   const unitQueue: Array<{
     st: ItemState;
     source: ReportSource;
     mid: string;
   }> = [];
+  /** Older stubs give none, and do not look at it. */
+  let id = 0;
   let nextItem = 0;
   const touched: ItemState[] = [];
 
@@ -380,11 +504,13 @@ export async function startBatch(
         pendingUnits: 0,
         anyOk: false,
         anyFailed: false,
+        compareFailed: false,
         settled: false,
       };
       touched.push(st);
       if (!doc?.data) {
         st.anyFailed = true;
+        void own?.settle(id, [item.id]).catch(() => {});
         settleItem(st);
         continue;
       }
@@ -398,10 +524,18 @@ export async function startBatch(
             ).map((r) => ({ source: r, mid: r.id }))
           : [{ source: doc.data as ReportSource, mid: item.id }];
       if (units.length === 0) {
+        void own?.settle(id, [item.id]).catch(() => {});
         settleItem(st); // no units (empty shuffle) = nothing to do, count skipped
         continue;
       }
       st.pendingUnits = units.length;
+      void own
+        ?.own(
+          id,
+          units.map((u) => u.mid),
+          item.id,
+        )
+        .catch(() => {});
       for (const u of units) unitQueue.push({ st, ...u });
     }
   };
@@ -426,13 +560,20 @@ export async function startBatch(
       notify();
       let r: UnitOutcome;
       try {
-        r = await processSource(u.source, u.mid, skipAnalyzed, u.st.item.id);
+        r = await processSource(
+          u.source,
+          u.mid,
+          id,
+          skipAnalyzed,
+          u.st.item.id,
+          () => (u.st.compareFailed = true),
+        );
       } catch {
         // An unexpected reject at the IPC layer only kills this one unit, not
         // the whole batch (agy flash review F3)
         r = "failed";
       } finally {
-        inFlight.delete(u.mid);
+        void own?.settle(id, [u.mid]).catch(() => {});
       }
       if (r === "ok") u.st.anyOk = true;
       else if (r === "failed") u.st.anyFailed = true;
@@ -445,7 +586,20 @@ export async function startBatch(
   try {
     // Spell names in the prompt must never degrade: the tables have to be ready
     // before candidates are built (contract in analysis/data/ensure.ts)
-    await ensureAnalysisData();
+    const number = await own?.begin(items.map((it) => it.id));
+    id = number ?? 0;
+    batchId = id;
+    if (status.cancelled) void own?.end(id, true).catch(() => {});
+    // main refused it (another is still in progress): nothing is started
+    if (number === null) status.cancelled = true;
+    try {
+      await loadAnalysisData();
+    } catch {
+      status.noData = true;
+      status.failed = items.length;
+      status.done = items.length;
+      return; // nobody awaits a batch: the summary is where this is told
+    }
     await Promise.all(
       Array.from({ length: Math.min(BATCH_CONCURRENCY, items.length) }, () =>
         worker(),
@@ -460,7 +614,8 @@ export async function startBatch(
       }
     }
   } finally {
-    inFlight.clear();
+    if (!status.cancelled) void own?.end(id, false).catch(() => {});
+    batchId = null;
     status.running = false;
     status.currentLabels = [];
     status.finishedAt = Date.now();

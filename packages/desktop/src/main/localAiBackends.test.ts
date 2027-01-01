@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { CJK_LEAK } from "@gladlog/analysis/src/utils/localizedText";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { __letStrangersAsk } from "./aiQuit";
 import { type AnthropicLike, resolveAiClient } from "./ai";
 import { CliExitError, publicAiError } from "./aiErrors";
 import { type CliVersionProbe, detectLocalCliCached } from "./cliDetect";
@@ -34,6 +35,9 @@ import {
   stripAgyHeader,
   withVersionHint,
 } from "./localAiBackends";
+
+// these call the clients directly, on nobody's behalf
+__letStrangersAsk(true);
 
 // cliDetect.ts (imported transitively by localAiBackends.ts) also pulls
 // `execFile` from this module, so this must partially mock it — only

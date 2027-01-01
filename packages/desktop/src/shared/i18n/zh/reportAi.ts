@@ -205,6 +205,8 @@ export const zhReportAi = {
   "report.pro.comparing": "正在与同水平高手对比…",
   "report.pro.elapsed": "已 {t}",
   "report.pro.autoRan": "本场已有 AI 分析但缺对比,已自动补跑",
+  "report.pro.inBatch":
+    "批量处理中:轮到这一场时,批量会尝试做对比。要现在就做,点下面的按钮。",
   "report.pro.empty":
     "本场还没有群体对比结果 —— 点上方「AI 分析」一键同跑,或点下面的按钮单独对比。",
   "report.pro.healingGaps": "本场治疗空窗 {s}s · {n} 次",

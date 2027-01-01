@@ -1,11 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { __resetAiQuit, beginAiQuit } from "./aiQuit";
+import { __letStrangersAsk, __resetAiQuit, beginAiQuit } from "./aiQuit";
 import {
   abortAllDeepSeekStreams,
   deepseekClientFactory,
   scrubSecrets,
 } from "./deepseekClient";
+
+// these call the clients directly, on nobody's behalf
+__letStrangersAsk(true);
 
 const enc = new TextEncoder();
 
@@ -111,6 +114,104 @@ async function collect(client: ReturnType<typeof deepseekClientFactory>) {
 }
 
 describe("deepseekClientFactory", () => {
+  // 第 6 单规则 C:到了上限、被过滤的回答,有 [DONE] 也不完整
+  it.each([
+    ["stop", null],
+    ["length", "cutOff"],
+    ["content_filter", "cutOff"],
+  ])("终止原因 %s", async (finish, code) => {
+    const frame = (o: object) => `data: ${JSON.stringify({ choices: [o] })}\n`;
+    for (const tail of ["\n", ""]) {
+      const client = deepseekClientFactory(
+        "k",
+        fakeFetch({
+          chunks: [
+            frame({ delta: { content: "half" } }),
+            frame({ delta: {}, finish_reason: finish }),
+            `data: [DONE]${tail}`,
+          ],
+        }),
+      );
+      let text = "";
+      let end: unknown = null;
+      try {
+        for await (const { delta } of client.stream({
+          model: "m",
+          max_tokens: 1,
+          messages: [{ role: "user", content: "q" }],
+        }))
+          text += delta;
+      } catch (e) {
+        end = (e as { code?: string }).code;
+      }
+      expect([text, end]).toEqual(["half", code]);
+    }
+  });
+
+  // 第 6 单复审 t6r5 #3:丢了一帧,后面照常结束也不完整
+  it.each([
+    ['data: {"choices":[{"delta":{"content":" LOST', "cutOff"],
+    ["data: not json", "cutOff"],
+    ["data: null", "cutOff"],
+    ["data: 5", "cutOff"],
+    [": keep-alive", null],
+    ["data:", null],
+    ["event: ping", null],
+    ['data: {"choices":[],"usage":{}}', null],
+  ])("中间夹着一行 %s", async (line, code) => {
+    const text = (content: string) =>
+      `data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n`;
+    const client = deepseekClientFactory(
+      "k",
+      fakeFetch({
+        chunks: [text("a"), `${line}\n`, text("b"), "data: [DONE]\n"],
+      }),
+    );
+    const got = collect(client);
+    if (code) await expect(got).rejects.toMatchObject({ code });
+    else expect(await got).toEqual(["a", "b"]);
+  });
+
+  // 第 6 单复审 t6r3 #5
+  it("出错的响应,错误说明只来了一个字节就不动:到空闲时限照样报错,请求中止", async () => {
+    vi.useFakeTimers();
+    try {
+      let signal: AbortSignal | undefined;
+      const client = deepseekClientFactory("k", (async (
+        _u: unknown,
+        init?: RequestInit,
+      ) => {
+        signal = init?.signal ?? undefined;
+        return new Response(
+          new ReadableStream({
+            start: (c) => c.enqueue(new TextEncoder().encode("{")),
+          }),
+          { status: 503 },
+        );
+      }) as typeof fetch);
+      let end = "";
+      void (async () => {
+        try {
+          for await (const _ of client.stream({
+            model: "m",
+            max_tokens: 1,
+            messages: [{ role: "user", content: "q" }],
+          }));
+        } catch (e) {
+          end = (e as { code?: string }).code ?? "?";
+        }
+      })();
+      await vi.advanceTimersByTimeAsync(59_999);
+      expect(end).toBe("");
+      await vi.advanceTimersByTimeAsync(1);
+      expect(end).toBe("busy");
+      expect(signal!.aborted).toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("SSE 跨块半帧拼接;[DONE] 终止;system 转 messages 首条", async () => {
     const captured: { body?: unknown } = {};
     const client = deepseekClientFactory(
@@ -228,6 +329,30 @@ describe("deepseekClientFactory", () => {
     expect(err).toBeInstanceOf(Error);
     expect(err!.message).toMatch(/DeepSeek 流异常提前结束.*\[DONE\]/);
   });
+
+  it.each(["\n", ""])(
+    "中途报了服务端错误:后面照样来 [DONE] 也不算完整,key 不外露(%j)",
+    async (tail) => {
+      const error = { type: "server_error", message: "bad sk-abc123 k9key" };
+      const client = deepseekClientFactory(
+        "k9key",
+        fakeFetch({
+          chunks: [
+            'data: {"choices":[{"delta":{"content":"half"}}]}\n',
+            `data: ${JSON.stringify({ error })}${tail}`,
+            ...(tail ? ["data: [DONE]\n"] : []),
+          ],
+        }),
+      );
+      const err = await collect(client).then(
+        () => null,
+        (e: unknown) => e as Error & { code?: string },
+      );
+      expect(err?.code).toBe("cutOff");
+      expect(err?.message).toContain("server_error");
+      expect(err?.message).not.toMatch(/sk-abc123|k9key/);
+    },
+  );
 
   it("流干净结束但从未收到 [DONE](服务端提前断连):抛出清晰错误,不静默截断(红→绿)", async () => {
     const client = deepseekClientFactory(

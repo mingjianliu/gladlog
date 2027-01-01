@@ -13,6 +13,7 @@ import { BreakdownTable } from "./BreakdownTable";
 import { MeterUnitRow } from "./MeterUnitRow";
 import { StatsTable } from "./StatsTable";
 import { TeamDot } from "./TeamDot";
+import { useAnalysisDataEpoch } from "./useAnalysisData";
 
 const MODE_LABEL: Record<MeterMode, MessageKey> = {
   damage: "report.meters.mode.damage",
@@ -72,6 +73,7 @@ export function Meters({
   // Memoize the expanded data: Meters re-renders at high frequency (e.g. with
   // every replay tick), so it must not re-aggregate on every frame.
   // namesVersion: the English spell names (en) arrive after first paint.
+  const dataEpoch = useAnalysisDataEpoch();
   const expandedData = useMemo(
     () =>
       expandable && expandedUnitId
@@ -84,7 +86,7 @@ export function Meters({
           )
         : null,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [expandable, source, expandedUnitId, mode, range, lang, namesVersion],
+    [expandable, source, expandedUnitId, mode, range, lang, namesVersion, dataEpoch],
   );
   const items = meterRows(rows, mode === "stats" ? "damage" : mode, lang);
   const sideOf = (unitId: string): TeamSide =>

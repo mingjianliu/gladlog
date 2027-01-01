@@ -40,6 +40,7 @@
  * `HARD_CC_CATEGORIES`. The archive probe imports `backlashDispelDecisionPoints`
  * — never a second implementation.
  */
+import { MENU_TYPES } from "../../context/promptCarrierGrammar";
 import {
   backlashImmunityIds,
   type BacklashPriorRef,
@@ -671,7 +672,7 @@ export function backlashDispelEvents(
     };
     out.push({
       id: `backlash-dispel:${owner.id}:${Math.round(p.t0S)}`,
-      type: "backlash-dispel",
+      type: MENU_TYPES.backlash,
       t: p.t0S,
       unitNames: [p.targetName],
       spell: p.spellName,
@@ -761,7 +762,7 @@ export function backlashDispelWindowEvents(
     const kind = BACKLASH_KIND[p.spellId];
     out.push({
       id: `backlash-dispel-window:${owner.id}:${Math.round(p.t0S)}`,
-      type: "backlash-dispel-window",
+      type: MENU_TYPES.backlashWindow,
       t: p.t0S,
       unitNames: [p.targetName],
       spell: p.spellName,

@@ -1,18 +1,28 @@
 import { writeFile } from "node:fs/promises";
 
 import { parseRawStreams } from "@gladlog/analysis/src/utils/rawStreams";
-import { app, type BrowserWindow, dialog, ipcMain, shell } from "electron";
+import {
+  app,
+  type BrowserWindow,
+  dialog,
+  ipcMain,
+  type IpcMainInvokeEvent,
+  shell,
+  type WebContents,
+} from "electron";
 import { homedir } from "os";
 import { join } from "path";
 
 import type { LogsStatusSnapshot } from "../preload/api";
 import { createActionReviewReader } from "./actionReviewHost";
 import { listAiDebug } from "./aiDebugLog";
-import type { AnalysisService } from "./analysis";
+import { aiQuitting } from "./aiQuit";
+import type { AnalysisService, DeepenInput } from "./analysis";
+import type { BatchOwnership } from "./batchOwnership";
 import { type BugReportInput, createBugReport } from "./bugReport";
 import { detectCliForBackend } from "./cliDetect";
 import type { createCoachChatService } from "./coachChat";
-import type { CompareService } from "./compare";
+import type { CompareInput, CompareService } from "./compare";
 import { importLogFiles } from "./importLogs";
 import { effectiveLanguage } from "./language";
 import type { LearningService } from "./learning";
@@ -41,6 +51,12 @@ import {
   type OpenTraceRead,
   type OpenTraceRecord,
 } from "../shared/openTrace";
+import type {
+  AnalysisInput,
+  BatchCompare,
+  BatchRun,
+  CompareOutcome,
+} from "../shared/protocol";
 import type { SpecTimingQuery } from "../shared/specRadar";
 import { vodUrl } from "../shared/vod";
 import type { ObsAudioDevice } from "./managedObsBackend";
@@ -95,6 +111,7 @@ export function registerIpc(deps: {
   }>;
   compare: CompareService;
   analysis: AnalysisService;
+  ownership: BatchOwnership;
   learning: LearningService;
   recorder: RecorderService;
   /** Auto-update (§4.4). Only the three renderer-facing methods: the push
@@ -115,6 +132,8 @@ export function registerIpc(deps: {
   /** The UI language for main-side copy (dialog titles, hints). */
   const uiLang = (): Language =>
     effectiveLanguage(deps.settings.get(), app.getLocale());
+  /** Stops watching the page of the batch in progress. */
+  let page: { id: number; sender: WebContents; leave(): void } | null = null;
   ipcMain.handle("gladlog:logs:getStatus", () => deps.getStatus());
   ipcMain.handle("gladlog:icon:get", (_e, name: string) =>
     deps.icons.get(String(name)),
@@ -351,21 +370,77 @@ export function registerIpc(deps: {
       return r.filePath;
     },
   );
-  ipcMain.handle("gladlog:compare:run", (_e, input) => deps.compare.run(input));
-  ipcMain.handle("gladlog:compare:cancel", () => deps.compare.cancel());
+  /** A page that is gone may still have messages on the way. What it wanted by
+   * itself nobody waits for any more. */
+  const isGone = (e: IpcMainInvokeEvent) => e.senderFrame === null;
+  /** Does this come from the page of the batch in progress, about that batch? */
+  const ofBatch = (e: IpcMainInvokeEvent, id: unknown) =>
+    page !== null && page.id === id && page.sender === e.sender && !isGone(e);
+  ipcMain.handle("gladlog:batch:begin", (e, items: string[]) => {
+    const { sender } = e;
+    // One batch at a time, from the app's window: a second request is an old
+    // one or a repeated one, and must not cut off what is running.
+    if (page || isGone(e) || deps.getWindow()?.webContents !== sender)
+      return null;
+    const id = deps.ownership.begin(items);
+    // The driver lives in the page and ends with it. Crashed or loaded anew
+    // while the app goes on, its batch is given up like a cancelled one. With
+    // the window the app itself ends (window-all-closed), and on some systems
+    // the page goes before the quit has begun.
+    const end = (toTheQuit: boolean) => {
+      page?.leave();
+      deps.ownership.end(true, toTheQuit);
+    };
+    const gone = () => end(aiQuitting());
+    const closed = () => end(true);
+    const leave = () => {
+      page = null;
+      sender.off("destroyed", closed);
+      sender.off("render-process-gone", gone);
+      sender.off("did-navigate", gone);
+    };
+    page = { id, sender, leave };
+    sender.once("destroyed", closed);
+    sender.once("render-process-gone", gone);
+    sender.once("did-navigate", gone);
+    return id;
+  });
+  ipcMain.handle(
+    "gladlog:batch:own",
+    (e, id: number, units: string[], item: string) => {
+      if (ofBatch(e, id)) deps.ownership.own(units, item);
+    },
+  );
+  ipcMain.handle("gladlog:batch:settle", (e, id: number, units: string[]) => {
+    if (ofBatch(e, id)) deps.ownership.settle(units);
+  });
+  ipcMain.handle("gladlog:batch:end", (e, id: number, cancelled: boolean) => {
+    if (!ofBatch(e, id)) return;
+    page?.leave();
+    deps.ownership.end(cancelled);
+  });
+  ipcMain.handle(
+    "gladlog:compare:run",
+    (e, input: CompareInput, batch?: BatchCompare): Promise<CompareOutcome> => {
+      if (batch && !ofBatch(e, batch.id)) return Promise.resolve("stopped");
+      if (!batch && input.autoTriggered && isGone(e))
+        return Promise.resolve("refused");
+      return deps.compare.run(input, batch);
+    },
+  );
   ipcMain.handle("gladlog:compare:getCached", (_e, matchId: string) =>
     deps.compare.getCached(matchId),
   );
   ipcMain.handle("gladlog:compare:getState", (_e, matchId: string) =>
     deps.compare.getState(matchId),
   );
-  ipcMain.handle("gladlog:analysis:run", (_e, input, batch) =>
-    deps.analysis.run(input, batch),
-  );
   ipcMain.handle(
-    "gladlog:analysis:cancel",
-    (_e, matchId?: string, batch?: boolean) =>
-      deps.analysis.cancel(matchId, batch),
+    "gladlog:analysis:run",
+    (e, input: AnalysisInput, batch?: BatchRun) =>
+      batch && !ofBatch(e, batch.id) ? false : deps.analysis.run(input, batch),
+  );
+  ipcMain.handle("gladlog:analysis:idle", (e, matchId: string, id: number) =>
+    ofBatch(e, id) ? deps.analysis.idle(matchId) : false,
   );
   ipcMain.handle("gladlog:analysis:getState", (_e, matchId: string) =>
     deps.analysis.getState(matchId),
@@ -387,8 +462,13 @@ export function registerIpc(deps: {
     detectCliForBackend(String(backend)),
   );
   ipcMain.handle("gladlog:analysis:notebook", () => deps.analysis.notebook());
-  ipcMain.handle("gladlog:analysis:deepen", (_e, input, batch) =>
-    deps.analysis.deepen(input, batch),
+  ipcMain.handle(
+    "gladlog:analysis:deepen",
+    async (e, input: DeepenInput, batch?: number) => {
+      // nobody presses a button for one
+      if (batch === undefined ? isGone(e) : !ofBatch(e, batch)) return;
+      await deps.analysis.deepen(input, batch);
+    },
   );
   ipcMain.handle("gladlog:analysis:analyzeWindow", (_e, input) =>
     deps.analysis.analyzeWindow(input),

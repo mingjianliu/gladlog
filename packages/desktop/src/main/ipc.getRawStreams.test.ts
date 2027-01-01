@@ -28,6 +28,7 @@ function minimalDeps(readRawText: (id: string) => Promise<string | null>) {
     getStatus: () => null,
     getWindow: () => null,
     onWowDirectoryChanged: () => {},
+    ownership: {} as never,
     compare: {} as never,
     analysis: {} as never,
     learning: {} as never,

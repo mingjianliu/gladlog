@@ -28,13 +28,14 @@ type Plan =
  * worker that fails, is built in place — the old behaviour.
  *
  * Built against the raw streams the page holds at the moment of the call,
- * like the synchronous call it replaces. `enabled` false (analysis tables not
- * loaded yet) = null, not pending.
+ * like the synchronous call it replaces. `enabled` is `useAnalysisData()`:
+ * false (analysis tables not loaded yet) = null, not pending. Required, so
+ * that no caller leaves it out.
  */
 export function useAnalysisInput(
   source: ReportSource,
   matchId: string | undefined,
-  enabled = true,
+  enabled: boolean,
 ): { input: AnalysisRunInput | null; pending: boolean } {
   const evidence = useSyncExternalStore(
     useCallback(

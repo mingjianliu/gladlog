@@ -49,6 +49,7 @@ import {
   matchPendingCcKey,
   reAppliedIsSameApplication,
 } from "./drAnalysis";
+import { epochWeakMap } from "./epochCache";
 import { isDeferralAbsorb } from "./incomingPressure";
 import { kickLockoutSecondsFor } from "./kickLockout";
 import {
@@ -1585,7 +1586,7 @@ function lastLoggedEventMs(unit: ICombatUnit): number {
     for (const e of stream ?? []) if (e.timestamp > last) last = e.timestamp;
   return last;
 }
-const castingLockMemo = new WeakMap<
+const castingLockMemo = epochWeakMap<
   ICombatUnit,
   Map<string, Array<{ from: number; to: number; spellId: string }>>
 >();

@@ -32,6 +32,7 @@ import { join } from "path";
 import { PROMPT_VERSION } from "./ai";
 import { listAiDebug } from "./aiDebugLog";
 import { findingKey } from "../shared/findingKey";
+import { createBatchOwnership } from "./batchOwnership";
 import { contentLangOfCacheFile, createAnalysisService } from "./analysis";
 
 const candidates: CandidateEvent[] = [
@@ -1110,16 +1111,39 @@ describe("deepen(深挖轮)", () => {
     const dir = mkdtempSync(join(tmpdir(), "gl-deep-writefail-"));
     const emitted: Array<{ ch: string; p: any }> = [];
     const s = createAnalysisService({
-      getSettings: () => ({}) as never,
+      getSettings: () => ({ anthropicApiKey: "k" }) as never,
       matchesDir: dir,
-      clientFactory: () => null as never, // no client → deepen goes straight to writeMerged, no model call
+      clientFactory: () =>
+        ({
+          async *stream() {
+            yield {
+              delta: JSON.stringify([
+                {
+                  eventIds: ["death:a:30"],
+                  severity: "high",
+                  category: "survival",
+                  title: "t",
+                  explanation: "You died at {{t}}s.",
+                },
+              ]),
+            };
+          },
+        }) as never,
       emit: (ch, p) => emitted.push({ ch, p }),
     });
     // First do a real run() to land a valid v2 cache on disk (writeMerged only
     // enters the "attempt disk write" branch after reading a non-empty doc/slot).
     await s.run({
       matchId: "m1",
-      candidates: [] as never,
+      candidates: [
+        {
+          id: "death:a:30",
+          type: "death",
+          t: 30,
+          unitNames: ["Me-R"],
+          facts: { t: "30", unit: "Me-R" },
+        },
+      ] as never,
       richContext: "ctx",
       spec: "s",
     });
@@ -1128,7 +1152,8 @@ describe("deepen(深挖轮)", () => {
     const writeSpy = vi.mocked(writeFileSync);
     const callsBefore = writeSpy.mock.calls.length;
     // deepen only writes back into the slot that supplied its findings
-    // (codex F2#1), so hand it the cached slot's own (empty) findings.
+    // (codex F2#1), so hand it the cached slot's own. No packs: it goes
+    // straight to writeMerged, no model call.
     const supplied = (await s.getCached("m1"))!.findings;
     writeSpy.mockImplementationOnce(() => {
       throw new Error("EACCES (simulated disk-write failure)");
@@ -1372,7 +1397,9 @@ describe("deepen 幂等守卫(周度复核 P2#4)", () => {
     let streamCalls = 0;
     let release!: () => void;
     const inFlight = new Promise<void>((r) => (release = r));
+    const ownership = createBatchOwnership();
     const s = createAnalysisService({
+      ownership,
       getSettings: () => ({ anthropicApiKey: "k" }) as never,
       matchesDir: mkdtempSync(join(tmpdir(), "gl-deep-idem-")),
       clientFactory: () =>
@@ -1432,9 +1459,12 @@ describe("deepen 幂等守卫(周度复核 P2#4)", () => {
     await first;
     expect(streamCalls).toBe(1);
 
-    // The guard is "while in flight", not "forever": after this round finishes a new deep dive is allowed (manual re-run by the user)
-    release = () => {};
+    // Nothing is on disk here, so this one was never saved: the page does not
+    // start it again by itself (batchOwnership.ts), the batch may
     await s.deepen(args);
+    expect(streamCalls).toBe(1);
+    release = () => {};
+    await s.deepen(args, ownership.begin(["m1"]));
     expect(streamCalls).toBe(2);
   });
 

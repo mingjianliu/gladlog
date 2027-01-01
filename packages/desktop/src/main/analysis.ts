@@ -66,6 +66,7 @@ import {
   type AnalysisStep,
   withStep,
 } from "../shared/analysisStage";
+import { deepDiveDue } from "../shared/deepDiveDue";
 import { findingKey } from "../shared/findingKey";
 import type { Language } from "../shared/i18n/index";
 import {
@@ -85,10 +86,22 @@ import {
 import { API_MAX_TOKENS } from "./aiBudgets";
 import { recordAiDebug } from "./aiDebugLog";
 import { aiErrorDetail, publicAiError } from "./aiErrors";
-import { aiQuitting } from "./aiQuit";
+import {
+  aiQuitting,
+  byClick,
+  freeToAsk,
+  type Permit,
+  withPermit,
+} from "./aiQuit";
+import {
+  BATCH_WAIT_MS,
+  type BatchOwnership,
+  createBatchOwnership,
+} from "./batchOwnership";
 import { asAiJob, cliCallsEnding, type ICliStop } from "./localAiBackends";
 import { updateMatchRecord, writeMatchAudit } from "./matchRecord";
 import { quietEmit } from "./page";
+import { replyOf } from "./replyOf";
 
 export type AnalysisResult = {
   findings: Finding[];
@@ -740,7 +753,7 @@ function crossMatchCandidatePaths(
   ];
 }
 
-type DeepenInput = {
+export type DeepenInput = {
   matchId: string;
   findings: Finding[];
   packs: DeepDivePack[];
@@ -904,7 +917,10 @@ export function createAnalysisService(deps: {
     findings: Finding[];
     candidates: CandidateEvent[];
   }) => void;
+  /** Shared with the comparison service. */
+  ownership?: BatchOwnership;
 }) {
+  const ownership = deps.ownership ?? createBatchOwnership();
   const emit = quietEmit(deps.emit);
   // readAnalyzedMatchDirs' memos (T574): one for the cross-match views
   // (aggregate / notebook share their inputs), one for listAnalyzed.
@@ -936,6 +952,9 @@ export function createAnalysisService(deps: {
     kind: "round" | "dive";
     batch: boolean;
     ac: AbortController;
+    /** The match is free again, or known not to be (`unstopped`). */
+    settled: Promise<void>;
+    settle: () => void;
     /** `stopping`: a cancel waits for its CLI calls; the cancel gives the
      * match up, not the work. `unstopped`: the work is over, and one of its
      * CLI calls, stopped or ended by itself, is not known to be over. */
@@ -963,10 +982,15 @@ export function createAnalysisService(deps: {
     const before = works.get(matchId);
     before?.ac.abort();
     const ac = new AbortController();
+    let settle = () => {};
+    const settled = new Promise<void>((res) => (settle = res));
+    before?.settle(); // whoever waits looks again
     const work: Work = {
       kind,
       batch,
       ac,
+      settled,
+      settle,
       calls: new Set([
         ...(before && before.left !== "unstopped" ? before.calls : []),
         ac.signal,
@@ -979,12 +1003,14 @@ export function createAnalysisService(deps: {
   const release = (matchId: string, work: Work) => {
     if (works.get(matchId) !== work || work.left) return;
     const ending = cliCallsEnding(work.calls);
-    if (ending) leaveUnstopped(matchId, work, ending);
-    else works.delete(matchId);
+    if (ending) return leaveUnstopped(matchId, work, ending);
+    works.delete(matchId);
+    work.settle();
   };
   /** Nothing of the work goes on but a CLI call that is not over in time. */
   const leaveUnstopped = (matchId: string, work: Work, ending: ICliStop) => {
     work.left = "unstopped";
+    work.settle();
     void ending.over.then(() => {
       if (works.get(matchId) !== work) return; // the user went on
       works.delete(matchId);
@@ -992,45 +1018,6 @@ export function createAnalysisService(deps: {
     });
     emit("gladlog:analysis:cancelled", { matchId, unstopped: true });
   };
-
-  /**
-   * The events of one model call, for as long as nobody has stopped it. Once
-   * `signal` aborts this throws, whether or not the backend reacts to the
-   * signal; and a call that comes after the abort is never made (it would be
-   * paid for). It throws only when the call's CLI is over, or did not stop in
-   * time.
-   */
-  async function* replyOf(
-    client: AnthropicLike,
-    params: Parameters<AnthropicLike["stream"]>[0] & { signal: AbortSignal },
-  ) {
-    const { signal } = params;
-    signal.throwIfAborted();
-    let stop = () => {};
-    const stopped = new Promise<never>((_, reject) => {
-      stop = () => reject(signal.reason);
-    });
-    stopped.catch(() => {}); // it may abort while nobody waits on it
-    signal.addEventListener("abort", stop, { once: true });
-    const it = client.stream(params)[Symbol.asyncIterator]();
-    let open = true;
-    try {
-      for (;;) {
-        // `stopped` first: with both settled, the abort wins
-        const step = await Promise.race([stopped, it.next()]);
-        if (step.done) {
-          open = false;
-          return;
-        }
-        yield step.value;
-      }
-    } finally {
-      signal.removeEventListener("abort", stop);
-      // not awaited: a backend stuck in `next` would hold the caller
-      if (open) Promise.resolve(it.return?.()).catch(() => {});
-      await cliCallsEnding([signal])?.confirmed;
-    }
-  }
 
   /** In-flight window analyses (#16), keyed `${matchId}:${windowKey}`. A
    * window analysis is a single request/response and never races run/deepen
@@ -1060,14 +1047,20 @@ export function createAnalysisService(deps: {
   async function run(input: AnalysisInput, batch?: BatchRun): Promise<boolean> {
     const { matchId, backendOverride: named, evenIfUnstopped } = input;
     if (named && !isKnownModel(named.backend, named.model)) return false;
+    if (isRound(matchId) && !batch) ownership.clicked(matchId, "analysis");
     if (isRound(matchId) || (batch && works.has(matchId))) return false;
     if (isUnstopped(matchId) && !evenIfUnstopped) return false;
+    const current = (): Language => deps.getSettings().language ?? "zh";
+    if (batch && !ownership.admits(matchId, "analysis", current()))
+      return false;
+    // 重新分析: not what the user has analyzed since the batch began
+    if (batch && ownership.fresh(matchId, "analysis", current())) return false;
     if (
       batch?.skipAnalyzed &&
-      cachedForPage(matchId)?.contentLang ===
-        (deps.getSettings().language ?? "zh")
+      cachedForPage(matchId)?.contentLang === current()
     )
       return false;
+    if (!batch) ownership.clicked(matchId, "analysis");
     const work = own(matchId, "round", !!batch);
     const { signal } = work.ac;
     try {
@@ -1081,7 +1074,13 @@ export function createAnalysisService(deps: {
             signal.addEventListener("abort", () => res(false), { once: true }),
           ),
         ]));
-      if (free && !signal.aborted) await runRound(input, work);
+      if (free && !signal.aborted)
+        await withPermit(
+          batch
+            ? ownership.batchPermit(batch.id, matchId, "analysis", current())
+            : freeToAsk("analysis"),
+          () => runRound(input, work),
+        );
     } catch (err) {
       // before the round's own error handling
       if (signal.aborted) return true;
@@ -1210,6 +1209,7 @@ export function createAnalysisService(deps: {
         writeFileSync(tmp, JSON.stringify(doc), "utf-8");
         renameSync(tmp, target);
         persisted = true;
+        ownership.ended(input.matchId, "analysis", lang, true);
       } catch {
         recordProductionFailure("analysis.writeResult");
         /* the result is still shown from the done event below; the event says
@@ -1591,12 +1591,32 @@ export function createAnalysisService(deps: {
    * for. `run` gives the match up before it emits done, so a deep dive
    * requested from a done handler is not refused. A stopped deep dive holds
    * nothing (GH #230): the new result's own starts at once.
+   *
+   * Whether one is still owed is asked of the file, in the tick that would
+   * start it: the asker's copy may be older (review t6r2).
    */
-  async function deepen(input: DeepenInput, batch?: boolean): Promise<void> {
-    if (works.has(input.matchId)) return;
-    const work = own(input.matchId, "dive", batch === true);
+  async function deepen(
+    input: DeepenInput,
+    /** The number of the batch that asks. */
+    batch?: number,
+  ): Promise<void> {
+    const { matchId } = input;
+    const lang: Language = deps.getSettings().language ?? "zh";
+    // The page asks for it by itself only (batchOwnership.ts).
+    if (works.has(matchId)) return;
+    if (
+      batch === undefined
+        ? !ownership.mayAuto(matchId, "dive", lang)
+        : !ownership.admits(matchId, "dive", lang)
+    )
+      return;
+    const work = own(matchId, "dive", batch !== undefined);
+    const permit: Permit & { refused?: boolean } =
+      batch === undefined
+        ? ownership.permit(matchId, "dive", lang)
+        : ownership.batchPermit(batch, matchId, "dive", lang);
     try {
-      await deepenInner(input, work.ac.signal);
+      await withPermit(permit, () => deepenInner(input, work, permit));
     } finally {
       release(input.matchId, work);
     }
@@ -1604,7 +1624,8 @@ export function createAnalysisService(deps: {
 
   async function deepenInner(
     input: DeepenInput,
-    signal: AbortSignal,
+    { ac: { signal } }: Work,
+    permit: { refused?: boolean },
   ): Promise<void> {
     const settings = deps.getSettings();
     const lang: Language = settings.language ?? "zh";
@@ -1645,6 +1666,7 @@ export function createAnalysisService(deps: {
       );
       if (
         !supplied?.result ||
+        !deepDiveDue(supplied.result) ||
         !sameFindings(forPage(supplied.result).findings, input.findings)
       )
         return;
@@ -1725,6 +1747,7 @@ export function createAnalysisService(deps: {
       }
       const doc = toSlottedDoc<AnalysisResult>(raw, "legacy:unknown");
       if (!doc) {
+        ownership.ended(input.matchId, "dive", lang, false);
         emit("gladlog:analysis:done", {
           matchId: input.matchId,
           result: forPage({
@@ -1765,6 +1788,7 @@ export function createAnalysisService(deps: {
         const tmp = cachedPath + ".tmp";
         writeFileSync(tmp, JSON.stringify(updated), "utf-8");
         renameSync(tmp, cachedPath);
+        ownership.ended(input.matchId, "dive", lang, true);
         // The match record's head follows (GH #262): its findings are "as
         // finally shown", and the deep dive just changed what this report
         // shows. Only when the head is still this very report -- the slot's
@@ -1799,6 +1823,7 @@ export function createAnalysisService(deps: {
         });
       } catch {
         recordProductionFailure("analysis.writeMerged");
+        ownership.ended(input.matchId, "dive", lang, false);
         // Disk write failed: emit the in-memory result only, **without
         // slotKey** (a misjudgment caught by agy flash review) --
         // `doc.lastSlotKey` here is merely the value from "the old file we
@@ -1852,9 +1877,11 @@ export function createAnalysisService(deps: {
       writeMerged(merged);
     } catch {
       recordProductionFailure("analysis.deepDive");
-      // cut off by the quit it is not done: the next visit asks again
-      if (signal.aborted || aiQuitting()) return;
-      writeMerged(source); // a failed deep dive is not fatal; keep the first round
+      // The first round stays as it is, and is still owed a deep dive. One that
+      // failed is not tried again by itself while the app runs; cut off by the
+      // quit, or refused before its first request, it has not failed.
+      if (signal.aborted || aiQuitting() || permit.refused) return;
+      ownership.ended(input.matchId, "dive", lang, false);
     }
   }
 
@@ -1938,7 +1965,9 @@ export function createAnalysisService(deps: {
       recordProductionFailure("analysis.repair");
       // "nothing found" would be kept for good; next time it is asked again
       if (aiQuitting()) throw err;
-      return first; // refused too, while the first call may still run
+      // refused too: while the first call may still run, and to the page's own
+      // dive on a match the batch has taken or given up
+      return first;
     }
   }
 
@@ -2133,37 +2162,54 @@ export function createAnalysisService(deps: {
     }
   }
 
+  /** Stops the work on one match, or on every match. `batch`: the batch's
+   * cancel, which stops only what the batch started. Resolves when the
+   * matches are free, or known to be unstopped (`getState` says which). */
+  async function cancel(matchId?: string, batch?: boolean): Promise<void> {
+    const stopped = [...works].filter(
+      ([id, work]) =>
+        (matchId === undefined || id === matchId) &&
+        (!batch || work.batch) &&
+        work.left !== "unstopped",
+    );
+    for (const [, work] of stopped) {
+      work.left = "stopping";
+      work.ac.abort();
+    }
+    const giveUp = async ([id, work]: [string, Work]) => {
+      const ending = cliCallsEnding(work.calls);
+      const over = !ending || (await ending.confirmed);
+      // a second cancel got here first
+      if (works.get(id) !== work || work.left !== "stopping") return;
+      if (!over) return leaveUnstopped(id, work, ending!);
+      works.delete(id);
+      work.settle();
+      // A cancelled round ends with neither done nor error; an open panel
+      // that did not ask for the cancel (batch mode) learns it from this.
+      if (work.kind === "round")
+        emit("gladlog:analysis:cancelled", { matchId: id });
+    };
+    await Promise.all(stopped.map(giveUp));
+  }
+  ownership.onGivenUp(() => void cancel(undefined, true));
+
   return {
     run: asAiJob(run),
     deepen: asAiJob(deepen),
-    analyzeWindow: asAiJob(analyzeWindow),
-    /** Stops the work on one match, or on every match. `batch`: the batch's
-     * cancel, which stops only what the batch started. Resolves when the
-     * matches are free, or known to be unstopped (`getState` says which). */
-    async cancel(matchId?: string, batch?: boolean): Promise<void> {
-      const stopped = [...works].filter(
-        ([id, work]) =>
-          (matchId === undefined || id === matchId) &&
-          (!batch || work.batch) &&
-          work.left !== "unstopped",
-      );
-      for (const [, work] of stopped) {
-        work.left = "stopping";
-        work.ac.abort();
+    analyzeWindow: asAiJob(byClick("window analysis", analyzeWindow)),
+    cancel,
+    /** For the batch: waits until nobody works on this match (the user's round,
+     * a deep dive the page began before the batch did), within limits. False:
+     * somebody still does, or a CLI may still run. */
+    async idle(matchId: string): Promise<boolean> {
+      const until = Date.now() + BATCH_WAIT_MS;
+      const over = ownership.over();
+      for (;;) {
+        const work = works.get(matchId);
+        if (!work) return true;
+        if (work.left === "unstopped") return false;
+        if (!(await ownership.waitFor(work.settled, until, over))) return false;
       }
-      const giveUp = async ([id, work]: [string, Work]) => {
-        const ending = cliCallsEnding(work.calls);
-        const over = !ending || (await ending.confirmed);
-        // a second cancel got here first
-        if (works.get(id) !== work || work.left !== "stopping") return;
-        if (!over) return leaveUnstopped(id, work, ending!);
-        works.delete(id);
-        // A cancelled round ends with neither done nor error; an open panel
-        // that did not ask for the cancel (batch mode) learns it from this.
-        if (work.kind === "round")
-          emit("gladlog:analysis:cancelled", { matchId: id });
-      };
-      await Promise.all(stopped.map(giveUp));
     },
     /** Whether the first-round analysis is running (queried on renderer
      * remount to show "analyzing…" and prevent a duplicate click). */

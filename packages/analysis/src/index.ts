@@ -5,7 +5,11 @@
 export * from "./context/buildMatchContext";
 export { classMetadata } from "./data/classSpells";
 export { spellClassMap } from "./data/drCategories";
-export { analysisDataReady, ensureAnalysisData } from "./data/ensure";
+export {
+  analysisDataEpoch,
+  analysisDataReady,
+  ensureAnalysisData,
+} from "./data/ensure";
 export {
   HEALING_VERDICTS,
   type HealingVerdict,
@@ -36,7 +40,7 @@ export { SPELL_NAMES_ZH_GENERATED } from "./data/spellNamesZh";
 export { ccSpellIds, trinketSpellIds } from "./data/spellTags";
 export { SpellTag } from "./data/spellTypes";
 export { getTalentNames } from "./data/talentNames";
-export { nodeMaps } from "./data/talentStrings";
+export { ensureTalentData, nodeMaps } from "./data/talentStrings";
 export { zoneMetadata } from "./data/zoneMetadata";
 export * from "./utils/auraIntervals";
 export * from "./utils/burstLedger";

@@ -168,6 +168,7 @@ import { feignDeathUnconsciousMs } from "./castStopEvidence";
 import { combatMemo, identityToken, roundFingerprint } from "./combatMemo";
 import { isGhostAtRenderSecondOf, isStasisReplayCast } from "./combatStates";
 import { interruptPressCooldownSeconds } from "./enemyInterrupts";
+import { epochWeakMap } from "./epochCache";
 import { castlessImmunityPressesMs, hiddenPressEarliestMs, hiddenPressMs, isCastBorneAuraAt, isPressVariantOf } from "./hiddenPress";
 import {
   incomingPressureEvents,
@@ -1515,7 +1516,7 @@ export interface IReflectedOffensiveRun {
   toMs: number;
   rows: ReadonlyArray<ICombatUnit["auraEvents"][number]>;
 }
-const REFLECTED_RUNS = new WeakMap<
+const REFLECTED_RUNS = epochWeakMap<
   object,
   {
     n: number;
@@ -1734,7 +1735,7 @@ export function reflectedOffensiveAuraRows(
   );
 }
 
-const WITHOUT_REFLECTED = new WeakMap<
+const WITHOUT_REFLECTED = epochWeakMap<
   object,
   {
     auras: unknown;
@@ -2031,6 +2032,14 @@ export function castRecovery(
  * exists to flag.
  */
 export const PASSIVE_PROC_CAST_IDS: ReadonlyMap<string, string> = new Map([
+  // 71319 SpellMisc 92379: talent 120679 is passive (0x40). Both
+  // family 9 / mask word 3 bit 16 variants summon (172237, 326461).
+  // In 687 logs all 4,262 successes had summon receipts, zero starts
+  // or failures. 1,163 followed another within 1 s despite 10 s CDs.
+  // 3,325 followed Kill Command within 100 ms, another 933 followed
+  // bleed ticks. Four triggers unresolved. Never infer the trigger here.
+  ["132764", "Dire Beast summon (3,422 successes)"],
+  ["219199", "Dire Beast summon (840 successes)"],
   [
     "1223412",
     "Soul Fragment (Devourer) — creates the collectible area trigger (SpellEffect 1211341) and triggers 1245584. The player can collect it by moving or casting Reap 1226019. All 58,562 success rows in 81 archives were untargeted with zero Fury cost, including multiple fragments in one millisecond.",
@@ -5412,7 +5421,7 @@ export function isVariantPress(spellId: string): boolean {
  *
  * Memoised per unit, like `playerTalentIdSets` it reads.
  */
-const talentReplacementsCache = new WeakMap<
+const talentReplacementsCache = epochWeakMap<
   ICombatUnit,
   { procOnly: ReadonlySet<string>; pressedAs: ReadonlyMap<string, string[]> }
 >();
@@ -6620,7 +6629,7 @@ interface IPlayerTalentIdSets {
    * bonuses (`SET_BONUS_COOLDOWN_ROWS`, GH #175) */
   classSetPieces: Readonly<Record<string, number>>;
 }
-const talentIdSetsCache = new WeakMap<ICombatUnit, IPlayerTalentIdSets>();
+const talentIdSetsCache = epochWeakMap<ICombatUnit, IPlayerTalentIdSets>();
 
 export function playerTalentIdSets(unit: ICombatUnit): IPlayerTalentIdSets {
   const cached = talentIdSetsCache.get(unit);
@@ -7141,7 +7150,7 @@ interface SelfBuffIntervals {
  * 381753 is an evoker ally's raid buff on the priest, −15 % on Leap of
  * Faith's category — fact3 D13; read as self-applied only, it never
  * carried). */
-const selfBuffCache = new WeakMap<
+const selfBuffCache = epochWeakMap<
   ICombatUnit,
   { combat: AtomicArenaCombat; intervals: SelfBuffIntervals }
 >();
@@ -8519,7 +8528,7 @@ export function entryAvailabilityTransitions(
   flush(untilSeconds);
   return out;
 }
-const unitCooldownEntryCache = new WeakMap<
+const unitCooldownEntryCache = epochWeakMap<
   ICombatUnit,
   {
     combat: AtomicArenaCombat;
@@ -11747,7 +11756,7 @@ interface IOffensiveAuraRow {
   cdId: string;
   casterSpec: unknown;
 }
-const OFFENSIVE_AURA_ROWS = new WeakMap<
+const OFFENSIVE_AURA_ROWS = epochWeakMap<
   object,
   {
     unitId: string;
@@ -11851,7 +11860,7 @@ interface IOffensiveRunsEntry {
   d: number;
   runs: IOffensiveRun[];
 }
-const OFFENSIVE_RUNS = new WeakMap<object, IOffensiveRunsEntry[]>();
+const OFFENSIVE_RUNS = epochWeakMap<object, IOffensiveRunsEntry[]>();
 const OFFENSIVE_RUNS_ENTRIES_MAX = 4;
 /** no round given: the whole log is the window */
 const NO_ROUND = { startTime: 0, endTime: Number.MAX_SAFE_INTEGER };

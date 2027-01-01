@@ -41,6 +41,7 @@ import { ReplayMapResizer } from "./ReplayMapResizer";
 import { ReplaySplitter } from "./ReplaySplitter";
 import { ReplayZoomControls } from "./ReplayZoomControls";
 import { RoundInspector } from "./RoundInspector";
+import { useAnalysisDataEpoch } from "./useAnalysisData";
 import { useIconDataUrls } from "./useIconDataUrl";
 import { type ReplayLayoutMode, useReplayLayout } from "./useReplayLayout";
 import { useReplayZoom } from "./useReplayZoom";
@@ -127,6 +128,8 @@ export function ReplayView({
    * crosses the boundary. */
   onMomentDive?: (tSeconds: number) => void;
 }) {
+  // the analysis readings below run again if the analysis tables land late
+  const dataEpoch = useAnalysisDataEpoch();
   const data = useMemo(() => deriveReplay(source), [source]);
   const { startTime, endTime, bounds, tracks } = data;
   const analysedEnd = useMemo(() => analysedEndTime(source), [source]);
@@ -140,7 +143,11 @@ export function ReplayView({
   const specIcons = useIconDataUrls(
     tracks.map((tr) => specIconName(tr.specId)),
   );
-  const vulnBands = useMemo(() => deriveVulnBands(source), [source]);
+  const vulnBands = useMemo(
+    () => deriveVulnBands(source),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [source, dataEpoch],
+  );
   const laneNotes = useMemo(
     () =>
       deathRecaps && deathRecaps.length > 0
@@ -159,7 +166,8 @@ export function ReplayView({
       Object.fromEntries(
         tracks.map((tr) => [tr.unitId, deriveCasts(source, tr.unitId)]),
       ),
-    [source, tracks],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [source, tracks, dataEpoch],
   );
   // Real cast bars (#11b, full version): parser castStarts; older stored docs
   // lack the field → empty
@@ -171,12 +179,17 @@ export function ReplayView({
           deriveCastBars(source, tr.unitId, rawStreams),
         ]),
       ),
-    [source, tracks, rawStreams],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [source, tracks, rawStreams, dataEpoch],
   );
 
   // Burst glow + same-second focus fire (DPS D1): the predicates live in
   // analysis/derive; here we only look up the current t
-  const burstAuras = useMemo(() => deriveBurstAuras(source), [source]);
+  const burstAuras = useMemo(
+    () => deriveBurstAuras(source),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [source, dataEpoch],
+  );
   // lang / namesVersion: a context consumer, so a language switch or the
   // English name table landing re-renders the spell names below
   const { t: tt, lang } = useT();
@@ -186,7 +199,11 @@ export function ReplayView({
   const focusFire = useMemo(() => deriveFocusFire(source), [source]);
   // CC state on the map (user request 2026-08-14): same predicate as the
   // prompt's [CC ON TEAM] / death recap (analyzePlayerCCAndTrinket)
-  const ccSpans = useMemo(() => deriveCcSpans(source), [source]);
+  const ccSpans = useMemo(
+    () => deriveCcSpans(source),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [source, dataEpoch],
+  );
 
   const [t, setT] = useState(startTime);
   // Layout mode (from user feedback): map+GCD / map only / GCD only;

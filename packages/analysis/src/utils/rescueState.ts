@@ -18,6 +18,7 @@ import {
   stasisReplayWindows,
 } from "./combatStates";
 import { isPassiveProcCast, unitCooldownOf } from "./cooldowns";
+import { epochWeakMap } from "./epochCache";
 import {
   positionPairEvidence,
   type PositionSampleGap,
@@ -120,7 +121,7 @@ function castAnchor(casts: readonly ISpellEvent[]) {
   };
 }
 
-const stasisWindowsByActor = new WeakMap<
+const stasisWindowsByActor = epochWeakMap<
   ICombatUnit,
   ReturnType<typeof stasisReplayWindows>
 >();

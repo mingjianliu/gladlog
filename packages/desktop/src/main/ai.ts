@@ -1,4 +1,8 @@
-import { aiQuitSignal, refuseWhenQuitting } from "./aiQuit";
+import type { MessageStreamEvent } from "@anthropic-ai/sdk/resources/messages";
+
+import { AI_CALL_TIMEOUT_MS, AI_STALL_MS } from "./aiBudgets";
+import { AiError } from "./aiErrors";
+import { aiQuitSignal, refuseRequest, sendRequest } from "./aiQuit";
 import {
   abortAllDeepSeekStreams,
   deepseekClientFactory,
@@ -48,7 +52,7 @@ export interface AnthropicLike {
     captureSession?: boolean;
     /** Aborting it stops the call for real: a local CLI is killed, an API
      * request is aborted. A backend may take its time over it, so a caller
-     * that must not wait races it (`replyOf` in analysis.ts). */
+     * that must not wait races it (`replyOf.ts`). */
     signal?: AbortSignal;
   }): AsyncIterable<{
     /** The answer, or the next piece of it. */
@@ -137,6 +141,21 @@ export function resolveAiClient(
   return (anthropicFactory ?? realClientFactory)(settings.anthropicApiKey);
 }
 
+/** `work`, or a timeout error at `deadline` (ms). */
+async function before<T>(work: Promise<T>, deadline: number): Promise<T> {
+  work.catch(() => {}); // it may settle after the limit
+  let timer: ReturnType<typeof setTimeout>;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new AiError("Anthropic stream timed out", "timeout")),
+      Math.max(0, deadline - Date.now()),
+    );
+  });
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
+}
+
+/** The answer is given as it comes, and only one that ended as a whole answer
+ * ends the iteration: anything else throws. */
 export function realClientFactory(key: string): AnthropicLike {
   return {
     async *stream(params: {
@@ -147,12 +166,21 @@ export function realClientFactory(key: string): AnthropicLike {
       signal?: AbortSignal;
     }): AsyncIterable<{ delta?: string }> {
       const { Anthropic } = await import("@anthropic-ai/sdk");
-      const client = new Anthropic({ apiKey: key });
+      const refused = new AbortController();
+      const client = new Anthropic({
+        apiKey: key,
+        // the SDK repeats a failed request by itself, seconds later
+        fetch: (url, init) => {
+          if (sendRequest()) return fetch(url, init);
+          refused.abort();
+          throw new Error("aborted");
+        },
+      });
       // `signal` aborts the HTTP request itself: a consumer that gives up on a
       // stalled read (the self-review deadline) cannot reach the `finally`
       // below while next() is still pending (codex review 50-SR-01 #2).
       // The quit's signal too: the SDK repeats a failed request by itself.
-      refuseWhenQuitting();
+      refuseRequest();
       const stream = await client.messages.stream(
         {
           model: params.model,
@@ -161,21 +189,53 @@ export function realClientFactory(key: string): AnthropicLike {
           messages: params.messages,
         },
         {
-          signal: params.signal
-            ? AbortSignal.any([params.signal, aiQuitSignal()])
-            : aiQuitSignal(),
+          signal: AbortSignal.any([
+            ...(params.signal ? [params.signal] : []),
+            aiQuitSignal(),
+            refused.signal,
+          ]),
         },
       );
 
+      const deadline = Date.now() + AI_CALL_TIMEOUT_MS;
+      // The SDK swallows the pings, so every event is something new. Only text
+      // that is being written has to keep coming: the API may send nothing at
+      // all while the model thinks (thinking is not shown by default), and
+      // before the first event the SDK may be repeating a refused request.
+      let quiet = true;
+      let stopReason: string | null = null;
+      let whole = false;
+      const events = stream[Symbol.asyncIterator]();
       try {
-        for await (const event of stream) {
+        for (;;) {
+          const step: IteratorResult<MessageStreamEvent> = await before(
+            events.next(),
+            quiet ? deadline : Math.min(deadline, Date.now() + AI_STALL_MS),
+          );
+          if (step.done) break;
+          const event: MessageStreamEvent = step.value;
+          if (event.type === "content_block_start")
+            quiet = event.content_block.type !== "text";
+          else if (event.type === "content_block_stop") quiet = true;
           if (
             event.type === "content_block_delta" &&
             event.delta.type === "text_delta"
-          ) {
+          )
             yield { delta: event.delta.text };
-          }
+          else if (event.type === "message_delta")
+            stopReason = event.delta.stop_reason;
+          else if (event.type === "message_stop") whole = true;
         }
+        // The connection can end anywhere, and the answer at its limit or
+        // refused half way: half an answer is none (review t6r2).
+        if (
+          !whole ||
+          (stopReason !== "end_turn" && stopReason !== "stop_sequence")
+        )
+          throw new AiError(
+            `Anthropic stream ended early (${whole ? stopReason : "no message_stop"})`,
+            stopReason === "refusal" ? "unknown" : "cutOff",
+          );
       } finally {
         // Ensure the underlying HTTP stream is torn down when the consumer
         // breaks early (cancellation)

@@ -17,6 +17,7 @@ vi.mock("../src/renderer/src/report/derive/analysisInput", () => ({
   buildDeepenPacks: vi.fn(() => [{ findingIndex: 0 }]),
 }));
 vi.mock("@gladlog/analysis", () => ({
+  analysisDataReady: () => true,
   ensureAnalysisData: async () => {},
   // rawStreamsCache.ts's fetchRawStreams calls this to derive its 3rd
   // getRawStreams arg — must be present or the mock module makes it
@@ -41,6 +42,7 @@ type Calls = {
   run: string[];
   deepen: string[];
   cancel: Array<string | undefined>;
+  end: boolean[];
 };
 
 function stubBridge(opts: {
@@ -55,9 +57,16 @@ function stubBridge(opts: {
   docs: Record<string, { kind: string; data: unknown }>;
   onRun?: (matchId: string) => Promise<void> | void;
 }): Calls {
-  const calls: Calls = { run: [], deepen: [], cancel: [] };
+  const calls: Calls = { run: [], deepen: [], cancel: [], end: [] };
   const done = new Set<string>(); // After a successful run, getCached can hit
   (window as unknown as { __gladlogFixture: unknown }).__gladlogFixture = {
+    batch: {
+      begin: async () => {},
+      own: async () => {},
+      settle: async () => {},
+      end: async (_id: number, cancelled: boolean) =>
+        void calls.end.push(cancelled),
+    },
     matches: {
       get: async (id: string) => opts.docs[id] ?? null,
     },
@@ -453,7 +462,16 @@ describe("批量分析驱动器", () => {
     expect(st.ok).toBe(1);
   });
 
-  it("取消:逐个定点 cancel 在飞单元(不无参全局取消),未起跑的场不再跑", async () => {
+  it("代号还没拿到就取消:拿到之后马上还回去,一场都不起", async () => {
+    const calls = stubBridge({ docs: { a: { kind: "match", data: src } } });
+    const over = startBatch([{ id: "a", label: "A" }]);
+    cancelBatch();
+    await over;
+    expect(calls.end).toEqual([true]);
+    expect(calls.run).toEqual([]);
+  });
+
+  it("取消:告诉主进程这一批不要了(停什么由它按归属定),自己不去停哪一场;未起跑的场不再跑", async () => {
     let started = 0;
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
@@ -480,11 +498,10 @@ describe("批量分析驱动器", () => {
       { id: "c", label: "C" },
       { id: "d", label: "D" },
     ]);
-    // The matchId is mandatory: an argument-less global cancel would also
-    // abort another analysis the user started by hand; under concurrency each
-    // in-flight unit takes its own targeted cancel
-    expect([...calls.cancel].sort()).toEqual(["a", "b", "c"]);
-    expect(calls.cancel).not.toContain(undefined);
+    // never a cancel by itself: that could abort another analysis the user
+    // started by hand
+    expect(calls.cancel).toEqual([]);
+    expect(calls.end).toEqual([true]);
     expect([...calls.run].sort()).toEqual(["a", "b", "c"]); // d never started
     const st = getBatchStatus();
     expect(st.cancelled).toBe(true);

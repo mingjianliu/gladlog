@@ -1,7 +1,8 @@
 import { type Language, translate } from "../shared/i18n/index";
 import type { AnthropicLike } from "./ai";
+import { AI_CALL_TIMEOUT_MS, AI_STALL_MS } from "./aiBudgets";
 import { AiError, codeOfStatus } from "./aiErrors";
-import { refuseWhenQuitting } from "./aiQuit";
+import { sendRequest } from "./aiQuit";
 
 /** Official DeepSeek API backend (OpenAI-compatible chat/completions, SSE
  * streaming). Node 20 has fetch built in, so no new dependency. Note: this is
@@ -9,46 +10,77 @@ import { refuseWhenQuitting } from "./aiQuit";
  * confirmed this is acceptable during brainstorming). */
 const DEEPSEEK_URL = "https://api.deepseek.com/chat/completions";
 
-// Overall hard cap, kept equal to the CLI backend's TIMEOUT_MS in
-// localAiBackends.ts (one product promise that "analysis must not hang
-// forever"; two backends must not carry two different limits).
-const TIMEOUT_MS = 300_000;
-// Stall watchdog: cutting off a missing first byte (res.body never arrives) and
-// cutting off a mid-stream freeze (a few chunks arrived, then nothing) use the
-// same logic, and the timer restarts on every bit of progress. Why 60s: a
-// healthy DeepSeek response (including R1's chain of thought) keeps emitting
-// tokens/heartbeats and should never go silent for minutes; 60s absorbs a
-// network hiccup or a brief provider-side stall while staying far below the
-// 300s overall cap — on a real freeze the user doesn't wait the full 5 minutes
-// to see the error, yet a normal short delay isn't killed by mistake.
-const STALL_MS = 60_000;
+// Overall hard cap (AI_CALL_TIMEOUT_MS) and stall watchdog (AI_STALL_MS):
+// cutting off a missing first byte (res.body never arrives) and cutting off a
+// mid-stream freeze (a few chunks arrived, then nothing) use the same logic, and
+// the timer restarts on every bit of progress. Why 60s: a healthy DeepSeek
+// response (including R1's chain of thought) keeps emitting tokens/heartbeats
+// and should never go silent for minutes; 60s absorbs a network hiccup or a
+// brief provider-side stall while staying far below the overall cap — on a real
+// freeze the user doesn't wait the full 5 minutes to see the error, yet a normal
+// short delay isn't killed by mistake.
 
 interface SseDelta {
-  choices?: Array<{ delta?: { content?: string | null } }>;
+  /** The service failed in the middle of its answer. */
+  error?: { type?: string; message?: string } | null;
+  choices?: Array<{
+    delta?: { content?: string | null };
+    finish_reason?: string | null;
+  }>;
 }
 
 /** Parses one SSE text line with the newline already stripped. `done: true`
  * means the line was `data: [DONE]`; otherwise the delta decoded from that
- * frame is returned (undefined when there is no content, or on a non-JSON
- * heartbeat line). Factored into one place so that both callers — normal
- * line-by-line parsing and the flush of the leftover buf at end of stream —
- * share a single criterion instead of each writing their own, which would
- * drift. */
-function parseSseLine(rawLine: string): { done: boolean; delta?: string } {
+ * frame is returned (undefined when there is no content, or for a comment or
+ * any other line that is no data). A data frame that cannot be read fails the
+ * call: what it carried is missing from the answer, whatever follows. Factored
+ * into one place so that both callers — normal line-by-line parsing and the
+ * flush of the leftover buf at end of stream — share a single criterion instead
+ * of each writing their own, which would drift. */
+function parseSseLine(
+  rawLine: string,
+  key: string,
+  /** The connection closed within this line: reported as the early end. */
+  cutShort = false,
+): {
+  done: boolean;
+  delta?: string;
+  /** Why the answer ended, on its last frame. */
+  finish?: string;
+} {
   const line = rawLine.trim();
   if (!line.startsWith("data:")) return { done: false };
   const payload = line.slice(5).trim();
   if (payload === "[DONE]") return { done: true };
+  if (payload === "") return { done: false };
+  let j: SseDelta | null = null;
   try {
-    const j = JSON.parse(payload) as SseDelta;
+    j = JSON.parse(payload) as SseDelta | null;
+  } catch {
+    /* below */
+  }
+  if (typeof j !== "object" || j === null) {
+    if (cutShort) return { done: false };
+    throw new AiError("DeepSeek stream: unreadable data frame", "cutOff");
+  }
+  // The usual `[DONE]` may still follow: it does not make the answer whole.
+  if (j.error)
+    throw new AiError(
+      `DeepSeek stream error: ${scrubSecrets(`${j.error.type ?? ""} ${j.error.message ?? ""}`.trim(), key)}`,
+      "cutOff",
+    );
+  try {
     // R1's reasoning_content (chain of thought) is deliberately ignored:
     // mixed into the JSON output it would poison parseModelJsonArray.
     // Only consume content.
-    const delta = j.choices?.[0]?.delta?.content;
-    return { done: false, delta: delta || undefined };
+    const choice = j.choices?.[0];
+    return {
+      done: false,
+      delta: choice?.delta?.content || undefined,
+      ...(choice?.finish_reason ? { finish: choice.finish_reason } : {}),
+    };
   } catch {
-    /* Partial frames are already held by buf; anything reaching here can
-       only be a heartbeat/comment line — ignore it. */
+    /* a frame of another shape */
     return { done: false };
   }
 }
@@ -91,7 +123,7 @@ async function raceAgainstWatchdogs<T>(
       reject(
         new AiError(
           translate(lang, "errors.deepseek.timeout", {
-            seconds: TIMEOUT_MS / 1000,
+            seconds: AI_CALL_TIMEOUT_MS / 1000,
           }),
           "timeout",
         ),
@@ -149,7 +181,7 @@ export function deepseekClientFactory(
 ): AnthropicLike {
   return {
     async *stream(params) {
-      refuseWhenQuitting();
+      if (!sendRequest()) throw new Error("aborted");
       const controller = new AbortController();
       activeControllers.add(controller);
       // A caller's own cancellation (the self-review deadline) aborts the
@@ -163,7 +195,7 @@ export function deepseekClientFactory(
       // that keeps making brief progress while blowing past the total budget is
       // still cut off, instead of being kept alive indefinitely by repeatedly
       // renewing the stall window.
-      const overallDeadline = Date.now() + TIMEOUT_MS;
+      const overallDeadline = Date.now() + AI_CALL_TIMEOUT_MS;
 
       let res: Response;
       try {
@@ -188,7 +220,7 @@ export function deepseekClientFactory(
             signal: controller.signal,
           }),
           overallDeadline,
-          STALL_MS,
+          AI_STALL_MS,
           "connect",
           lang,
         );
@@ -198,8 +230,16 @@ export function deepseekClientFactory(
         throw e;
       }
       if (!res.ok || !res.body) {
+        // The error's own text has the same limits as an answer.
+        const detail = await raceAgainstWatchdogs(
+          res.text(),
+          overallDeadline,
+          AI_STALL_MS,
+          "stream",
+          lang,
+        ).catch(() => "");
+        controller.abort();
         activeControllers.delete(controller);
-        const detail = await res.text().catch(() => "");
         throw new AiError(
           `DeepSeek API ${res.status}: ${scrubSecrets(detail, key).slice(0, 300)}`,
           codeOfStatus(res.status),
@@ -215,6 +255,16 @@ export function deepseekClientFactory(
       // (observed: 3/220 matches, truncation landing at 1200–2100 characters,
       // nowhere near max_tokens).
       let sawDone = false;
+      let finish: string | undefined;
+      /** `[DONE]` came. An answer that stopped at its limit, or was filtered,
+       * is as incomplete as one the server cut off. */
+      const checkWhole = () => {
+        if (finish !== undefined && finish !== "stop")
+          throw new AiError(
+            `DeepSeek stream ended early (${finish})`,
+            "cutOff",
+          );
+      };
       const iterator = (res.body as unknown as AsyncIterable<Uint8Array>)[
         Symbol.asyncIterator
       ]();
@@ -223,7 +273,7 @@ export function deepseekClientFactory(
           const { value, done } = await raceAgainstWatchdogs(
             iterator.next(),
             overallDeadline,
-            STALL_MS,
+            AI_STALL_MS,
             "stream",
             lang,
           );
@@ -252,15 +302,17 @@ export function deepseekClientFactory(
             while ((nl = buf.indexOf("\n")) >= 0) {
               const line = buf.slice(0, nl);
               buf = buf.slice(nl + 1);
-              const parsed = parseSseLine(line);
+              const parsed = parseSseLine(line, key);
               if (parsed.done) {
                 sawDone = true;
                 break;
               }
+              finish = parsed.finish ?? finish;
               if (parsed.delta) yield { delta: parsed.delta };
             }
             if (!sawDone && buf.trim()) {
-              const parsed = parseSseLine(buf);
+              const parsed = parseSseLine(buf, key, true);
+              finish = parsed.finish ?? finish;
               if (parsed.done) sawDone = true;
               else if (parsed.delta) yield { delta: parsed.delta };
             }
@@ -270,6 +322,7 @@ export function deepseekClientFactory(
                 "cutOff",
               );
             }
+            checkWhole();
             return;
           }
           buf += decoder.decode(value, { stream: true });
@@ -277,11 +330,13 @@ export function deepseekClientFactory(
           while ((nl = buf.indexOf("\n")) >= 0) {
             const line = buf.slice(0, nl);
             buf = buf.slice(nl + 1);
-            const parsed = parseSseLine(line);
+            const parsed = parseSseLine(line, key);
             if (parsed.done) {
               sawDone = true;
+              checkWhole();
               return;
             }
+            finish = parsed.finish ?? finish;
             if (parsed.delta) yield { delta: parsed.delta };
           }
         }

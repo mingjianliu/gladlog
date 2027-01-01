@@ -97,7 +97,7 @@ beforeAll(async () => {
 describe("promptQualityCheck.checkMatch", () => {
   it("reports ignored carriers by gate and reason", () => {
     const result = checkMatch(entry, "1:00  [ENEMY DEF]  Shield", manifest);
-    expect(Object.keys(result.carrierCounts)).toHaveLength(20);
+    expect(Object.keys(result.carrierCounts)).toHaveLength(29);
     expect(result.carrierCounts.checkKarmaFedClause).toMatchObject({
       recognized: 1,
       ignored: 1,
@@ -1549,7 +1549,7 @@ describe("checkKickEatenCancelsCoverCastStopped — kick-eaten's yourCancels cou
       )!,
     );
   const kickEaten = (facts: string) =>
-    `  - id=kick-eaten:Player-1:44 type=kick-eaten t=43.5s units=A/B facts={t=43.5, interrupted=Regrowth, kick=Kick, ${facts}}`;
+    `  - id=kick-eaten:Player-1:44 type=kick-eaten t=43.5s units=A/B facts={t=43.5, interrupted=Regrowth, kick=Kick, lockout=3.0, ${facts}}`;
 
   it("passes a count at or above the lines — the ledger counts every cast-time spell, the lines controls only", () => {
     const lines = [stopped(13.2), stopped(47.0)];
@@ -1599,7 +1599,7 @@ describe("checkKickEatenCancelsCoverCastStopped — kick-eaten's yourCancels cou
     expect(
       checkKickEatenCancelsCoverCastStopped([
         stopped(13.2),
-        kickEaten("lockout=3.0"),
+        kickEaten("source=B"),
       ]),
     ).toEqual([]);
     // no such line, nothing to compare

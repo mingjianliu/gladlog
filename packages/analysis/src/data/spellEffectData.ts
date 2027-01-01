@@ -2009,6 +2009,9 @@ const spellNamesLoad = import("./spellNames.json").then((m) => {
   spellNamesLoaded = true;
 });
 
+// a failed load is told to whoever awaits it; until someone does it is no
+// unhandled rejection
+spellNamesLoad.catch(() => {});
 export const ensureSpellNames = (): Promise<void> => spellNamesLoad;
 
 /** Whether spellNames has finished loading in the background (the gate for

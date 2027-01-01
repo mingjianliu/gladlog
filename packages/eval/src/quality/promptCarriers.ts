@@ -1,6 +1,8 @@
+import { CHAIN_LEGENDS } from "@gladlog/analysis/src/analysis/buildFindingsPrompt";
 import { POST_KICK_CLAUSES } from "@gladlog/analysis/src/analysis/candidateFindings";
 import { FACTS_BLOCK_SEP } from "@gladlog/analysis/src/analysis/factFormat";
 import { menuRowHead } from "@gladlog/analysis/src/analysis/findingsCount";
+import { ENEMY_CC_IN_WINDOW_LEGEND } from "@gladlog/analysis/src/context/matchTimelineSections";
 import {
   CARRIER_TAGS,
   FACT_NAME,
@@ -13,6 +15,7 @@ import {
   MENU_TYPES,
   PRINTED_DECIMAL,
   TIMELINE_STAMP,
+  TIMELINE_TAGS,
 } from "@gladlog/analysis/src/context/promptCarrierGrammar";
 import { RES_CC_REMAINING_RE_SRC } from "@gladlog/analysis/src/context/resLedgerPrune";
 import { allTimelineLegendLines } from "@gladlog/analysis/src/context/timelineSections/formatTimeline";
@@ -20,6 +23,10 @@ import {
   KILL_ATTEMPTS_OWN_CONTROL_LEGEND,
   KILL_ATTEMPTS_POPPED_LEGEND,
 } from "@gladlog/analysis/src/utils/killAttempts";
+import {
+  POSITIONING_BURST_ANSWERED_XREF,
+  STAYED_IN_SECTION_HEADER,
+} from "@gladlog/analysis/src/utils/positionAnalysis";
 import { fmtTime } from "@gladlog/analysis/src/utils/renderGrid";
 
 type Row = { line: string; index: number };
@@ -33,7 +40,7 @@ type Reader<T> = {
   parse: (line: string) => Result<T>;
 };
 export const irrelevant = (ignored: string) => ({ ignored });
-export const read = <T,>(value: T) => ({ value });
+export const read = <T>(value: T) => ({ value });
 export const malformed = (reason: string, ...details: string[]) => ({
   reason,
   details,
@@ -80,12 +87,20 @@ export function readNumber(token: string, unit = ""): number | undefined {
   return Number.isFinite(n) && n <= Number.MAX_SAFE_INTEGER ? n : undefined;
 }
 
+const stayedHeaderWithoutCrossRef = STAYED_IN_SECTION_HEADER.replace(
+  POSITIONING_BURST_ANSWERED_XREF,
+  "",
+);
 let legends: ReadonlySet<string> | undefined;
 function isLegend(line: string) {
   legends ??= allTimelineLegendLines();
   const text = line.replace(/\r$/, "");
   return (
     legends.has(text) ||
+    text === STAYED_IN_SECTION_HEADER ||
+    text === stayedHeaderWithoutCrossRef ||
+    text === CHAIN_LEGENDS["kick-eaten"] ||
+    text === ENEMY_CC_IN_WINDOW_LEGEND ||
     text === KILL_ATTEMPTS_POPPED_LEGEND ||
     text === KILL_ATTEMPTS_OWN_CONTROL_LEGEND
   );
@@ -184,11 +199,16 @@ const resourceModifier = new RegExp(
   "g",
 );
 export function tagged<T>(
-  name: keyof typeof CARRIER_TAGS,
+  name: keyof typeof CARRIER_TAGS | `[${string}]`,
   placement: "timeline" | "section",
   parse: (line: string, body: string) => Result<T>,
 ): Reader<T> {
-  const tag = CARRIER_TAGS[name];
+  const tag =
+    name in CARRIER_TAGS
+      ? CARRIER_TAGS[name as keyof typeof CARRIER_TAGS]
+      : name;
+  if (!TIMELINE_TAGS.has(tag) && !(name in CARRIER_TAGS))
+    throw new Error("Unregistered timeline carrier " + tag);
   const word = tag.slice(1, -1).replace("?", "\\?").replaceAll(" ", "[\\s_-]*");
   const marker = new RegExp(
     `\\[\\s*${word}(?:s|\\s*[×x]\\s*\\d+|:)?\\s*\\]`,
@@ -270,7 +290,11 @@ export function menuItem(
           .startsWith(menuRowHead({ id: m[1], type }).trimStart() + " ")
       )
         return malformed(`${type} 行无 facts 或菜单字段格式错误`);
-      if (readNumber(m[3], "s") === undefined)
+      if (
+        kind === "waste"
+          ? m[3] !== "whole-round"
+          : readNumber(m[3], "s") === undefined
+      )
         return malformed(`${type} invalid t`);
       const facts: Record<string, string> = Object.create(null);
       for (const field of m[5].split(FACTS_BLOCK_SEP)) {
@@ -302,7 +326,10 @@ export function menuItem(
         return malformed(`${type} missing postKick`);
       if (requireTiming) {
         if (kind === "death") return malformed("unsupported timed menu type");
-        if (readNumber(m[3], "s") !== readNumber(facts.t ?? ""))
+        if (
+          kind !== "waste" &&
+          readNumber(m[3], "s") !== readNumber(facts.t ?? "")
+        )
           return malformed("menu t differs from facts.t");
         if (kind === "sync" && m[4] !== facts.healer)
           return malformed("units and healer disagree");
@@ -347,6 +374,38 @@ export function menuItem(
               return malformed("invalid alsoHeldSetupBy");
           }
         }
+        if (kind !== "kick" && kind !== "sync") {
+          const units = m[4]?.split("/");
+          if (kind === "waste" && m[4] === "" && facts.unit === "")
+            return read(facts);
+          if (!units?.length || units.some((u) => !u || u.trim() !== u))
+            return malformed("invalid menu units");
+          if (kind === "hoarded") {
+            if (
+              units.length !== 2 ||
+              units[1] !== facts.crisisUnit ||
+              facts.own !== (units[0] === units[1] ? "yes" : "no")
+            )
+              return malformed(
+                "cd-hoarded crisisUnit or own differs from units",
+              );
+            if (
+              facts.windowS !== undefined &&
+              readNumber(facts.windowS) === undefined
+            )
+              return malformed("invalid windowS");
+          } else {
+            const identity =
+              kind === "waste"
+                ? facts.unit
+                : kind === "priorityTeam" || kind === "priorityMissed"
+                  ? facts.healer
+                  : facts.target;
+            if (!identity || identity !== m[4])
+              return malformed("menu unit identity mismatch");
+          }
+          return read(facts);
+        }
         const numeric =
           kind === "kick" ? ["t", "lockout"] : ["t", "windowEndT"];
         for (const key of numeric) {
@@ -384,6 +443,23 @@ export function menuItem(
         }
       }
       return read(facts);
+    },
+  };
+}
+
+// Use one observer for the union. A row whose id and type nominate
+// different readers must not silently select the more permissive one.
+export function menuUnion(
+  ...readers: ReturnType<typeof menuItem>[]
+): ReturnType<typeof menuItem> {
+  return {
+    measured: true,
+    recognizes: (line) => readers.some((r) => r.recognizes(line)),
+    parse(line) {
+      const matches = readers.filter((r) => r.recognizes(line));
+      return matches.length === 1
+        ? matches[0]!.parse(line)
+        : malformed("ambiguous menu item");
     },
   };
 }

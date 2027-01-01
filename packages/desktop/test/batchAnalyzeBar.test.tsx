@@ -6,6 +6,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // tests pin exactly what work set + options the bar hands over.
 vi.mock("../src/renderer/src/batch/batchAnalysis", () => ({
   startBatch: vi.fn(),
+  // an empty list only gives the place back
+  reserveBatch: () => (items: unknown[], o: unknown) =>
+    items.length > 0 && startBatch(items as never, o as never),
   cancelBatch: vi.fn(),
   dismissBatchSummary: vi.fn(),
   getBatchStatus: () => ({
@@ -15,6 +18,7 @@ vi.mock("../src/renderer/src/batch/batchAnalysis", () => ({
     ok: 0,
     skipped: 0,
     failed: 0,
+    compareFailed: 0,
     currentLabels: [],
     cancelled: false,
     finishedAt: null,

@@ -1998,14 +1998,20 @@ export function computeOwnerPositionEvents(params: {
 
 // ─── Formatter ───────────────────────────────────────────────────────────────
 
+export const STAYED_MOVE = {
+  lead: " — you moved ",
+  forced: " yd (span start→end), not all of it yourself: ",
+  own: " yd yourself (span start→end)",
+} as const;
+
 /** STAYED_IN: the owner's own displacement (render-grid span ends). The
  *  positioning gate re-derives it (G4 "you moved"). */
 function movedStr(e: IPositionEvent): string {
   if (e.ownerMovedYards === undefined) return "";
   // the yards are the owner's own only when nothing the log shows moved them
   return e.ownerForcedMoves?.length
-    ? ` — you moved ${e.ownerMovedYards} yd (span start→end), not all of it yourself: ${forcedMovesText(e.ownerForcedMoves)}`
-    : ` — you moved ${e.ownerMovedYards} yd yourself (span start→end)`;
+    ? `${STAYED_MOVE.lead}${e.ownerMovedYards}${STAYED_MOVE.forced}${forcedMovesText(e.ownerForcedMoves)}`
+    : `${STAYED_MOVE.lead}${e.ownerMovedYards}${STAYED_MOVE.own}`;
 }
 
 /** STAYED_IN's nearest-enemy range, only when the window left the endpoint

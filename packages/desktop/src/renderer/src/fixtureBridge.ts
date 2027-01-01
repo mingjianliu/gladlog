@@ -396,6 +396,13 @@ export function installFixtureBridge(): void {
       onDone: off,
       onError: off,
     },
+    batch: {
+      async begin() {},
+      async own() {},
+      async settle() {},
+      async end() {},
+      onChanged: off,
+    },
     compare: {
       async getCached(): Promise<unknown> {
         return sampleCompare;
@@ -403,6 +410,7 @@ export function installFixtureBridge(): void {
       run() {},
       cancel() {},
       onDelta: off,
+      onCancelled: off,
       onDone: off,
       onError: off,
     },

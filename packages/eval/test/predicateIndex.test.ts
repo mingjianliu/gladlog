@@ -304,10 +304,12 @@ import * as archivePlan from "../../corpus-tools/src/archivePlan";
 import * as driveSync from "../../corpus-tools/src/driveSync";
 import * as ownLogArchive from "../../corpus-tools/src/ownLogArchive";
 import * as pvpLogFetch from "../../corpus-tools/src/pvpLogFetch";
+import * as batchOwnership from "../../desktop/src/main/batchOwnership";
 import * as obsConfigWriter from "../../desktop/src/main/obsConfigWriter";
 import * as dashboard from "../../desktop/src/renderer/src/components/dashboard";
 import * as analysisInput from "../../desktop/src/renderer/src/report/derive/analysisInput";
 import * as reportCasts from "../../desktop/src/renderer/src/report/derive/casts";
+import * as compareInput from "../../desktop/src/renderer/src/report/derive/compareInput";
 import * as deathReasons from "../../desktop/src/renderer/src/report/derive/deathReasons";
 import * as deathRecapDerive from "../../desktop/src/renderer/src/report/derive/deathRecap";
 import * as dispelSummary from "../../desktop/src/renderer/src/report/derive/dispelSummary";
@@ -319,6 +321,7 @@ import * as reportMistakes from "../../desktop/src/renderer/src/report/derive/mi
 import * as phraseText from "../../desktop/src/renderer/src/report/derive/phraseText";
 import * as teamSide from "../../desktop/src/renderer/src/report/derive/teamSide";
 import * as reportTimeRange from "../../desktop/src/renderer/src/report/derive/timeRange";
+import * as deepDiveDue from "../../desktop/src/shared/deepDiveDue";
 import * as zhLatinRuns from "../../desktop/src/shared/i18n/zhLatinRuns";
 import * as matchOutcomeMod from "../../desktop/src/shared/matchOutcome";
 // desktop's package.json also restricts deep imports via `exports`, so this
@@ -391,6 +394,61 @@ const INDEX_A: PredicateRow[] = [
     file: `${A}/analysis/candidateFindings.ts`,
     symbol: "POST_KICK_CLAUSES",
     mod: candidateFindings,
+  },
+  {
+    file: `${A}/context/promptCarrierGrammar.ts`,
+    symbol: "MENU_KIND_BY_TYPE",
+    mod: grammar,
+  },
+  {
+    file: `${A}/analysis/candidates/backlashDispel.ts`,
+    symbol: "BACKLASH_CD_WINDOW_S",
+    mod: backlashDispel,
+  },
+  {
+    file: `${A}/analysis/candidates/kickPriority.ts`,
+    symbol: "refContrast",
+    mod: kickPriority,
+  },
+  {
+    file: `${A}/analysis/candidates/cooldownTiming.ts`,
+    symbol: "SYNC_CAST_BAR_MAX_S",
+    mod: cooldownTiming,
+  },
+  {
+    file: `${A}/analysis/candidates/cooldownTiming.ts`,
+    symbol: "syncPressedAfterText",
+    mod: cooldownTiming,
+  },
+  {
+    file: `${A}/analysis/candidates/cooldownTiming.ts`,
+    symbol: "syncEnteredNextLockText",
+    mod: cooldownTiming,
+  },
+  {
+    file: `${A}/analysis/candidates/cooldownTiming.ts`,
+    symbol: "syncOwnerFollowUpText",
+    mod: cooldownTiming,
+  },
+  {
+    file: `${A}/context/timelineSections/setup.ts`,
+    symbol: "renderEnemyCcDrTag",
+    mod: timelineSetup,
+  },
+  {
+    file: `${A}/context/timelineSections/castStopped.ts`,
+    symbol: "CAST_STOPPED_AFTER",
+    mod: timelineCastStopped,
+  },
+  {
+    file: `${A}/utils/positionAnalysis.ts`,
+    symbol: "STAYED_MOVE",
+    mod: positionAnalysis,
+  },
+  {
+    file: `${A}/analysis/kickPressure.ts`,
+    symbol: "KICK_OUTCOME_S",
+    mod: kickPressure,
   },
   {
     file: `${A}/context/promptCarrierGrammar.ts`,
@@ -1317,6 +1375,16 @@ const INDEX_A: PredicateRow[] = [
   {
     file: `${A}/utils/dispelAnalysis.ts`,
     symbol: "spentOrdinaryRemovals",
+    mod: dispelAnalysis,
+  },
+  {
+    file: `${A}/utils/dispelAnalysis.ts`,
+    symbol: "expectedRemovalSpellIdsFor",
+    mod: dispelAnalysis,
+  },
+  {
+    file: `${A}/utils/dispelAnalysis.ts`,
+    symbol: "RESERVED_REMOVAL_IDS",
     mod: dispelAnalysis,
   },
   {
@@ -8432,6 +8500,21 @@ const INDEX_B: PredicateRow[] = [
     file: `${D}/derive/analysisInput.ts`,
     symbol: "resolveRecorder",
     mod: analysisInput,
+  },
+  {
+    file: `${D}/derive/compareInput.ts`,
+    symbol: "buildCompareInput",
+    mod: compareInput,
+  },
+  {
+    file: "packages/desktop/src/shared/deepDiveDue.ts",
+    symbol: "deepDiveDue",
+    mod: deepDiveDue,
+  },
+  {
+    file: "packages/desktop/src/main/batchOwnership.ts",
+    symbol: "createBatchOwnership",
+    mod: batchOwnership,
   },
   {
     file: `${D}/derive/mistakes.ts`,

@@ -1,7 +1,5 @@
 import type { Finding } from "@gladlog/analysis";
 import {
-  analysisDataReady,
-  ensureAnalysisData,
   isTimedCandidate,
 } from "@gladlog/analysis";
 import {
@@ -33,6 +31,7 @@ import {
   type AnalysisStep,
   withStep,
 } from "../../../../shared/analysisStage";
+import { deepDiveDue } from "../../../../shared/deepDiveDue";
 import type { Language, MessageKey } from "../../../../shared/i18n/index";
 import { OTHER_CATEGORY } from "../../../../shared/pageFinding";
 import { bridge } from "../../bridge";
@@ -50,10 +49,12 @@ import { selfReviewNote, type SelfReviewView } from "../derive/selfReviewNote";
 import { backendModelLabel, slotLabel } from "../derive/slotLabel";
 import type { ReportSource } from "../derive/types";
 import { zeroFindingText } from "../derive/zeroFindingText";
+import { AnalysisDataNotice } from "./AnalysisDataNotice";
 import { ContentLangBadge } from "./ContentLangBadge";
 import { ExportButtons } from "./ExportButtons";
 import { FindingsList } from "./FindingsList";
 import { KeyMomentAxis } from "./KeyMomentAxis";
+import { useAnalysisDataEpoch, useAnalysisDataState } from "./useAnalysisData";
 import { useElapsedSince } from "./useElapsedSince";
 
 type AnalysisResult = {
@@ -665,20 +666,13 @@ export function StructuredAnalysisPanel({
 
   // The big data tables (spell names / talents) load in the background; the
   // prompt is not allowed to degrade (contract in analysis data/ensure.ts), so
-  // input construction is gated on readiness. In the normal ordering the tables
-  // are ready long before the report opens (analysisDataReady() starts true, so
-  // zero extra re-renders).
-  const [dataReady, setDataReady] = useState(analysisDataReady);
-  useEffect(() => {
-    if (dataReady) return;
-    let alive = true;
-    void ensureAnalysisData().then(() => {
-      if (alive) setDataReady(true);
-    });
-    return () => {
-      alive = false;
-    };
-  }, [dataReady]);
+  // input construction is gated on all of them (until then the button waits).
+  // In the normal ordering they are ready before the panel opens: zero extra
+  // re-renders.
+  const dataState = useAnalysisDataState();
+  const dataReady = dataState === "ready";
+  // what is only shown follows each table as it comes in
+  const dataEpoch = useAnalysisDataEpoch();
 
   // Build logic is single-source with the batch driver (analysisInput.ts) --
   // a DPS recorder gets the DPS perspective (D2). Built in the derive worker
@@ -696,15 +690,15 @@ export function StructuredAnalysisPanel({
   const keyMoments = useMemo(
     () => deriveKeyMoments(source, undefined, lang),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [source, lang, namesVersion],
+    [source, lang, namesVersion, dataEpoch],
   );
 
   // #15 inline icons: built once per match / per language; rebuilt once
-  // dataReady flips true (the index goes from null to usable and the display
+  // the names are in (the index goes from null to usable and the display
   // path heals itself -- the ensure contract).
   const rich = useMemo(
     () => makeRichText(source, lang),
-    [source, lang, dataReady],
+    [source, lang, dataEpoch],
   );
 
   // Cross-match habit badges: zoneId is unknown on the renderer side -> pass
@@ -752,8 +746,7 @@ export function StructuredAnalysisPanel({
     // deep-dive the previous result and clear the error). The effect re-runs
     // when the round's done lands.
     if (state !== "done") return;
-    if (!result.hadNarration || result.deepened) return;
-    if (result.findings.length === 0) return;
+    if (!deepDiveDue(result)) return;
     try {
       // Pack-building logic is single-source with the batch driver (analysisInput.ts).
       const packs = buildDeepenPacks(
@@ -1050,6 +1043,7 @@ export function StructuredAnalysisPanel({
 
   return (
     <div className="rpt-ai-panel">
+      <AnalysisDataNotice brief />
       {/* Action row on top (1g): primary button + status text + export at the
           right end (the language toggle moved to Settings, spec §6.12).
           Before any analysis (no result) the primary button is a prominent
@@ -1065,7 +1059,9 @@ export function StructuredAnalysisPanel({
             onClick={handleAnalyze}
             disabled={!input || checking || state === "running"}
           >
-            {inputPending ? t("report.ai.preparing") : buttonText}
+            {inputPending || dataState === "loading"
+              ? t("report.ai.preparing")
+              : buttonText}
           </button>
           {!fallback && (
             <>

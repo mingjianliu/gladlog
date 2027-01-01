@@ -1,4 +1,5 @@
 import { ensureAnalysisData } from "@gladlog/analysis";
+import { buildVariableProbe } from "@gladlog/analysis/src/actionWindows/actionVariable";
 import type { IMajorCooldownInfo } from "@gladlog/analysis/src/utils/cooldowns";
 import { parseRawTimestamp } from "@gladlog/analysis/src/utils/rawStreams";
 import { type AtomicArenaCombat, CombatUnitSpec, type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
@@ -232,4 +233,37 @@ it("bounds only a paid Herald Lay on Hands under both static modifiers, keeping 
     { rate: "432502" }, { rate: "328622" }, { wrongRemaining: true },
     { override: 252 }, { queryCast: true }, { missingCheck: true },
   ]) expect(herald(opts), JSON.stringify(opts)).toBeUndefined();
+});
+
+it("圣疗术在完整天赋与实效下预付两种武装的全部可见机会", () => {
+  const stamp = "12/12/2026 19:00:00.000-5", begin = parseRawTimestamp(stamp)!;
+  const actor = "Player-1", id = "471195", from = begin + 5000;
+  const talents = [...traits, { id1: 103859, id2: 128255, count: 1 }];
+  const listed = talents.map(t => "(" + [t.id1, t.id2, t.count].join(",") + ")").join(",");
+  function checkAt(elapsed: number, missing = false, extra = 0, gap = false) {
+    const button = makeSpellCastEvent(id, from, actor, "target", actor);
+    const heal = makeHealEvent(from, actor, 10000);
+    heal.spellId = id;
+    heal.destUnitId = actor;
+    const marks = events.map(a => makeAuraEvent(a.logLine.event as LogEvent, a.spellId,
+      begin + a.timestamp - start, actor, actor, "BUFF"));
+    if (extra) marks.push(makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "432502", from + extra, actor, actor, "BUFF"));
+    const u = makeUnit(actor, { spec: holy, info: { talents, teamId: "0", pvpTalents: [] },
+      spellCastEvents: [button], healOut: missing ? [] : [heal], auraEvents: marks });
+    const combat = { startTime: begin, endTime: begin + 400000, units: { [actor]: u },
+      rawLines: [stamp + "  ARENA_MATCH_START,572,42,3v3,0", stamp + "  COMBATANT_INFO," + actor +
+        ",0," + "0,".repeat(22) + holy + ",[" + listed + "],(),[],[],0,0"],
+    } as unknown as AtomicArenaCombat;
+    return buildVariableProbe(combat, u, () => false)(id, from + elapsed, u.spellCastEvents[0], {
+      id, name: id, kind: "other", state: "unknown", variableRecovery: true, basis: "variable",
+      pressMs: from, readyMs: null, returnWithinSlack: false, nextPressMs: null,
+    }, begin + Number(gap));
+  }
+  expect(checkAt(110000)).toMatchObject({ state: "restricted", code: "armament-opportunities" });
+  expect(checkAt(110000, true)).toBeUndefined();
+  expect(checkAt(110000, false, 0, true)).toBeUndefined();
+  expect(checkAt(110000, false, 110000)?.code).toBe("armament-opportunities");
+  expect(checkAt(110000, false, 109999)).toBeUndefined();
+  expect(checkAt(117099)?.code).toBe("armament-opportunities");
+  expect(checkAt(117100)).toBeUndefined();
 });

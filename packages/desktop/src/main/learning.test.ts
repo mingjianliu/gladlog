@@ -10,10 +10,11 @@ import {
 } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { AnthropicLike } from "./ai";
 import { listAiDebug } from "./aiDebugLog";
+import { createBatchOwnership } from "./batchOwnership";
 import { createLearningService, ledgerWin } from "./learning";
 import { createLearningLedger } from "./learningLedger";
 
@@ -121,6 +122,52 @@ describe("learning 服务", () => {
     expect(r?.description.zh).toContain("{{hits}}");
   });
 
+  // 第 6 单复审 t6r4:没人点的归并要有人能叫停
+  it("取消过一批、没人再点:回填之后的归并不做;做到一半被叫停的不算做过", async () => {
+    const root = mkdtempSync(join(tmpdir(), "gl-learn-stop-"));
+    seedMatches(root, 20);
+    const ownership = createBatchOwnership();
+    const stream = vi.fn();
+    const svc = createLearningService({
+      getSettings: () => ({
+        anthropicApiKey: "k",
+        wowDirectory: null,
+        language: "zh" as const,
+      }),
+      clientFactory: () => ({
+        // the cancel comes while it is under way
+        async *stream() {
+          stream();
+          ownership.begin(["x"]);
+          ownership.end(true);
+          yield { delta: "" };
+          throw new Error("aborted");
+        },
+      }),
+      matchesDir: join(root, "matches"),
+      learningDir: join(root, "learning"),
+      emit: () => {},
+      ownership,
+    });
+    const filled = async () => {
+      await vi.waitFor(async () => {
+        const st = await svc.getState();
+        expect(st.backfill?.running || st.consolidating).toBe(false);
+      });
+      rmSync(join(root, "learning", "backfill-done.json"));
+    };
+    ownership.begin(["x"]);
+    ownership.end(true);
+    svc.init();
+    await filled();
+    expect(stream).not.toHaveBeenCalled();
+    ownership.clicked("x", "analysis");
+    svc.init();
+    await filled();
+    expect(stream).toHaveBeenCalledTimes(1);
+    expect(await svc.getRules()).toBeNull();
+  });
+
   it("提炼输出裸数字 → 审计丢弃,规则仍在但无文本;stats 照常落盘", async () => {
     const root = mkdtempSync(join(tmpdir(), "gl-learn2-"));
     seedMatches(root, 20);
@@ -175,11 +222,21 @@ describe("learning 服务", () => {
     expect(ledger).toContain('"enemySpecs":[62]');
   });
 
-  it("AI 提炼抛错(401/429/超时同类):确定性 stats/status 仍落盘,done 事件带 distillError", async () => {
+  // 有意保留(第 6 单复审 t6r5):次数和状态是本机算的,不来自回答;断掉的回答一个字都不存
+  it("AI 提炼抛错(401/429/超时/断在半路同类):确定性 stats/status 仍落盘,done 事件带 distillError", async () => {
     const root = mkdtempSync(join(tmpdir(), "gl-learn4-"));
     seedMatches(root, 20);
     const throwingClient: AnthropicLike = {
-      stream() {
+      async *stream() {
+        yield {
+          delta: JSON.stringify([
+            {
+              patternId: "cat:survival",
+              description: "近 {{windowMatches}} 场里 {{hits}} 场。",
+              advice: "留意。",
+            },
+          ]),
+        };
         throw new Error(
           "simulated 429 rate limit: UNCHECKED_MARKER. Resets in 4h2m0s.",
         );
@@ -219,10 +276,12 @@ describe("learning 服务", () => {
         resetAt: expect.any(Number),
       },
     });
-    expect(JSON.stringify(events)).not.toMatch(/UNCHECKED_MARKER|simulated|4h2m/);
-    expect(
-      listAiDebug().some((e) => e.raw.includes("UNCHECKED_MARKER")),
-    ).toBe(true);
+    expect(JSON.stringify(events)).not.toMatch(
+      /UNCHECKED_MARKER|simulated|4h2m/,
+    );
+    expect(listAiDebug().some((e) => e.raw.includes("UNCHECKED_MARKER"))).toBe(
+      true,
+    );
   });
 
   it("类别里的一句话不随规则出去:规则和它的编号都换成固定值,盘上不变", async () => {
@@ -250,13 +309,69 @@ describe("learning 服务", () => {
     ).toContain("cat:MARK-CAT 你总是不按");
   });
 
+  it("归并发出的提示不读三张懒加载表:全都加载失败时逐字相同", async () => {
+    const DATA = "../../../analysis/src/data/";
+    const TABLES = [DATA + "spellNames.json", DATA + "talentIdMap.json"];
+    const promptWith = async (tables: "loaded" | "failed") => {
+      vi.resetModules();
+      if (tables === "failed")
+        for (const t of TABLES)
+          vi.doMock(t, () => {
+            throw new Error("chunk missing");
+          });
+      try {
+        const { analysisDataEpoch, ensureAnalysisData } = await import(
+          "@gladlog/analysis"
+        );
+        await ensureAnalysisData().catch(() => {});
+        expect(analysisDataEpoch()).toBe(tables === "loaded" ? 7 : 0);
+        const learning = await import("./learning");
+        const root = mkdtempSync(join(tmpdir(), "gl-learn-tables-"));
+        seedMatches(root, 20);
+        const asked: unknown[] = [];
+        const svc = learning.createLearningService({
+          getSettings: () => ({
+            anthropicApiKey: "k",
+            aiModels: null,
+            wowDirectory: null,
+            language: "zh" as const,
+          }),
+          clientFactory: () => ({
+            async *stream(req: unknown) {
+              asked.push(req);
+              yield { delta: "[]" };
+            },
+          }),
+          matchesDir: join(root, "matches"),
+          learningDir: join(root, "learning"),
+          emit: () => {},
+        });
+        svc.init();
+        await vi.waitFor(() => expect(asked).toHaveLength(1), 5_000);
+        return asked;
+      } finally {
+        for (const t of TABLES) vi.doUnmock(t);
+        vi.resetModules();
+      }
+    };
+    const want = await promptWith("loaded");
+    expect(JSON.stringify(want)).toContain("死于集火时没开减伤");
+    expect(await promptWith("failed")).toEqual(want);
+  }, 60_000);
+
   // 第 5 单复审 #4
   it("新分析进台账:别名先归一,认不得的类别和级别写成固定值", async () => {
     const root = mkdtempSync(join(tmpdir(), "gl-learn-"));
     seedMatches(root, 1);
     const { svc } = mkService(root, "[]");
     const f = (category: string, severity: string) =>
-      ({ eventIds: ["e1"], severity, category, title: "t", explanation: "x" }) as never;
+      ({
+        eventIds: ["e1"],
+        severity,
+        category,
+        title: "t",
+        explanation: "x",
+      }) as never;
     svc.recordAnalysis({
       matchId: "m0",
       findings: [
@@ -324,7 +439,13 @@ describe("learning 服务", () => {
       svc.recordAnalysis({
         matchId: `m${i}`,
         findings: [
-          { eventIds: ["e1"], severity: "high", category, title: "t", explanation: "x" },
+          {
+            eventIds: ["e1"],
+            severity: "high",
+            category,
+            title: "t",
+            explanation: "x",
+          },
         ],
         candidates: [
           { id: "e1", type: "death", t: 30, unitNames: ["A"], facts: {} },

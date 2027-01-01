@@ -42,15 +42,20 @@ function labelFor(meta: StoredMatchMeta): BatchItemLabel {
   return { startTime: meta.startTime, bracket: meta.bracket };
 }
 
+function busy(): boolean {
+  const { running, starting } = getBatchStatus();
+  return running || starting;
+}
+
 function drain(): void {
   if (pending.length === 0) return;
-  if (getBatchStatus().running) {
-    // A batch is already running (the user started one manually, or the
-    // previous auto-analysis round has not wrapped up): wait for idle and
-    // retry, without attaching multiple subscriptions.
+  if (busy()) {
+    // A batch is already running (the user started one manually or is about to,
+    // or the previous auto-analysis round has not wrapped up): wait for idle
+    // and retry, without attaching multiple subscriptions.
     if (!waitingForIdle) {
       waitingForIdle = subscribeBatch(() => {
-        if (getBatchStatus().running) return;
+        if (busy()) return;
         waitingForIdle?.();
         waitingForIdle = null;
         drain();

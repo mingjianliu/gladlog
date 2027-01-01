@@ -1,0 +1,75 @@
+# What the renderer keeps, and what computing it can read (lazyTableReaders.ts).
+# `given`: an object handed in, or what a function handed in returned.
+# site	kind	reads	why it does not wait	the test that shows it
+analysisData.ts#attempt	module let	hero+talents+names	the wait itself: a promise of nothing	test/lazyTablesFailed.test.tsx › 一直没加载完:30 秒算失败
+analysisData.ts#failed	module let	hero+talents+names	the state itself	test/lazyTablesFailed.test.tsx › 一直没加载完:30 秒算失败
+analysisData.ts#listeners	module Set	hero+talents+names	listeners of the state	test/lazyTablesFailed.test.tsx › 一直没加载完:30 秒算失败
+batch/autoAnalyze.ts#pendingLabels	module Map	given+hero+talents+names	match id -> its list label, off the stored meta	test/autoAnalyze.test.ts › 开关开 + live → 入队且 startBatch 收到该 id
+batch/autoAnalyze.ts#waitingForIdle	module let	hero+talents+names	an unsubscribe handle	test/autoAnalyze.test.ts › 批量运行中 → 挂起
+batch/batchAnalysis.ts#batchId	module let	hero+talents+names	identifier issued by main for cancellation	test/batchAnalysis.test.ts › 代号还没拿到就取消
+batch/batchAnalysis.ts#subscribers	module Set
+matchDocLoader.ts#isolatedOpen	module let
+openTrace.ts#active	module let
+openTrace.ts#rendering	module let	given	which source is being timed	test/openTrace.test.ts › 1c #4 给定来源的计时只进那个来源的打开
+openTrace.ts#shown	module let	given	which source is being timed	test/openTrace.test.ts › 1b #2 离开正在打开的回合就作废
+report/coach/coachMarks.tsx#dismissedUnsaved	module Set
+report/components/EventsPanel.tsx#EventsPanel.allRows	useMemo	names
+report/components/GcdSwimlane.tsx#GcdSwimlane.castsByUnit	useMemo	names
+report/components/MatchReport.tsx#MatchReport.auraUptime	useMemo	talents+names
+report/components/MatchReport.tsx#MatchReport.castControl	useMemo	talents+names
+report/components/MatchReport.tsx#MatchReport.ccBreakDash	useMemo	talents+names
+report/components/MatchReport.tsx#MatchReport.ccChainDash	useMemo	talents+names
+report/components/MatchReport.tsx#MatchReport.deathRecaps	useMemo	talents+names
+report/components/MatchReport.tsx#MatchReport.dispelDash	useMemo	talents+names
+report/components/MatchReport.tsx#MatchReport.dispelFull	useMemo	talents+names
+report/components/MatchReport.tsx#MatchReport.kickFull	useMemo	talents+names
+report/components/MatchReport.tsx#MatchReport.kickRows	useMemo	talents+names
+report/components/MatchReport.tsx#MatchReport.ledger	useMemo	talents+names
+report/components/MatchReport.tsx#MatchReport.matchArc	useMemo	talents+names
+report/components/MatchReport.tsx#MatchReport.mistakesAll	useMemo	talents+names
+report/components/MatchReport.tsx#MatchReport.pressure	useMemo	talents+names
+report/components/MatchReport.tsx#MatchReport.rich	useMemo	names
+report/components/MatchReport.tsx#MatchReport.statsRows	useMemo	talents+names
+report/components/MatchReport.tsx#MatchReport.uncoveredHighlights	useMemo	talents+names
+report/components/MatchReport.tsx#MatchReport.vulnBands	useMemo	talents+names
+report/components/Meters.tsx#Meters.expandedData	useMemo	names
+report/components/ProComparisonVerified.tsx#ProComparisonVerified.input	useMemo	hero+talents+names
+report/components/ProComparisonVerified.tsx#ProComparisonVerified.rich	useMemo	names
+report/components/ReplayView.tsx#ReplayView.burstAuras	useMemo	talents+names
+report/components/ReplayView.tsx#ReplayView.castBarsByUnit	useMemo	names
+report/components/ReplayView.tsx#ReplayView.castsByUnit	useMemo	names
+report/components/ReplayView.tsx#ReplayView.ccSpans	useMemo	talents+names
+report/components/ReplayView.tsx#ReplayView.vulnBands	useMemo	talents+names
+report/components/RoundRiskPanel.tsx#series	module WeakMap
+report/components/StructuredAnalysisPanel.tsx#StructuredAnalysisPanel.keyMoments	useMemo	talents+names
+report/components/StructuredAnalysisPanel.tsx#StructuredAnalysisPanel.rich	useMemo	names
+report/components/VideoTab.tsx#VideoTab.moments	useMemo	talents+names
+report/components/useIconDataUrl.ts#iconMemo	module Map
+report/derive/flowSeries.ts#absorbsByVictimMemo	module WeakMap
+report/derive/idMemo.ts#cache	module Map	given	stores nothing before every table is in	test/idMemo.test.ts › 分析数据没加载好时什么都不留
+report/derive/idMemo.ts#identities	module WeakMap
+report/derive/inlineRich.tsx#bucketCache	module let	given	keyed by the name index, null before the names are in	test/lazyTableReaders.proofs.test.ts › 行内富文本:名字表没到时不建索引
+report/derive/legacySource.ts#cache	module Map
+report/derive/mistakes.ts#localized	module WeakMap
+report/derive/offThread/offThreadDerive.ts#inflightInput	module WeakMap
+report/derive/offThread/offThreadDerive.ts#inflightMistakes	module WeakMap
+report/derive/offThread/offThreadDerive.ts#inputSettled	module WeakMap
+report/derive/offThread/offThreadDerive.ts#nextId	module let
+report/derive/offThread/offThreadDerive.ts#nextRawVersion	module let
+report/derive/offThread/offThreadDerive.ts#nextToken	module let
+report/derive/offThread/offThreadDerive.ts#pending	module Map	given	replies of the worker, which awaits every table itself	test/lazyTableReaders.proofs.test.ts › 派生 worker:三张表没到齐不作答
+report/derive/offThread/offThreadDerive.ts#refs	module WeakMap
+report/derive/offThread/offThreadDerive.ts#sentRaw	module WeakMap	given	raw log rows already sent	test/rawStreamsCache.test.ts › late raw results stay with the exact revision
+report/derive/offThread/offThreadDerive.ts#tokens	module Map
+report/derive/offThread/offThreadDerive.ts#watchdog	module let
+report/derive/offThread/offThreadDerive.ts#worker	module let	given	the worker	test/offThreadDerive.test.tsx › 没有 worker:prepare* 返回 null
+report/derive/offThread/useAnalysisInput.ts#useAnalysisInput.plan	useMemo	hero+talents+names	off until `enabled`, a required argument and a dep: useAnalysisData()	test/lazyTablesPage.test.tsx › 视频页:缓存的 AI 结论在到齐后出现
+report/derive/rawStreamsCache.ts#cache	module Map	given	raw log rows	test/rawStreamsCache.test.ts › late raw results stay with the exact revision
+report/derive/rawStreamsCache.ts#inFlight	module Map
+report/derive/rawStreamsCache.ts#listeners	module Map
+report/derive/rawStreamsCache.ts#openReads	module WeakMap	given	raw log rows	test/rawStreamsCache.test.ts › late raw results stay with the exact revision
+report/derive/sourceMemo.ts#cache	module Map	given	stores nothing before every table is in	test/sourceMemo.test.ts › 分析数据表没载完之前什么都不存
+report/derive/sourceMemo.ts#dataReady	module let
+report/derive/sourceMemo.ts#evictedInFill	module let	given	which sources lost their entry in a fill	test/sourceMemo.test.ts › 填到一半条目被淘汰
+report/derive/sourceMemo.ts#onUse	module let
+report/derive/sourceMemo.ts#unkept	module let	given	which keys were not kept in a fill	test/sourceMemo.test.ts › 数据表在填到一半时才就绪

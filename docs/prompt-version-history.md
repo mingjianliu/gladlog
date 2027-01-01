@@ -10243,3 +10243,7 @@ v759（2026-12-31）己方护盾落在被心灵控制的敌人身上时，时间
 v760 (2027-01-01) updates the `missed-cleanse` field guide and timeline. A dispel opportunity requires three continuous seconds with the same removal ready, its caster free to act and the target within reach. For a late dispel, `facts.latencyS` starts at the beginning of the earliest qualifying interval. The player who could act first may differ from the player who dispelled.
 
 v760（2027-01-01）更新 `missed-cleanse` 字段说明和时间线。判定驱散机会时，同一个驱散技能须连续三秒处于就绪状态，施法者在这段时间内能施法且够得着目标。迟驱的 `facts.latencyS` 从最早符合条件的区间起点算起。最早能驱散的人与实际驱散者可能不同。
+
+v761 (2027-01-01) excludes Mass Dispel when deciding whether an ordinary cleanse was missed or late. The `missed-cleanse` legend distinguishes refused Mass Dispel presses in `facts.reservedDispelAttempted` from ordinary removal attempts in `facts.attempted`.
+
+v761（2027-01-01）判断普通驱散是否漏驱或迟驱时，不再把群体驱散算作可用技能。`missed-cleanse` 图例说明，被拒的群体驱散按键单列在 `facts.reservedDispelAttempted`，普通驱散尝试仍记在 `facts.attempted`。

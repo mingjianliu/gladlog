@@ -17,7 +17,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SentPayload } from "../../test/support/sentPayload";
 import { stopAllAiActivity } from "./ai";
 import { listAiDebug } from "./aiDebugLog";
+import { __letStrangersAsk } from "./aiQuit";
 import { createAnalysisService } from "./analysis";
+import { createBatchOwnership } from "./batchOwnership";
 import { createCoachChatService } from "./coachChat";
 import { createCompareService } from "./compare";
 import { createLearningService } from "./learning";
@@ -37,6 +39,9 @@ import {
 } from "./localAiBackends";
 import { killProcessTree } from "./processTree";
 import { createQuitLifecycleHandler } from "./quitLifecycle";
+
+// the CLI runner is called directly, on nobody's behalf
+__letStrangersAsk(true);
 
 // 取消一轮本地 CLI 分析:没看到它结束之前,这一场不能悄悄再起一轮;等满时限
 // 就告诉用户没能确认,由用户决定(第 5 单第 4、5 轮复审)。真的分析服务 + 真的
@@ -139,7 +144,9 @@ const input = (over = {}) => ({
 function setup(o: { aiSelfReview?: boolean } = {}) {
   const emitted: Array<{ ch: string; p: SentPayload }> = [];
   const matchesDir = mkdtempSync(join(tmpdir(), "gl-clistop-"));
+  const ownership = createBatchOwnership();
   const s = createAnalysisService({
+    ownership,
     getSettings: () => ({
       anthropicApiKey: null,
       wowDirectory: null,
@@ -151,7 +158,8 @@ function setup(o: { aiSelfReview?: boolean } = {}) {
     emit: (ch, p) =>
       emitted.push({ ch: ch.split(":").pop()!, p: p as SentPayload }),
   });
-  return { s, emitted, matchesDir, sent: () => emitted.map((e) => e.ch) };
+  const sent = () => emitted.map((e) => e.ch);
+  return { s, ownership, emitted, matchesDir, sent };
 }
 
 beforeEach(() => {
@@ -494,7 +502,8 @@ describe("退出", () => {
 
 describe("取消一轮 CLI 分析", () => {
   it("进程没了之前:仍算在跑,手动和批量都起不来,不说已取消;没了之后才行", async () => {
-    const { s, sent } = setup();
+    const { s, ownership, sent } = setup();
+    ownership.begin(["m1"]);
     const batch = s.run(input(), {} as never);
     await nth(0);
     let settled = false;
@@ -1709,6 +1718,108 @@ describe("答好了、留下了工作进程:每一种会存结果的功能", () 
     );
     await over;
     expect(JSON.parse(saved()).result.droppedReason).toBe("CLAIM_CHECK_FAILED");
+  });
+
+  describe("对比的取消(批量用)", () => {
+    const service = () => {
+      const dir = mkdtempSync(join(tmpdir(), "gl-left-"));
+      const ownership = createBatchOwnership();
+      ownership.begin(["m1"]);
+      const s = createCompareService({
+        ownership,
+        ...deps(dir),
+        loadCorpus: () =>
+          ({
+            metricRevisions: METRIC_REVISIONS,
+            wowPatchVersion: "12.1.0.68629",
+            buildGroups: {},
+            cells: [cell],
+          }) as never,
+        gameBuild: () => "12.1.0.68629",
+      });
+      const ask = (batch?: { id: number; again: boolean }) =>
+        s.run(
+          {
+            matchId: "m1",
+            healerMetrics: { offensiveIndex: 0.31 },
+            spec: "Discipline Priest",
+            talents: [],
+            bracket: "3v3",
+            archetype: "hybrid",
+            wowBuild: "12.1.0.68629",
+          },
+          batch,
+        );
+      return { s, ask, ownership, file: join(dir, "m1/compare.json") };
+    };
+    const batch = { id: 1, again: false };
+
+    it("杀掉进程;没了之前仍算在跑,批量再来的等着;没了之后才起", async () => {
+      const { s, ask, ownership, file } = service();
+      const run = ask(batch);
+      const child = await nth(0);
+      let over = false;
+      const cancel = s.cancel("m1", true).then(() => (over = true));
+      expect(child.kills).toBe(1);
+      await tick();
+      expect(over).toBe(false);
+      expect((await s.getState("m1")).phase).toBe("running");
+      const again = ask({ ...batch, id: ownership.begin(["m1"]) });
+      await tick();
+      expect(started).toHaveLength(1);
+      child.reply("You hit {{offensiveIndex}}. LATE."); // it had answered
+      await cancel;
+      expect(await run).toBe("stopped");
+      expect(existsSync(file)).toBe(false);
+
+      (await nth(1)).reply("You hit {{offensiveIndex}}. SAVED.");
+      expect(await again).toBe("saved");
+      expect(readFileSync(file, "utf8")).toContain("SAVED");
+    });
+
+    it("杀不掉的:等满时限就放开;进程可能还在,批量不起,用户点的照起", async () => {
+      vi.useFakeTimers();
+      const { s, ask, ownership } = service();
+      const run = ask(batch);
+      await nth(0);
+      const cancel = s.cancel("m1", true);
+      await waitOut();
+      await cancel;
+      expect(await run).toBe("stopped");
+      const next = { ...batch, id: ownership.begin(["m1"]) };
+      expect(await ask(next)).toBe("unsaved");
+      expect(started).toHaveLength(1);
+      const mine = ask();
+      await waitOut();
+      expect(started).toHaveLength(2);
+      started[1]!.reply("You hit {{offensiveIndex}}.");
+      expect(await mine).toBe("saved");
+      started[0]!.gone();
+      await waitOut(0);
+    });
+
+    it("用户重新对比顶掉在跑的:等它的进程没了才起自己的", async () => {
+      const { ask } = service();
+      const first = ask(batch);
+      const old = await nth(0);
+      const mine = ask();
+      await tick();
+      expect(old.kills).toBe(1);
+      expect(started).toHaveLength(1);
+      old.gone();
+      (await nth(1)).reply("You hit {{offensiveIndex}}.");
+      expect(await mine).toBe("saved");
+      expect(await first).toBe("saved"); // the batch waited for it
+      expect(started).toHaveLength(2);
+    });
+
+    it("已经在退出:不发起,不存,也不说做好了", async () => {
+      const { ask, file } = service();
+      await stopAllAiActivity();
+      expect(await ask(batch)).toBe("unsaved");
+      expect(started).toHaveLength(0);
+      expect(existsSync(file)).toBe(false);
+    });
   });
 
   it.each([

@@ -62,7 +62,8 @@ import {
 import { API_MAX_TOKENS } from "./aiBudgets";
 import { recordAiDebug } from "./aiDebugLog";
 import { aiErrorDetail, publicAiError } from "./aiErrors";
-import { aiQuitting } from "./aiQuit";
+import { byClick, mayAsk, withPermit } from "./aiQuit";
+import { type BatchOwnership, createBatchOwnership } from "./batchOwnership";
 import { createLearningLedger } from "./learningLedger";
 import { asAiJob } from "./localAiBackends";
 import type { RoundOfLobby } from "./matchStore";
@@ -94,7 +95,9 @@ export function createLearningService(deps: {
   learningDir: string;
   roundLobbies?: () => Map<string, RoundOfLobby>;
   emit: (channel: string, payload: unknown) => void;
+  ownership?: Pick<BatchOwnership, "unasked">;
 }) {
+  const ownership = deps.ownership ?? createBatchOwnership();
   const emit = quietEmit(deps.emit);
   const ledger = createLearningLedger(deps.learningDir);
   const rulesPath = join(deps.learningDir, "rules.json");
@@ -192,7 +195,7 @@ export function createLearningService(deps: {
     const due = prev
       ? matches.length - prev.ledgerMatches >= CONSOLIDATE_EVERY_MATCHES
       : matches.length >= PATTERN_MIN_HITS && existsSync(backfillMarker);
-    if (due) void consolidate();
+    if (due && mayAsk()) void consolidate();
   };
 
   /** Distillation examples: pull explanation texts for that category out of
@@ -382,9 +385,9 @@ export function createLearningService(deps: {
           lang,
         );
         distillError = { message, ...(resetAt ? { resetAt } : {}) };
-        // Refused or cut off by the quit: stored, it would be put off by
+        // Refused or cut off, by the quit or a cancelled batch: stored, it would be put off by
         // CONSOLIDATE_EVERY_MATCHES matches; the next one recorded asks again.
-        if (aiQuitting()) return;
+        if (!mayAsk()) return;
       }
 
       writeRulesDoc({
@@ -574,7 +577,8 @@ export function createLearningService(deps: {
       scanned: backfill.scanned,
       total: backfill.total,
     });
-    maybeAutoConsolidate(); // backfill finished → first consolidation
+    // backfill finished → first consolidation
+    withPermit(ownership.unasked(), maybeAutoConsolidate);
   }
 
   let pendingRefresh = false;
@@ -629,7 +633,8 @@ export function createLearningService(deps: {
         /* best-effort */
       }
     },
-    consolidate,
+    /** The user's click. */
+    consolidate: byClick("learning again", consolidate),
     async getRules(): Promise<RulesDoc | null> {
       const stored = readRulesDoc();
       if (!stored) return null;

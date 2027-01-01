@@ -1,7 +1,9 @@
-import { ensureAnalysisData, type RawStreams } from "@gladlog/analysis";
+import type { RawStreams } from "@gladlog/analysis";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
+import { EXPORT_NO_DATA } from "../../../../shared/exportPage";
 import type { Language, MessageKey } from "../../../../shared/i18n";
+import { AnalysisDataError, loadAnalysisData } from "../../analysisData";
 import { bridge } from "../../bridge";
 import { useT } from "../../i18n/LangProvider";
 import {
@@ -58,6 +60,7 @@ import { rangeDurationS, type TimeRange } from "../derive/timeRange";
 import type { ReportSource } from "../derive/types";
 import { deriveUncoveredHighlights } from "../derive/uncoveredHighlights";
 import { deriveVulnBands } from "../derive/vulnWindows";
+import { AnalysisDataNotice, ReloadWindowButton } from "./AnalysisDataNotice";
 import { BurstLedgerCard } from "./BurstLedgerCard";
 import { CoachChatCard } from "./CoachChatCard";
 import { DeathRecapCard } from "./DeathRecapCard";
@@ -86,6 +89,7 @@ import { Timeline } from "./Timeline";
 import { TimeRangeBar } from "./TimeRangeBar";
 import { UncoveredHighlightsCard } from "./UncoveredHighlightsCard";
 import { TeamSideContext } from "./UnitName";
+import { useAnalysisDataEpoch } from "./useAnalysisData";
 import { VerdictLine } from "./VerdictLine";
 import { VideoTab } from "./VideoTab";
 import { WindowAnalysisCard, type WindowCardState } from "./WindowAnalysisCard";
@@ -216,6 +220,10 @@ export function MatchReport({
   // namesVersion: the derives below that print log spell names re-run when
   // the English name table (en) lands after first paint
   const { lang, t, namesVersion } = useT();
+  // the same for the analysis tables, which the report does not wait for:
+  // every derive below that asks the analysis layer runs once more when they
+  // land after the first render (useAnalysisData.ts)
+  const dataEpoch = useAnalysisDataEpoch();
   // T93 open-path stage marks (no-ops unless the app shell started a trace).
   openReportRender(source);
   // Staged fill (T93). `level` is how many FILL_STEPS have run for this
@@ -485,7 +493,7 @@ export function MatchReport({
           )
         : undefined,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [source, timeRange, L4, lang, namesVersion],
+    [source, timeRange, L4, lang, namesVersion, dataEpoch],
   );
   // Step 1, with the curve: the kill-window list sits between the curve and
   // the leaderboard and its height (0-108 px) is not known before this runs,
@@ -495,7 +503,8 @@ export function MatchReport({
       L1
         ? openTimed("derive:deriveVulnBands", () => deriveVulnBands(source))
         : undefined,
-    [source, L1],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [source, L1, dataEpoch],
   );
   const pressure = useMemo(
     () =>
@@ -504,7 +513,8 @@ export function MatchReport({
             derivePressureLanes(source, lang),
           )
         : undefined,
-    [source, L2, lang],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [source, L2, lang, dataEpoch],
   );
   const dampening = useMemo(
     () =>
@@ -520,7 +530,8 @@ export function MatchReport({
       L2
         ? openTimed("derive:deriveBurstLedger", () => deriveBurstLedger(source))
         : undefined,
-    [source, L2],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [source, L2, dataEpoch],
   );
   // Death recaps are derived once per match: the auto-open effect below and
   // every death-mark click read the same list instead of re-running the
@@ -535,7 +546,7 @@ export function MatchReport({
     // rawStreams: the recaps read the refused presses off them
     // (`couldGive`) and are derived again when they land
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [source, L2, lang, namesVersion, rawStreams],
+    [source, L2, lang, namesVersion, rawStreams, dataEpoch],
   );
   // Compute the whole-match basis first (KPI chips always use it); when
   // timeRange is empty the windowed version just reuses that reference instead
@@ -545,7 +556,8 @@ export function MatchReport({
       L1
         ? openTimed("derive:deriveKickDash", () => deriveKickDash(source))
         : undefined,
-    [source, L1],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [source, L1, dataEpoch],
   );
   const kickRows = useMemo(
     () =>
@@ -556,7 +568,8 @@ export function MatchReport({
               deriveKickDash(source, timeRange),
             )
           : kickFull,
-    [source, timeRange, kickFull, L1],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [source, timeRange, kickFull, L1, dataEpoch],
   );
   const castControl = useMemo(
     () =>
@@ -565,7 +578,8 @@ export function MatchReport({
             deriveCastControl(source, rawStreams, timeRange),
           )
         : undefined,
-    [source, rawStreams, timeRange, L1],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [source, rawStreams, timeRange, L1, dataEpoch],
   );
   const ccChainDash = useMemo(
     () =>
@@ -574,7 +588,8 @@ export function MatchReport({
             deriveCCChainDash(source, timeRange),
           )
         : undefined,
-    [source, timeRange, L1],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [source, timeRange, L1, dataEpoch],
   );
   const dispelFull = useMemo(
     () =>
@@ -584,7 +599,7 @@ export function MatchReport({
           )
         : undefined,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [source, L2, lang, namesVersion],
+    [source, L2, lang, namesVersion, dataEpoch],
   );
   // Hero line facts (UI review #1): finisher = the death that decided the
   // round (`finishDeath`: the deciding death, R161 / T521, else the
@@ -616,7 +631,7 @@ export function MatchReport({
             )
           : dispelFull,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [source, timeRange, dispelFull, L2, lang, namesVersion],
+    [source, timeRange, dispelFull, L2, lang, namesVersion, dataEpoch],
   );
   // CC-break stats (2026-08-02): the "break" tab of the engagement panel
   const ccBreakDash = useMemo(
@@ -627,7 +642,7 @@ export function MatchReport({
           )
         : undefined,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [source, timeRange, L1, lang, namesVersion],
+    [source, timeRange, L1, lang, namesVersion, dataEpoch],
   );
   const auraUptime = useMemo(
     () =>
@@ -636,7 +651,8 @@ export function MatchReport({
             deriveAuraUptime(source, timeRange),
           )
         : undefined,
-    [source, timeRange, L1],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [source, timeRange, L1, dataEpoch],
   );
   // Match-arc header row (#10 T4): whole-match basis, not linked to the time
   // window (same whole-match derive convention as the mistake list — the header
@@ -647,7 +663,8 @@ export function MatchReport({
       L1
         ? openTimed("derive:deriveMatchArc", () => deriveMatchArc(source))
         : undefined,
-    [source, L1],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [source, L1, dataEpoch],
   );
   // Hero 转折: the latest phase that has a turning point (mid beats early —
   // first death / burst resolved over first defensive CD). See lastDeath above.
@@ -667,7 +684,8 @@ export function MatchReport({
             deriveMistakes(source, undefined, lang, mistakeRaw),
           )
         : undefined,
-    [source, L3, lang, mistakeRaw],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [source, L3, lang, mistakeRaw, dataEpoch],
   );
   const recorderKnown = useMemo(
     () => resolveRecorder(toLegacySafe(source)) !== undefined,
@@ -728,7 +746,8 @@ export function MatchReport({
             lang,
           )
         : [],
-    [source, uncoveredAnchors, view, mistakesAll, lang],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [source, uncoveredAnchors, view, mistakesAll, lang, dataEpoch],
   );
   const [recap, setRecap] = useState<DeathRecap | null>(null);
   // P1-3: on entering a report / switching matches, expand the most recent death
@@ -911,12 +930,11 @@ export function MatchReport({
     setAiFallback(false);
   }, [resolvedMatchId]);
 
-  // The click flow already awaits ensureAnalysisData() (see runWindowAi), so by
-  // the time results render the name index is guaranteed ready — no need for
-  // StructuredAnalysisPanel's dataReady gate here.
+  // The name index is null until the tables are in (plain text meanwhile).
   const rich = useMemo(
     () => openTimed("derive:makeRichText", () => makeRichText(source, lang)),
-    [source, lang],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [source, lang, dataEpoch],
   );
 
   const runWindowAi = async (range: TimeRange, opts?: { force?: boolean }) => {
@@ -943,7 +961,13 @@ export function MatchReport({
       langRef.current === requestLang;
     setWinAi({ range, lang: requestLang, state: { phase: "loading" } });
     // Pack-building precondition: prompt spell names must never degrade
-    await ensureAnalysisData();
+    try {
+      await loadAnalysisData();
+    } catch {
+      if (isCurrent())
+        setWinAi({ range, lang: requestLang, state: { phase: "no-data" } });
+      return;
+    }
     // Window changed/cleared: drop it, don't resurrect the collapsed card
     if (!isCurrent()) return;
     const req = buildWindowAnalysisRequest(
@@ -1005,6 +1029,45 @@ export function MatchReport({
           lang: requestLang,
           state: { phase: "error" },
         }); // no bridge / exception: same retryable treatment
+    }
+  };
+
+  // What leaves the page for good — the clipboard, a picture — is read from
+  // all the tables or not at all: the page heals when they land, a copy does
+  // not.
+  const [exportFailed, setExportFailed] = useState<
+    "report.data.notCopied" | "report.data.notExported" | null
+  >(null);
+  const copyMarkdown = async () => {
+    setExportFailed(null);
+    try {
+      await loadAnalysisData();
+    } catch {
+      setExportFailed("report.data.notCopied");
+      return;
+    }
+    await navigator.clipboard.writeText(
+      buildReportMarkdown(source, timeRange, lang),
+    );
+  };
+  const exportImage = async () => {
+    setExportFailed(null);
+    try {
+      await loadAnalysisData();
+      await bridge().matches.exportImage({
+        matchId: resolvedMatchId,
+        roundSeq:
+          source.kind === "shuffleRound" ? source.sequenceNumber : null,
+        range: timeRange,
+      });
+    } catch (e) {
+      // this page's tables, or those of the page the picture is taken of
+      if (
+        e instanceof AnalysisDataError ||
+        String(e).includes(EXPORT_NO_DATA)
+      )
+        setExportFailed("report.data.notExported");
+      /* otherwise: fixture/test bed has no bridge → stay silent */
     }
   };
 
@@ -1118,6 +1181,7 @@ export function MatchReport({
         data-fill={level >= FILL_DONE ? "done" : String(level)}
         aria-busy={level < FILL_DONE || undefined}
       >
+        <AnalysisDataNotice />
         {/* Header row: view tabs on the left (user feedback), result + meta on
           the right */}
         <div
@@ -1235,29 +1299,13 @@ export function MatchReport({
                         key: "md",
                         label: t("report.match.copyMd"),
                         title: t("report.match.copyMdTitle"),
-                        onClick: () =>
-                          void navigator.clipboard.writeText(
-                            buildReportMarkdown(source, timeRange, lang),
-                          ),
+                        onClick: () => void copyMarkdown(),
                       },
                       {
                         key: "img",
                         label: t("report.match.exportImg"),
                         title: t("report.match.exportImgTitle"),
-                        onClick: () => {
-                          try {
-                            void bridge().matches.exportImage({
-                              matchId: resolvedMatchId,
-                              roundSeq:
-                                source.kind === "shuffleRound"
-                                  ? source.sequenceNumber
-                                  : null,
-                              range: timeRange,
-                            });
-                          } catch {
-                            /* fixture/test bed has no bridge → stay silent */
-                          }
-                        },
+                        onClick: () => void exportImage(),
                       },
                       {
                         key: "bug",
@@ -1272,6 +1320,16 @@ export function MatchReport({
                     ]}
                   />
                 </div>
+                {exportFailed && (
+                  <div
+                    className="rpt-data-notice"
+                    role="alert"
+                    data-testid="export-failed"
+                  >
+                    <p>{t(exportFailed)}</p>
+                    <ReloadWindowButton />
+                  </div>
+                )}
                 {winAi && (
                   <WindowAnalysisCard
                     state={winAi.state}

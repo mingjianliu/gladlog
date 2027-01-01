@@ -53,10 +53,21 @@ d("real logs → prompts → every hardFailure gate", () => {
   // in the public fixtures; promptCarriers tests its renderer directly.
   const parsed = new Map<string, number>();
   const checked = new Map<string, number>();
+  const menuChecks = [
+    "checkKickEatenCancelsCoverCastStopped",
+    "checkCdHoardedOwnerFree",
+    "checkCdHoardedAttemptInWindow",
+    "checkKickEatenKickSilence",
+    "checkStayedInForcedMove",
+    "checkCdWasteReadScope",
+  ];
+  // No priority or backlash menu items in these logs. Production fixtures
+  // in menuProducerKeys and menuEvidence exercise the three other readers.
   afterAll(() => {
     // Waited-out and outRangeable=yes do not occur in these public logs.
     // menuCarriers exercises both with real producer functions.
     for (const gate of [
+      ...menuChecks,
       "checkKickEatenRefusedForAnotherReason",
       "checkKickEatenOwnCdInsideLockout",
       "checkKickEatenLowInsideLockout",
@@ -108,7 +119,9 @@ d("real logs → prompts → every hardFailure gate", () => {
         ) as IndexEntry[];
         expect(entries.length).toBeGreaterThan(0);
         // every round of every file: the parser's own rounds, in order
-        const rounds = logs.flatMap((l) => expectedCorpusRounds(l, ownerFilter));
+        const rounds = logs.flatMap((l) =>
+          expectedCorpusRounds(l, ownerFilter),
+        );
         expect(entries.map((e) => e.matchId)).toEqual(rounds.map((r) => r.id));
         const failures: string[] = [];
         let menuRows = 0;
@@ -136,6 +149,16 @@ d("real logs → prompts → every hardFailure gate", () => {
           const { hardFailures, carrierCounts } = checkMatch(e, text, manifest);
           // No missed-sync window in the reference logs lacks a complete
           // timeline join. A rename or dropped row must not lower coverage.
+          for (const gate of [
+            ...menuChecks,
+            "checkKickPriorityRefConsistency",
+            "checkBacklashRefConsistency",
+            "checkBacklashDispelWasPressed",
+          ]) {
+            const observed = carrierCounts[gate];
+            expect(observed?.unjudged, gate).toEqual({});
+            expect(observed?.checkedRows, gate).toBe(observed?.parsed);
+          }
           const locks = carrierCounts.checkSyncWindowLockLength;
           expect(locks?.unjudged).toEqual({});
           expect(locks?.checkedRows).toBe(locks?.parsed);

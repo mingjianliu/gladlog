@@ -34,3 +34,12 @@ describe("isNoPlayerPressRow (pipeline T12)", () => {
     expect(isNoPlayerPressRow(rejuv, [rejuv])).toBe(false);
   });
 });
+
+it.each(["132764", "219199"])("凶暴野兽召唤 %s 不计作按键", (id) => {
+  const summon = row(id, 1000);
+  expect(isAutomaticCastRow(summon)).toBe(true);
+  expect(isNoPlayerPressRow(summon, [summon])).toBe(true);
+  for (const spellId of ["34026", "259489", "217200"]) {
+    expect(isAutomaticCastRow({ spellId })).toBe(false);
+  }
+});
