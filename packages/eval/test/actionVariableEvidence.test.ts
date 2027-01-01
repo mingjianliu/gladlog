@@ -804,3 +804,25 @@ it("does not authorize a charge or override ambiguous self-cast batches", () => 
     { compressed: true },
   ]) expect(cocoonBatch(opts), JSON.stringify(opts)).toBeUndefined();
 });
+
+it("没有独立回执的瞄准射击只撤回急速射击的冷却否定", () => {
+  function query(at: number, talent = true, failed = false) {
+    const press = cast("257044", 5000) as ISpellEvent;
+    const aimed = cast("19434", at);
+    if (failed) aimed.logLine.event = LogEvent.SPELL_CAST_FAILED;
+    const u = makeUnit(actor, {
+      spec: CombatUnitSpec.Hunter_Marksmanship, class: CombatUnitClass.Hunter,
+      info: { talents: [{ id1: 103979, id2: 128401, count: 1 },
+        ...(talent ? [{ id1: 104130, id2: 128717, count: 1 }] : [])], pvpTalents: [] },
+      spellCastEvents: [press, aimed],
+    });
+    const combat = { startTime: start, endTime: start + 60000, units: { [actor]: u },
+      rawLines: [], startInfo: {} } as unknown as AtomicArenaCombat;
+    return buildVariableProbe(combat, u)("257044", start + 9500, press, reading("257044", 5000), start);
+  }
+  expect(query(9500)?.state).toBe("restricted");
+  expect(query(4000)?.state).toBe("restricted");
+  expect(query(8000, true, true)?.state).toBe("restricted");
+  expect(query(8000)).toBeUndefined();
+  expect(query(8000, false)?.state).toBe("restricted");
+});

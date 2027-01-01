@@ -39,6 +39,9 @@ import { directCastRows, selectedInstantRules } from "../actionWindows/actionTim
 import { invocationAuras,invocationChildren } from "../actionWindows/actionTriggered";
 import { allyButtons, openingAuras, rateAuras, rateCarriers, selfButtons, tolerances } from "../actionWindows/actionVariable";
 import { eruptionDiscountAuras, regrowthManaRules } from "../actionWindows/stepPower";
+import { armamentOpportunityIds } from "../actionWindows/armamentOpportunities";
+import { temporaryChargeTalents } from "../actionWindows/temporaryCharge";
+import { temporaryChargeIds } from "../actionWindows/temporaryCharge";
 import {
   ANTI_MAGIC_SHELL_ANSWER_IDS,
   BURST_LEAD_CD_EXCLUDED_IDS,
@@ -2648,4 +2651,7 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   t("HAND_UNPARRYABLE_SPELL_IDS", "data/spellParry.ts", "mixed", () =>
     set(HAND_UNPARRYABLE_SPELL_IDS),
   ),
+  t("temporaryCharge", "actionWindows/temporaryCharge.ts", "mixed", temporaryChargeIds),
+  t("temporaryChargeTalents", "actionWindows/temporaryCharge.ts", "mixed", temporaryChargeTalents),
+  t("armamentOpportunities", "actionWindows/armamentOpportunities.ts", "mixed", armamentOpportunityIds),
 ];
