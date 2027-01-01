@@ -278,6 +278,23 @@ describe("T679 漏驱散窗口里的逆转魔法(R242)", () => {
     ).toBe("Reverse Magic");
   });
 
+  // Mass Dispel is expected of nobody (user ruling 34); Reverse Magic is
+  it("暗牧的群体驱散好着、恶魔猎手的逆转魔法也好着:只算恶魔猎手", () => {
+    const shadow = makeUnit("h1", {
+      spec: CombatUnitSpec.Priest_Shadow,
+      advancedActions: priest.advancedActions,
+      // Mass Dispel picked
+      info: { talents: [{ id1: 109890, id2: 136157, count: 1 }] },
+    });
+    expect(canDefensiveCleanse(shadow, "Magic")).toBe(true);
+    expect(windows([mate(true), shadow])).toEqual([]);
+    const w = windows([mate(true), shadow, demonHunter({ x: 5 })]);
+    expect(w).toHaveLength(1);
+    expect(w[0].actionableRemovals?.map((r) => r.spellId)).toEqual([
+      REVERSE_MAGIC_SPELL_ID,
+    ]);
+  });
+
   it("他缺位置、够不够得着不知道:不说他不能驱", () => {
     const dh = demonHunter({});
     const w = windows([mate(true), priest, dh]);
