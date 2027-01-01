@@ -5,6 +5,7 @@ import { deathblow, possibleDeathblow } from "./deathblow";
 import { empyrealBlaze, remainingBlaze } from "./empyrealBlaze";
 import { evasiveAction, possibleEvasiveAction } from "./evasiveAction";
 import { garroteWaiver, possibleGarroteWaiver } from "./garroteWaiver";
+import { grantWait, recentRemoval } from "./grantTiming";
 import { shotInTheDark } from "./shotInTheDark";
 import { voidstep } from "./voidstep";
 
@@ -23,7 +24,7 @@ export const temporaryChargeTalents = () => [...grants.map(g => g.talent), death
 export const hasTemporaryCharge = (id: string) => grants.some(g => g.button === id);
 
 // A possible waiver on the previous spend and a new opportunity now
-// both defeat fixed-recharge. Neither proves a permanent extra charge.
+// can defeat fixed-recharge. Check independent waits separately.
 // Read a historical edge by line and the query by strict millisecond.
 export function temporaryCharge(
   unit: ICombatUnit, id: string, past: ISpellEvent | undefined, ms: number, since?: number,
@@ -43,14 +44,19 @@ export function temporaryCharge(
   function possible(at: number, line?: number) {
     const last = rows.filter(a => a.timestamp < at || (a.timestamp === at &&
       (line == null || a.logLine.lineIndex == null || a.logLine.lineIndex < line))).at(-1);
+    if ((grant === shotInTheDark || grant === voidstep) && recentRemoval(at, last)) return last;
     if (!last || last.logLine.event === LogEvent.SPELL_AURA_REMOVED ||
         (duration && at - last.timestamp >= duration * 1000)) return;
     return last;
   }
   const evidence = grant === evasiveAction ? possibleEvasiveAction(rows, ms, duration) :
-    grant === garroteWaiver ? possibleGarroteWaiver(unit, past) :
-    grant === deathblow ? possibleDeathblow(unit, past.timestamp, ms) : possible(ms) ?? possible(past.timestamp, past.logLine.lineIndex);
+    grant === garroteWaiver ? possibleGarroteWaiver(unit, past, ms) :
+    grant === deathblow ? possibleDeathblow(unit, past.timestamp, ms, since) : possible(ms) ?? possible(past.timestamp, past.logLine.lineIndex);
   if (!evidence) return;
+  if (grant === shotInTheDark || grant === voidstep) {
+    const wait = grantWait(unit, past, ms, since, possible);
+    if (wait) return wait;
+  }
   return {
     state: "unknown" as const, code: "temporary-charge",
     reason: "A self grant may cover this input or the previous spend. Ordinary stock is unverified",

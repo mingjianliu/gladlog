@@ -94,7 +94,7 @@ it("神圣之火只认本人罚后的新授予与明确剩余剂量，不用刷�
 it.each(["1833", "471195"])("反查菜单外 %s 的错误否定会逐条报冲突", (id) => {
   const gain = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "257506", start + 3000, actor, actor, "BUFF");
   const first = makeSpellCastEvent(id, start + 5000, actor, "self", actor);
-  const off = makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, "257506", start + 5000, actor, actor, "BUFF");
+  const off = makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, "257506", start + 4989, actor, actor, "BUFF");
   const second = makeSpellCastEvent(id, start + 9000, actor, "self", actor);
   const unit = makeUnit(actor, {
     spec: id === "1833" ? CombatUnitSpec.Rogue_Subtlety : CombatUnitSpec.Paladin_Holy,
@@ -136,6 +136,9 @@ it("追溯潜行期强化锁喉，重复施加不叠层，同毫秒按行截断"
   expect(read()).toBeUndefined();
   unit.auraEvents.unshift(gain as typeof unit.auraEvents[number]);
   off.timestamp = off.logLine.timestamp = start + 4999;
+  expect(read()?.state).toBe("unknown");
+  off.timestamp = off.logLine.timestamp = start + 4899;
+  unit.auraEvents = unit.auraEvents.filter(a => a !== gain);
   expect(read()).toBeUndefined();
 });
 
@@ -153,7 +156,8 @@ it("浩劫复仇回避只在本人规避行动的三秒授权内撤回否定", (
   }
   expect(read(6143)?.state).toBe("unknown");
   expect(read(6144)?.state).toBe("unknown");
-  expect(read(6145)).toBeUndefined();
+  expect(read(6244)?.state).toBe("unknown");
+  expect(read(6245)).toBeUndefined();
   expect(read(6143, false)).toBeUndefined();
   expect(read(8000, true, false)).toBeUndefined();
   gain.srcUnitId = "other";

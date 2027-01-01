@@ -9,11 +9,11 @@
 | 问题 | 事实来源与消费方 | 回归检查 |
 | --- | --- | --- |
 | 神圣骑圣疗术超过历史最短间隔后仍可能没好吗？ | `armamentOpportunities` 核实治疗回执和天赋，预扣两种可能已有的武装和所有可见授予，再把余额缩短 20%，保留显示容差。roundState 实按门共用 `isArmamentButton`，直接查询实时读者。 | `actionArmament.test.ts`、`actionTemporaryCharge.test.ts` |
-| 新获得强化锁喉能否清掉原冷却？ | `possibleGarroteWaiver` 和回放共用 `cooldownWaivers` 及其时长等级。roundState 核查只在消耗前获得时撤回否定。 潜行期 392403 与 392401 独立判断，重复施加不叠层，消耗后的移除不撤销消耗时的证据。 | `actionTemporaryCharge.test.ts` |
+| 新获得强化锁喉能否清掉原冷却？ | `possibleGarroteWaiver` 和回放共用 `cooldownWaivers` 及其时长等级。roundState 核查允许消耗与输入前的提前移除回执。 潜行期 392403 与 392401 独立判断，重复施加不叠层，消耗后的移除不撤销消耗时的证据。 | `actionTemporaryCharge.test.ts` |
 | 第二次神圣之火能否免冷却？ | `remainingBlaze` 要求已选被动、罚与获得行有序且首次神圣之火有剩余一层回执。历史不连续时 `temporaryCharge` 不给肯定。 | `actionTemporaryCharge.test.ts` |
-| 死亡一击返几层？ | `possibleDeathblow` 跨替代键追溯类别 1873。新获得可以撤回固定否定，不认定返层数。roundState 经 `temporaryCharge` 核查。 类别成员取自 `SHARED_CHARGE_CATEGORY`，登记表按技能编号收录选择和容量天赋。 | `actionTemporaryCharge.test.ts` |
-| 虚空步是否改变复仇回避常驻层数？ | roundState 按键核查经 `temporaryCharge` 核对饥渴斩与类别 1601 的临时授权 1223157。 浩劫由 `possibleEvasiveAction` 核查 444926 和仍在身的 444929，不把前次消耗算成免费。 | `actionTemporaryCharge.test.ts` |
-| 暗中出击能否推翻固定冷却否定？ | `temporaryCharge` 在上次偷袭及输入前核查 257506。roundState 按键门共用该谓词。固定冷却接线待合入。 | `actionTemporaryCharge.test.ts` |
+| 死亡一击返几层？ | `possibleDeathblow` 跨替代键追溯类别 1873。最后一次新获得按返满上界计算，串行恢复并留显示余量后仍为零才保留否定。roundState 经 `temporaryCharge` 核查。 类别成员取自 `SHARED_CHARGE_CATEGORY`，登记表按技能编号收录选择和容量天赋。 | `actionTemporaryCharge.test.ts` |
+| 虚空步是否改变复仇回避常驻层数？ | roundState 按键核查经 `temporaryCharge` 核对饥渴斩与类别 1601 的临时授权 1223157。 浩劫由 `possibleEvasiveAction` 核查 444926 和仍在身或刚移除的 444929，不把前次消耗算成免费。 | `actionTemporaryCharge.test.ts` |
+| 临时授权能否推翻固定冷却否定？ | roundState 和待接线的固定冷却出口共用 `temporaryCharge`。`recentRemoval` 对偷袭、复仇回避和锁喉使用 `CAST_ROW_LAG_MAX_MS`。`grantWait` 对 257506 和 1223157 保留扣除行延迟余量的独立短锁。当前无授权时，连续历史中最近一次可证付费的恢复不受中间免费施放影响。 | `actionTemporaryCharge.test.ts` |
 | 未确认触发时能否否定急速射击？ | `rapidFireReset.ts` 的 `possibleRapidFireReset` 在 `actionVariable.ts` 和 roundState/alternatives 共用回放规则。消耗后成功的瞄准射击只撤回否定，不增加层数。 | `actionVariableEvidence.test.ts` |
 | 自然迅捷的应用批结束后，新起手的愈合还能瞬发吗？ | 恢复专精经 `actionNextUse.ts` 核对开场天赋、本人激活、实际获得及未消费记录。`actionTiming.ts` 核对瞬发效果 170811，`stepPower.ts` 独立核对法力效果 170814，两处共用潜在消费技能。 | `instantModifiers.test.ts`、`actionPayment.test.ts` |
 | 伴随萌芽时谁收到了回春？ | `actionGerminationReceipt.ts` 回顾时核对森林之魂、伴随施放、不同受益者、新应用及首跳。保留原目标、实时证据及费用。 | `actionGerminationReceipt.test.ts` |
