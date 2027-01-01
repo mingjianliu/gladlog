@@ -22,6 +22,8 @@ import { makeAuraEvent, makeSpellCastEvent, makeUnit } from "./ported/testHelper
 const T0 = 1_000_000;
 const TIP = "370553";
 const STASIS = "370537";
+const SWIFTNESS = "378081"; // Nature's Swiftness (Shaman)
+const ANCESTRAL = "443454"; // Ancestral Swiftness
 const at = (s: number) => T0 + Math.round(s * 1000);
 const aura = (event: LogEvent, id: string, s: number) =>
   makeAuraEvent(event, id, at(s), "p1", "p1", "BUFF");
@@ -280,5 +282,80 @@ describe("the legend line for cooldowns that start at the buff's end", () => {
     expect(auraEndCooldownLegend(["Tip the Scales", "Stasis"])).toBe(
       "    Tip the Scales and Stasis start to cool down when their buff ends, not at the press: while the buff stands, N includes the rest of it and can exceed the spell's own cooldown.",
     );
+  });
+
+  it("the Druid's Nature's Swiftness shares the Shaman's name and gets no line", () => {
+    const row = [`${RES}2:Nature's Swiftness(31s)`];
+    const named = (spellId: string) => [
+      { spellId, spellName: "Nature's Swiftness" },
+    ];
+    expect(auraEndCooldownNamesIn(row, named(SWIFTNESS))).toEqual([
+      "Nature's Swiftness",
+    ]);
+    expect(auraEndCooldownNamesIn(row, named("132158"))).toEqual([]);
+  });
+});
+
+describe("the Shaman's two swiftness buttons recover from the end of their buff", () => {
+  const shaman = (
+    id: string,
+    presses: Array<[number, number?]>,
+    casts: Array<[number, string]> = [],
+  ) => {
+    const u = evoker(id, presses, CombatUnitSpec.Shaman_Elemental);
+    u.spellCastEvents.push(
+      ...casts.map(
+        ([s, x]) => makeSpellCastEvent(x, at(s), "p1", "Me", "p1") as never,
+      ),
+    );
+    return u;
+  };
+  const read = (unit: ReturnType<typeof shaman>, id: string, endS = 300) =>
+    unitCooldownEntry(
+      unit,
+      { startTime: T0, endTime: at(endS), units: { p1: unit } } as never,
+      id,
+      { singleRead: true },
+    )!;
+
+  it.each([
+    [ANCESTRAL, 30],
+    [SWIFTNESS, 60],
+  ])("%s held 8 s is back 8 s later than %i s", (id, cd) => {
+    const e = read(shaman(id, [[10, 18]]), id);
+    expect(cdAvailableAt(e, 10 + cd + 7)).toBe(false);
+    expect(cdAvailableAt(e, 18 + cd)).toBe(true);
+    expect(e.casts[0]!.baseCooldownSeconds).toBeUndefined();
+  });
+
+  it("still up with nothing that spends it pressed: not begun", () => {
+    const u = shaman(ANCESTRAL, [[10]], [[12, "61295"]]); // Riptide
+    expect(cooldownBeginOf(u, ANCESTRAL, at(10), at(45))?.kind).toBe("running");
+  });
+
+  it("a cast that always spends it, and no end row: the row is missing, unknown", () => {
+    for (const spender of ["77472", "51505"]) {
+      const u = shaman(ANCESTRAL, [[10]], [[12, spender]]);
+      expect(cooldownBeginOf(u, ANCESTRAL, at(10), at(45))).toEqual({
+        kind: "unknown",
+      });
+      // the press is the anchor again
+      expect(cdAvailableAt(read(u, ANCESTRAL, 45), 41)).toBe(true);
+    }
+  });
+
+  it("the end row of a spender may come a little later: not missing yet", () => {
+    const u = shaman(ANCESTRAL, [[10]], [[12, "77472"]]);
+    expect(cooldownBeginOf(u, ANCESTRAL, at(10), at(12.05))?.kind).toBe(
+      "running",
+    );
+  });
+
+  it("with its end row the spender's cast is the end, as logged", () => {
+    const u = shaman(ANCESTRAL, [[10, 12.002]], [[12, "77472"]]);
+    expect(cooldownBeginOf(u, ANCESTRAL, at(10), at(45))).toEqual({
+      kind: "ended",
+      atMs: at(12.002),
+    });
   });
 });

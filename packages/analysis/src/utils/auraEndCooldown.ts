@@ -20,12 +20,23 @@ import { dropAuraRebroadcasts } from "./auraRebroadcast";
  *    0.00, 0.00, 0.02 and 0.03 s past it.
  *  - Between press + cooldown and buff end + cooldown the button was pressed
  *    0 times and refused ("not yet recovered") 5 times.
- * Other classes' buttons carry the same bit (Nature's Swiftness, Presence of
- * Mind, Misdirection); nobody has measured them, so they are not listed.
+ * 687 logs of November and December 2026, Shamans, wall-clock seconds:
+ *  - Ancestral Swiftness 443454 (row 735812, 0x2040000), 2,011 pairs: from
+ *    the buff's end none is early, the closest 0.00 s past the cooldown;
+ *    between the two starts pressed 0 times, refused 9 times.
+ *  - Nature's Swiftness 378081 (row 636868, 0x2040000), 86 pairs: none
+ *    early, the closest 0.24 s; between the two starts pressed 0 times,
+ *    refused 11 times.
+ * Left out on purpose: the Druid's Nature's Swiftness 132158 (buff up 0.24 s
+ * at the median, and Control of the Dream shortens it), Camouflage 199483
+ * (326 of 568 presses log no end), Tricks of the Trade 57934, Shield of
+ * Virtue 215652 and Spectral Sight (small, short or never printed).
  */
 export const COOLDOWN_FROM_AURA_END: ReadonlyMap<string, string> = new Map([
   ["370553", "370553"], // Tip the Scales
   ["370537", "370537"], // Stasis (the storing buff; the release is 370564)
+  ["378081", "378081"], // Nature's Swiftness (Shaman)
+  ["443454", "443454"], // Ancestral Swiftness
 ]);
 
 /** The buttons of the table, by the names the prompt prints them under. */
@@ -64,18 +75,38 @@ export function auraEndCooldownLegend(names: readonly string[]): string {
   return `    ${list} ${one ? "starts" : "start"} to cool down when ${one ? "its" : "their"} buff ends, not at the press: while the buff stands, N includes the rest of it and can exceed the spell's own cooldown.`;
 }
 
+/**
+ * Casts that always use the buff up, by press id: one of them pressed while
+ * the buff should stand, with no end logged beside it, means the end row is
+ * missing — not that the buff still stands. Only spells that never failed to
+ * end it are listed: 687 logs, casts made under the buff and followed by its
+ * REMOVED, Ancestral Swiftness by Healing Wave 1,856 of 1,856 and Lava Burst
+ * 727 of 727, Nature's Swiftness by Tempest 58 of 58 and Healing Wave 49 of
+ * 49. Lightning Bolt is left out (its extra copies log casts that use up
+ * nothing), and so is Lava Burst under Nature's Swiftness (30 of 58 did not).
+ */
+export const BUFF_ALWAYS_SPENT_BY: ReadonlyMap<string, readonly string[]> =
+  new Map([
+    ["378081", ["452201", "77472"]], // Tempest, Healing Wave
+    ["443454", ["77472", "51505"]], // Healing Wave, Lava Burst
+  ]);
+/** The REMOVED follows the cast that used the buff up by at most 71 ms in
+ * those logs. */
+const SPENT_END_ROW_MS = 100;
+
 /** The buff's APPLIED row is written beside the press. */
 const APPLIED_BESIDE_PRESS_MS = 100;
 
-type AuraHolder = Pick<ICombatUnit, "id" | "auraEvents">;
+type AuraHolder = Pick<ICombatUnit, "id" | "auraEvents" | "spellCastEvents">;
 
 export type CooldownBegin =
   /** the buff came off at `atMs`: the cooldown runs from there */
   | { kind: "ended"; atMs: number }
   /** the buff is still up where the rows end: no cooldown has begun */
   | { kind: "running"; atMs: number }
-  /** the rows do not show when it began (no buff beside the press, or the
-   * button pressed again with no end logged before) */
+  /** the rows do not show when it began: no buff beside the press, or the
+   * button pressed again or the buff certainly used up
+   * (`BUFF_ALWAYS_SPENT_BY`) with no end logged */
   | { kind: "unknown" };
 
 /**
@@ -119,6 +150,18 @@ export function cooldownBeginOf(
   if (end && end.logLine.timestamp <= nextPressMs)
     return { kind: "ended", atMs: Math.max(pressMs, end.logLine.timestamp) };
   if (nextPressMs <= untilMs) return { kind: "unknown" };
+  const spenders = BUFF_ALWAYS_SPENT_BY.get(spellId);
+  const spentUnlogged =
+    spenders !== undefined &&
+    unit.spellCastEvents.some(
+      (c) =>
+        c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+        c.srcUnitId === unit.id &&
+        spenders.includes(c.spellId ?? "") &&
+        c.logLine.timestamp > pressMs &&
+        c.logLine.timestamp + SPENT_END_ROW_MS <= untilMs,
+    );
+  if (spentUnlogged) return { kind: "unknown" };
   return { kind: "running", atMs: Math.max(pressMs, untilMs) };
 }
 

@@ -81,7 +81,7 @@ import {
 import { DISPEL_EFFECT_PRESS_IDS } from "../context/timelineSections/minorDispels";
 import { ascendanceRecovery } from "../utils/ascendanceRecharge";
 import { AURA_PRESS_BY_ERA } from "../utils/auraActivationEra";
-import { COOLDOWN_FROM_AURA_END } from "../utils/auraEndCooldown";
+import { BUFF_ALWAYS_SPENT_BY, COOLDOWN_FROM_AURA_END } from "../utils/auraEndCooldown";
 import {
   EMPYREAL_BLAZE_TALENT_ID,
   GRANTED_AURA_BUDGETS,
@@ -1429,6 +1429,10 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   t("COOLDOWN_FROM_AURA_END", "utils/auraEndCooldown.ts", "mixed", () => [
     ...COOLDOWN_FROM_AURA_END.keys(),
     ...COOLDOWN_FROM_AURA_END.values(),
+  ]),
+  t("BUFF_ALWAYS_SPENT_BY", "utils/auraEndCooldown.ts", "cast", () => [
+    ...BUFF_ALWAYS_SPENT_BY.keys(),
+    ...[...BUFF_ALWAYS_SPENT_BY.values()].flat(),
   ]),
   t("NOT_DEFENSIVE_BY_NAME_IDS", "utils/cooldowns.ts", "cast", () =>
     set(NOT_DEFENSIVE_BY_NAME_IDS),
