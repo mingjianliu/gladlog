@@ -127,6 +127,16 @@ describe("吞噬:收割的充能", () => {
     expect(umbral.unhastedCooldownSeconds).toBe(8);
     expect(umbral.cooldownSeconds).toBeLessThan(7);
   });
+  it("根除不写成功行,也花一层", () => {
+    const e = ledger(Spec.DemonHunter_Devourer, base, [
+      ["cast", "1226019", 10],
+      ["on", "1239524", 11],
+      ["fury", "1261679", 12],
+      ["off", "1239524", 12],
+    ])("1226019");
+    expect(cdChargesReadyAt(e, 13)).toBe(0);
+    expect(back(e, 12.1)).toBeCloseTo(17.5, 5);
+  });
 });
 
 describe("吞噬:不吃急速的充能", () => {

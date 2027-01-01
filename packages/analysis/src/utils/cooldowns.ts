@@ -167,6 +167,7 @@ import { AURA_BEFORE_CAST_ROW_MAX_MS, CAST_ROW_LAG_MAX_MS } from "./castRowLag";
 import { feignDeathUnconsciousMs } from "./castStopEvidence";
 import { combatMemo, identityToken, roundFingerprint } from "./combatMemo";
 import { isGhostAtRenderSecondOf, isStasisReplayCast } from "./combatStates";
+import { eradicatePressMs } from "./demonHunterEradicate";
 import { demonHunterHasteScaled } from "./demonHunterHaste";
 import { interruptPressCooldownSeconds } from "./enemyInterrupts";
 import { castlessImmunityPressesMs, hiddenPressEarliestMs, hiddenPressMs, isCastBorneAuraAt, isPressVariantOf } from "./hiddenPress";
@@ -9676,6 +9677,14 @@ function buildCooldownEntry(
       (c) =>
         c.timeSeconds <= matchDurationSeconds &&
         !casts.some((k) => Math.abs(k.timeSeconds - c.timeSeconds) < 0.05),
+    );
+
+  // Eradicate spends one of Reap's charges and writes no cast row
+  if (spell.spellId === "1226019")
+    sharedCasts.push(
+      ...eradicatePressMs(unit)
+        .map((ms) => ({ timeSeconds: (ms - matchStartMs) / 1000 }))
+        .filter((c) => c.timeSeconds >= 0 && inRound(c)),
     );
 
   // An on-interrupt give-back (Light of the Sun: Solar Beam −15 s when it
