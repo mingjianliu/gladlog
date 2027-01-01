@@ -5,8 +5,8 @@ import { missedCleanseEvents } from "../src/analysis/candidateFindings";
 import { CORPUS_OBSERVED_DISPEL_IDS } from "../src/data/dispelObservedGenerated";
 import { ensureAnalysisData } from "../src/data/ensure";
 import { effectiveCooldownSeconds, getEnglishSpellName } from "../src/data/spellEffectData";
-import { reconstructDispelSummary } from "../src/utils/dispelAnalysis";
-import { makeAuraEvent, makeUnit } from "./ported/testHelpers";
+import { outOfCleanses, reconstructDispelSummary } from "../src/utils/dispelAnalysis";
+import { makeAdvancedAction, makeAuraEvent, makeUnit } from "./ported/testHelpers";
 
 beforeAll(ensureAnalysisData);
 
@@ -20,7 +20,8 @@ function sample(
   id: string,
   gapMs: number,
   { teammate = false, talent = false, magic = false, charges = false,
-    effects = 1, shuffle = true, duration = 6000, presses = [10000], mass = "absent" } = {},
+    effects = 1, shuffle = true, duration = 6000, presses = [10000], mass = "absent", late = false, distance = 10,
+    deathAt = 0, spendElsewhere = false, farFrom = Infinity, mateDistance = 10, mateRemoved = false, stun = [] as number[], mateStun = [] as number[] } = {},
 ) {
   const timestamp = START + 10_000;
   const at = timestamp + gapMs;
@@ -53,6 +54,11 @@ function sample(
         extraSpellName: getEnglishSpellName(extraSpellId) };
     })),
   });
+  if (late) {
+    owner.spellCastEvents.push(row(LogEvent.SPELL_CAST_SUCCESS, 30, at + duration) as never);
+    owner.actionOut.push({ ...row(LogEvent.SPELL_DISPEL, 31, at + duration),
+      extraSpellId: spell, extraSpellName: getEnglishSpellName(spell) } as never);
+  }
   const target = makeUnit("t", {
     spec: "71" as CombatUnitSpec,
     auraEvents: [
@@ -60,17 +66,49 @@ function sample(
       makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, spell, at + duration, "e", "t"),
     ],
   });
+  const grid = Array.from({ length: Math.ceil(duration / 1000) + 1 }, (_, i) => i * 1000);
+  const control = (id: string, times: number[]) => times.length ? [
+    makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "853", START + times[0]!, "e", id),
+    makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, "853", START + times[1]!, "e", id),
+  ] : [];
+  Object.assign(owner, {
+    auraEvents: control("h", stun),
+    advancedActions: distance ? grid.map(dt => makeAdvancedAction(at + dt,
+      100 + (dt >= farFrom ? 90 : dt < 4000 ? distance : 5), 100)) : [],
+  });
+  Object.assign(target, { advancedActions: grid.map(dt => makeAdvancedAction(at + dt, 100, 100)) });
   const friends = [owner, target, makeUnit("m", {
+    auraEvents: control("m", mateStun),
+    advancedActions: grid.map(dt => makeAdvancedAction(at + dt, 100 + mateDistance, 100)),
     spec: (teammate ? "105" : "71") as CombatUnitSpec,
     info: { talents: [], pvpTalents: [] },
   })];
+  if (deathAt) Object.assign(owner, { deathRecords: [{ timestamp: START + deathAt }] });
+  if (spendElsewhere) {
+    for (const event of [...owner.actionOut, ...owner.spellCastEvents]) {
+      Object.assign(event, { destUnitId: "m", destUnitName: "m" });
+    }
+  }
+  if (mateRemoved) {
+    const mate = friends[2]!;
+    mate.spellCastEvents.push({ ...owner.spellCastEvents.pop()!, srcUnitId: mate.id } as never);
+    mate.actionOut.push({ ...owner.actionOut.pop()!, srcUnitId: mate.id } as never);
+  }
   const enemies = ["e", "w", "a"].map((key, i) => makeUnit(key, {
     spec: ["264", "265", "71"][i] as CombatUnitSpec, reaction: CombatUnitReaction.Hostile,
   }));
   const units = [...friends, ...enemies];
   const combat = { startTime: START, endTime: START + 160000,
-    units: Object.fromEntries(units.map((u) => [u.id, u])), startInfo: { bracket: "Rated Solo Shuffle" } };
+    units: Object.fromEntries(units.map((u) => [u.id, u])), startInfo: { bracket: shuffle ? "Rated Solo Shuffle" : "3v3" } };
   const ds = reconstructDispelSummary(friends, enemies, combat as never);
+  if (late) {
+    expect(ds.missedCleanseWindows).toHaveLength(0);
+    const w = ds.lateCleanseWindows[0];
+    return { menu: missedCleanseEvents(ds.lateCleanseWindows, owner, friends, shuffle,
+      { matchStartMs: START, enemyIds: new Set(enemies.map((u) => u.id)) },
+      { roundUnits: units, roundEndAtMs: combat.endTime }),
+      spent: false, latency: w?.lateDispelSeconds, reach: w?.losReachable, first: w?.reachFromSeconds };
+  }
   const windows = ds.missedCleanseWindows.filter((w) => CORPUS_OBSERVED_DISPEL_IDS.has(w.spellId));
   expect(windows).toHaveLength(1);
   expect(ds.allyCleanse.filter((c) => c.dispelKind === "deliberate")).toHaveLength(presses.length * effects);
@@ -83,14 +121,14 @@ function sample(
 it.each(affected)("charges spec %s for successful removals with %s", (spec, id) => {
   expect(effectiveCooldownSeconds(id)).toBe(8);
   expect(sample(spec, id, 1700).menu).toHaveLength(0);
-  expect(sample(spec, id, 7999).spent).toBe(true);
+  expect(sample(spec, id, 4999).spent).toBe(true);
   expect(sample(spec, id, 8000).menu[0]?.facts.ownerDispelSpell).toBe(getEnglishSpellName(id));
   expect(sample(spec, id, 1700, { effects: 0 }).menu).toHaveLength(1);
   expect(sample(spec, id, 8000, { effects: 2 }).menu).toHaveLength(1);
 });
 
 it("applies the extra twenty seconds of 1270847", () => {
-  for (const gap of [10000, 27999]) {
+  for (const gap of [10000, 24999]) {
     expect(sample("64", "475", gap, { talent: true }).spent).toBe(true);
   }
   expect(sample("64", "475", 28000, { talent: true }).menu).toHaveLength(1);
@@ -128,25 +166,29 @@ it("keeps a second charge after one Purify removed two effects", () => {
   expect(sample("257", "527", 1700, { ...opts, teammate: false }).spent).toBe(false);
 });
 
-it.each([false, true])("only excludes a fully spent window with talent %s", (talent) => {
+it.each([false, true])("requires three seconds after recovery with talent %s", (talent) => {
   const opts = { teammate: true, talent };
   const cd = talent ? 28000 : 8000;
   expect(sample("64", "475", cd - 6001, opts).menu).toHaveLength(0);
   expect(sample("64", "475", cd - 6000, opts).menu).toHaveLength(0);
-  expect(sample("64", "475", cd - 5999, opts).menu).toHaveLength(1);
+  expect(sample("64", "475", cd - 5999, opts).menu).toHaveLength(0);
+  for (const teammate of [false, true]) {
+    expect.soft(sample("64", "475", cd - 3001, { teammate, talent }).menu).toHaveLength(0);
+    expect.soft(sample("64", "475", cd - 3000, { teammate, talent }).menu).toHaveLength(1);
+  }
   expect(sample("64", "475", cd - 1, opts).menu).toHaveLength(1);
   expect(sample("64", "475", cd, opts).menu).toHaveLength(1);
   expect(sample("64", "475", 1700, { ...opts, effects: 0 }).menu).toHaveLength(1);
 });
 
 
-it("replays queued Purify charges for the team at application", () => {
+it("requires three seconds after a queued Purify returns", () => {
   const opts = { magic: true, charges: true, shuffle: false, presses: [0, 1000, 8500] };
   const atTen = sample("257", "527", 0, opts);
   expect.soft(atTen.menu).toHaveLength(0);
   expect.soft(atTen.spent).toBe(true);
-  expect(sample("257", "527", 5999, opts).spent).toBe(true);
-  expect(sample("257", "527", 6000, opts).spent).toBe(false);
+  expect(sample("257", "527", 2999, opts).spent).toBe(true);
+  expect(sample("257", "527", 3000, opts).spent).toBe(false);
   expect(sample("257", "527", 0, { ...opts, teammate: true }).spent).toBe(false);
 });
 
@@ -156,6 +198,122 @@ it("requires both Purify and Mass Dispel to be spent at application", () => {
   expect(sample("257", "527", 0, { ...opts, mass: "spent" }).spent).toBe(true);
 });
 
-it("preserves the team's existing exemption after an unlisted deliberate removal", () => {
-  expect(sample("270", "115310", 2000, { magic: true, shuffle: false }).spent).toBe(true);
+it("does not charge Detox for a Revival dispel", () => {
+  const result = sample("270", "115310", 2000, { magic: true, shuffle: false });
+  expect.soft(result.spent).toBe(false);
+  expect(result.menu[0]?.facts.ownerDispelSpell).toBe("Detox");
+});
+
+it("checks the held button even after another ordinary removal or a friendly purge", () => {
+  const spent = (ids: string[], used: string) => outOfCleanses(
+    makeUnit("o", { spec: "264" as CombatUnitSpec }), "Magic", 10000, 16000, 0,
+    [{ timeSeconds: 9, sourceName: "o", dispelSpellId: used, dispelKind: "deliberate" }] as never,
+    [], ids,
+  );
+  expect.soft(spent(["370"], "77130")).toBe(false);
+  expect.soft(spent(["77130", "527"], "77130")).toBe(false);
+  expect(spent(["77130"], "77130")).toBe(true);
+});
+
+it("starts the late clock when the first queued charge returns", () => {
+  const opts = { magic: true, charges: true, presses: [0, 1000, 8500], late: true };
+  expect.soft(sample("257", "527", 0, { ...opts, duration: 6100 }).latency).toBeUndefined();
+  expect.soft(sample("257", "527", 0, { ...opts, duration: 8999 }).latency).toBeUndefined();
+  expect.soft(sample("257", "527", 0, { ...opts, duration: 9000 }).latency).toBe(3);
+  expect(sample("257", "527", 0, { ...opts, teammate: true, duration: 6100 }).latency).toBe(6.1);
+});
+
+it("applies the same recovery floor to Mass Dispel for the team and owner", () => {
+  for (const teammate of [false, true]) {
+    const opts = { teammate, magic: true };
+    expect.soft(sample("258", "32375", 116999, opts).menu).toHaveLength(0);
+    expect.soft(sample("258", "32375", 117000, opts).menu).toHaveLength(1);
+  }
+});
+
+it("does not infer early reach from a later successful cleanse", () => {
+  const probe = (distance: number) => sample("257", "527", 0,
+    { magic: true, late: true, duration: 5000, distance, presses: [] });
+  expect.soft(probe(80).latency).toBeUndefined();
+  expect.soft(probe(80).menu).toHaveLength(0);
+  expect(probe(10).reach).toBe(true);
+  expect(probe(10).menu).toHaveLength(1);
+  expect(probe(0).menu).toHaveLength(0);
+});
+
+it("prices an offensive purge on a charmed ally by its own casts", () => {
+  const unit = makeUnit("o", { spec: "264" as CombatUnitSpec, spellCastEvents: [{
+    spellId: "378773", logLine: { timestamp: 9000, event: LogEvent.SPELL_CAST_SUCCESS },
+  }] });
+  const down = (id: string, end: number) =>
+    outOfCleanses(unit, "Magic", 10000, end, 0, [], [], [id], true);
+  expect(down("378773", 23999)).toBe(true);
+  expect(down("378773", 24000)).toBe(false);
+  expect(down("370", 16000)).toBe(false);
+});
+
+it("requires uninterrupted reach and control on the same ready button", () => {
+  const opts = { magic: true, presses: [5000], duration: 10000 };
+  for (const shuffle of [true, false]) {
+    const check = (extra: Partial<NonNullable<Parameters<typeof sample>[3]>>) =>
+      sample("257", "527", 0, { ...opts, shuffle, ...extra }).menu;
+    expect.soft(check({ stun: [13000, 20000] })).toHaveLength(0);
+    expect.soft(check({ farFrom: 3000 })).toHaveLength(0);
+    expect.soft(check({ stun: [15000, 18000] })).toHaveLength(0);
+    expect.soft(check({ stun: [15000, 17000] })).toHaveLength(1);
+    expect.soft(check({ distance: 0 })).toHaveLength(0);
+  }
+});
+
+it("starts latency at the first continuous opportunity anywhere in the window", () => {
+  const opts = { magic: true, late: true, presses: [5000], duration: 7000 };
+  expect.soft(sample("257", "527", 0, { ...opts, stun: [13000, 16500] }).latency).toBeUndefined();
+  expect.soft(sample("257", "527", 0, { ...opts, duration: 15000, distance: 90 }).latency).toBe(11);
+  const team = { ...opts, teammate: true, shuffle: false, presses: [8000] };
+  expect.soft(sample("105", "88423", 0, { ...team, mateDistance: 90 }).menu).toHaveLength(0);
+  expect.soft(sample("105", "88423", 0, { ...team, mateStun: [10000, 17000] }).menu).toHaveLength(0);
+  const facts = sample("105", "88423", 0, team).menu[0]?.facts;
+  expect(facts?.latencyS).toBe("7");
+  expect(facts?.ownerCanDispel).toBeUndefined();
+  expect(facts?.ownerDispelSpell).toBeUndefined();
+  expect(facts?.eligibleDispellers).toBe("Restoration Druid");
+});
+
+it("does not lend Mass Dispel's extra reach to Purify", () => {
+  const opts = { magic: true, presses: [] as number[], distance: 43 };
+  expect(sample("257", "527", 0, { ...opts, mass: "ready" }).menu[0]?.facts.ownerDispelSpell)
+    .toBe("Mass Dispel");
+  expect(sample("257", "527", 0, { ...opts, mass: "spent" }).menu).toHaveLength(0);
+});
+
+it("does not deny a later opportunity or transfer the earliest teammate's clock", () => {
+  const opts = { magic: true, teammate: true, late: true, mateRemoved: true, presses: [8000], shuffle: false };
+  const facts = sample("105", "88423", 0, { ...opts, duration: 9000 }).menu[0]?.facts;
+  expect(facts?.latencyS).toBe("9");
+  expect(facts?.eligibleDispellers).toBe("Restoration Druid");
+  expect(facts?.ownerDispelSpell).toBeUndefined();
+  expect(facts?.ownerCanDispel).toBeUndefined();
+  expect(sample("105", "88423", 0, { ...opts, duration: 8999 }).menu[0]?.facts.ownerCanDispel).toBe("no");
+  expect(sample("105", "88423", 0, { ...opts, duration: 9000, shuffle: true }).menu).toHaveLength(0);
+});
+
+it("interrupts readiness when Purify is spent elsewhere during control", () => {
+  const opts = { magic: true, spendElsewhere: true, duration: 10000 };
+  expect(sample("257", "527", 0, { ...opts, presses: [11000] }).menu).toHaveLength(0);
+  expect(sample("257", "527", 0, { ...opts, presses: [13000] }).menu).toHaveLength(1);
+});
+
+it("stops the opportunity at the dispeller's death", () => {
+  const opts = { magic: true, presses: [] as number[], shuffle: false };
+  expect(sample("257", "527", 0, { ...opts, deathAt: 11000 }).menu).toHaveLength(0);
+  expect(sample("257", "527", 0, { ...opts, deathAt: 13000 }).menu).toHaveLength(1);
+});
+
+it("keeps owner reach unknown when only the teammate has positions", () => {
+  const opts = { magic: true, teammate: true, shuffle: false, presses: [] as number[] };
+  const facts = sample("257", "527", 0, { ...opts, distance: 0 }).menu[0]?.facts;
+  expect(facts?.eligibleDispellers).toBe("Restoration Druid");
+  expect(facts?.ownerDispelSpell).toBeUndefined();
+  expect(facts?.ownerCanDispel).toBeUndefined();
+  expect(sample("257", "527", 0, { ...opts, farFrom: 0 }).menu[0]?.facts.ownerCanDispel).toBe("no");
 });

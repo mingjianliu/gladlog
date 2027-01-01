@@ -17,7 +17,7 @@ import {
   reconstructDispelSummary,
   wasRemovedByAllyDispel,
 } from "../../src/utils/dispelAnalysis";
-import { makeAuraEvent, makeDispelAction, makeUnit } from "./testHelpers";
+import { makeAdvancedAction, makeAuraEvent, makeDispelAction, makeUnit } from "./testHelpers";
 
 // Mock talents module to bypass complex lookups
 vi.mock("../../src/utils/talents", async (importOriginal) => ({
@@ -304,6 +304,8 @@ describe("dispelAnalysis — summary reconstruction", () => {
       MATCH_START + 10_000,
       LogEvent.SPELL_DISPEL,
       {
+        spellId: "527",
+        spellName: "Purify",
         extraSpellId: "118",
         destUnitId: "t",
         destUnitName: "Target",
@@ -320,8 +322,8 @@ describe("dispelAnalysis — summary reconstruction", () => {
       {
         logLine: { event: LogEvent.SPELL_CAST_SUCCESS },
         srcUnitId: "h",
-        spellId: "123",
-        spellName: "Test",
+        spellId: "527",
+        spellName: "Purify",
         timestamp: MATCH_START + 10_000,
       },
     ];
@@ -336,7 +338,7 @@ describe("dispelAnalysis — summary reconstruction", () => {
     const ccRemove = makeAuraEvent(
       LogEvent.SPELL_AURA_REMOVED,
       "118",
-      MATCH_START + 25_000,
+      MATCH_START + 20_999,
       "e1",
       "t",
     );
@@ -411,7 +413,7 @@ describe("dispelAnalysis — summary reconstruction", () => {
     // single-charge 8s — that is the PvP talent's second charge. The modifier
     // comes from the generated DB2 table (527 <- 196439 extra_charge 1), not
     // from a hand list here.
-    const mk = (pvpTalents: string[], cleanseTimes: number[]) => {
+    const mk = (pvpTalents: string[], cleanseTimes: number[], end = 20_999) => {
       const healer = makeUnit("h", {
         name: "Healer",
         spec: CombatUnitSpec.Priest_Holy,
@@ -451,7 +453,7 @@ describe("dispelAnalysis — summary reconstruction", () => {
         makeAuraEvent(
           LogEvent.SPELL_AURA_REMOVED,
           "118",
-          MATCH_START + 25_000,
+          MATCH_START + end,
           "e1",
           "t",
         ),
@@ -464,7 +466,7 @@ describe("dispelAnalysis — summary reconstruction", () => {
       );
     };
 
-    // One Purify 5s before the CC: without the talent that is a lockout…
+    // Purify returns at 18s, leaving only 2.999s without the talent.
     expect(mk([], [10_000]).missedCleanseWindows[0].cleanseWasOnCD).toBe(true);
     // …with Purification a charge is still in hand.
     expect(
@@ -474,17 +476,22 @@ describe("dispelAnalysis — summary reconstruction", () => {
     expect(
       mk(["196439"], [10_000, 12_000]).missedCleanseWindows[0].cleanseWasOnCD,
     ).toBe(true);
+    // The same presses leave seven seconds in the original long window.
+    expect(mk([], [10_000], 25_000).missedCleanseWindows[0].cleanseWasOnCD).toBe(false);
+    expect(mk(["196439"], [10_000, 12_000], 25_000).missedCleanseWindows[0].cleanseWasOnCD).toBe(false);
   });
 
   describe("DISPEL-002: 落地→驱散延迟(2026-08-06,信号扩容批 1)", () => {
     it("驱散确实发生但延迟 >=MISSED_CLEANSE_THRESHOLD_S(3s) → 进 lateCleanseWindows,不进 missedCleanseWindows", () => {
+      const advancedActions = [10, 11, 12, 13, 14].map(t =>
+        makeAdvancedAction(MATCH_START + t * 1000, 100, 100));
       const healer = makeUnit("h", {
-        name: "Healer",
+        name: "Healer", advancedActions,
         spec: CombatUnitSpec.Priest_Holy,
       });
       (healer as any).id = "h";
       const target = makeUnit("t", {
-        name: "Target",
+        name: "Target", advancedActions,
         spec: CombatUnitSpec.Warrior_Arms,
       });
       (target as any).id = "t";
@@ -532,9 +539,7 @@ describe("dispelAnalysis — summary reconstruction", () => {
       expect(res.lateCleanseWindows[0].lateDispelSeconds).toBeCloseTo(5, 5);
       expect(res.lateCleanseWindows[0].targetName).toBe("Target");
       expect(res.lateCleanseWindows[0].spellId).toBe("118");
-      // Ground-truth gates: a dispel demonstrably connected, so these three
-      // must not carry the "nobody could act" verdict the never-cleansed
-      // branch would otherwise compute geometrically.
+      // A successful removal does not prove earlier range without positions.
       expect(res.lateCleanseWindows[0].cleanseWasOnCD).toBe(false);
       expect(res.lateCleanseWindows[0].dispellersLockedOut).toBe(false);
       expect(res.lateCleanseWindows[0].losReachable).toBe(true);

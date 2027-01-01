@@ -1,4 +1,5 @@
 import { ensureAnalysisData } from "@gladlog/analysis";
+import * as dispels from "@gladlog/analysis/src/utils/dispelAnalysis";
 import { cleanseOpportunitiesForRound, DISPEL_COOLDOWNS_BY_SPELL } from "@gladlog/analysis/src/utils/dispelAnalysis";
 import { beforeAll, expect, it, vi } from "vitest";
 
@@ -7,9 +8,14 @@ import type { IRoundCtx } from "../scripts/scan5/ctx";
 
 beforeAll(ensureAnalysisData);
 
+const positions = (x = 100) => Array.from({ length: 20 }, (_, i) => ({
+  timestamp: (i + 9) * 1000, logLine: { timestamp: (i + 9) * 1000 },
+  advancedActorPositionX: x, advancedActorPositionY: 100,
+}));
+
 it.each([["64", "475"], ["103", "2782"]])("detects a zero cooldown on spec %s", (spec, id) => {
   const violate = vi.fn();
-  const ctx = { menu: "", owner: { spec }, start: 0, bump: vi.fn(), violate } as unknown as IRoundCtx;
+  const ctx = { menu: "", players: [], owner: { spec }, start: 0, bump: vi.fn(), violate } as unknown as IRoundCtx;
   run(ctx);
   expect(violate).not.toHaveBeenCalled();
   const saved = DISPEL_COOLDOWNS_BY_SPELL.get(id)!;
@@ -25,11 +31,13 @@ it.each([["64", "475"], ["103", "2782"]])("detects a zero cooldown on spec %s", 
 
 it("finds a spent owner button on a teammate's opportunity", () => {
   const violate = vi.fn();
+  const owner = { id: "owner", name: "owner", spec: "64", info: { talents: [{ id1: 62116, id2: 80175, count: 1 }] }, advancedActions: positions() };
+  const players = [owner, { ...owner, name: "mate", id: "mate" }];
   const ctx = {
-    owner: { id: "owner", name: "owner", spec: "64", info: {} },
-    players: [], units: [], legacy: { startTime: 0, endTime: 60000 },
+    owner,
+    players, units: players, legacy: { startTime: 0, endTime: 60000 },
     menu: "- id=missed-cleanse:ally:12 type=missed-cleanse t=11.7s units=ally facts={t=11.7, target=ally, cc=Hex, duration=6.0, ownerDispelSpell=Remove Curse}",
-    byName: new Map([["ally", { name: "ally", auraEvents: [] }]]),
+    byName: new Map([["ally", { name: "ally", auraEvents: [], advancedActions: positions() }]]),
     start: 0, bump: vi.fn(), violate,
   } as unknown as IRoundCtx;
   const check = (timeSeconds: number) => checkNamedRemoval(ctx, {
@@ -38,20 +46,20 @@ it("finds a spent owner button on a teammate's opportunity", () => {
       timeSeconds: 11.7, durationSeconds: 6 }],
     lateCleanseWindows: [],
   } as never);
-  check(9);
+  check(6.7);
   expect(violate).not.toHaveBeenCalled();
-  check(10);
+  check(6.701);
   expect(violate.mock.calls[0]?.slice(0, 2)).toEqual(["spentOwnerCleanseNamed", "475"]);
 });
 
 it("rejects a team accusation across the queued second Purify recharge", () => {
   const violate = vi.fn();
-  const owner = { id: "owner", name: "owner", spec: "257",
+  const owner = { id: "owner", name: "owner", spec: "257", advancedActions: positions(),
     info: { talents: [], pvpTalents: ["196439"] } };
   const ctx = {
     owner, players: [owner], legacy: { startTime: 0, endTime: 60000 },
     menu: "- id=missed-cleanse:ally:10 type=missed-cleanse t=10s units=ally facts={t=10, target=ally, cc=Polymorph, duration=6.0, ownerCanDispel=no, eligibleDispellers=no one on your team}",
-    byName: new Map([["ally", { name: "ally", auraEvents: [] }]]),
+    byName: new Map([["ally", { name: "ally", auraEvents: [], advancedActions: positions() }]]),
     start: 0, bump: vi.fn(), violate,
   } as unknown as IRoundCtx;
   const check = (presses: number[], durationSeconds = 6, mass = "absent") => {
@@ -78,6 +86,7 @@ it("rejects a team accusation across the queued second Purify recharge", () => {
   expect(violate.mock.calls[0]?.[0]).toBe("spentTeamCleanseNamed");
   check([0, 1, 8.5], 6.1);
   expect.soft(violate).toHaveBeenCalledTimes(2);
+  check([0, 1, 8.5], 9);
   check([0, 1, 8.5], 6, "ready");
   expect.soft(violate).toHaveBeenCalledTimes(2);
   check([0, 1, 8.5], 6, "spent");
@@ -89,7 +98,7 @@ it.each([false, true])("accounts for the Imp Lord replacement with a spent perma
     srcUnitId, spellId, timestamp, logLine: { event: "SPELL_CAST_SUCCESS", timestamp },
   });
   const unit = (id: string, spec: string) => ({
-    id, name: id, spec, info: { talents: [] }, reaction: 1, spellCastEvents: [],
+    id, name: id, spec, advancedActions: positions(), info: { talents: [] }, reaction: 1, spellCastEvents: [],
     auraEvents: [], actionIn: [], actionOut: [], damageIn: [], deathRecords: [],
   });
   const owner = unit("priest", "257");
@@ -126,4 +135,83 @@ it.each([false, true])("accounts for the Imp Lord replacement with a spent perma
   expect(check(true)).toBe(0);
   expect(check(false)).toBe(1);
   expect(check(true, true)).toBe(1);
+});
+
+it("rejects latency that includes the queued recharge", () => {
+  const violate = vi.fn();
+  const owner = { id: "o", name: "o", advancedActions: positions(), spec: "257", info: { talents: [], pvpTalents: ["196439"] } };
+  const check = (durationSeconds: number, latency: number) => checkNamedRemoval({
+    owner, players: [owner], units: [owner], legacy: { startTime: 0, endTime: 60000 },
+    menu: `- type=missed-cleanse t=10s units=ally facts={cc=Polymorph, latencyS=${latency}}`,
+    byName: new Map([["ally", { name: "ally", advancedActions: positions(), auraEvents: [] }]]),
+    start: 0, bump: vi.fn(), violate,
+  } as unknown as IRoundCtx, {
+    allyCleanse: [0, 1, 8.5].map(timeSeconds => ({
+      timeSeconds, sourceName: "o", dispelSpellId: "527", dispelKind: "deliberate",
+    })),
+    missedCleanseWindows: [],
+    lateCleanseWindows: [{ targetName: "ally", spellId: "118", spellName: "Polymorph",
+      dispelType: "Magic", timeSeconds: 10, durationSeconds }],
+  } as never);
+  check(9, 3);
+  expect(violate).not.toHaveBeenCalled();
+  check(9, 9);
+  check(6.1, 6);
+  expect(violate.mock.calls.map(c => c[0])).toEqual(["cleanseLatency", "cleanseLatency"]);
+});
+
+it("rejects a pooled team exemption even when it suppressed the whole menu", () => {
+  const violate = vi.fn();
+  const owner = { id: "o", name: "o", spec: "270", info: {} };
+  const check = (dispelSpellId: string) => {
+    const summary = vi.spyOn(dispels, "reconstructDispelSummary").mockReturnValue({
+      allyCleanse: [{ timeSeconds: 8, sourceName: "o", dispelSpellId, dispelKind: "deliberate" }],
+      missedCleanseWindows: [{ targetName: "ally", spellId: "118", spellName: "Polymorph",
+        dispelType: "Magic", timeSeconds: 10, durationSeconds: 6, cleanseWasOnCD: true }],
+      lateCleanseWindows: [],
+    } as never);
+    try {
+      run({
+        owner, players: [owner], units: [owner], legacy: { startTime: 0, endTime: 60000 },
+        menu: "", byName: new Map([["ally", { name: "ally", auraEvents: [], advancedActions: positions() }]]),
+        start: 0, bump: vi.fn(), violate,
+      } as unknown as IRoundCtx);
+    } finally {
+      summary.mockRestore();
+    }
+  };
+  check("115450");
+  expect(violate).not.toHaveBeenCalled();
+  check("115310");
+  expect(violate.mock.calls.map(c => c[0])).toEqual(["falseTeamCleanseExemption"]);
+});
+
+it("catches a late accusation when the early reach sweep is negative", () => {
+  const violate = vi.fn();
+  const unit = (name: string, x: number) => ({
+    id: name, name, spec: "257", info: { talents: [] },
+    advancedActions: [10, 11, 12, 13].map(t => ({
+      timestamp: t * 1000, logLine: { timestamp: t * 1000 }, advancedActorPositionX: x, advancedActorPositionY: 100,
+    })),
+  });
+  const owner = unit("o", 100);
+  const check = (x: number, late = true) => checkNamedRemoval({
+    owner, players: [owner], units: [owner], legacy: { startTime: 0, endTime: 60000 },
+    menu: late ? "- type=missed-cleanse t=10s units=ally facts={cc=Polymorph, latencyS=5}"
+      : "- type=missed-cleanse t=10s units=ally facts={cc=Polymorph, ownerDispelSpell=Purify}",
+    byName: new Map([["ally", unit("ally", x)]]),
+    start: 0, bump: vi.fn(), violate,
+  } as unknown as IRoundCtx, {
+    allyCleanse: [], missedCleanseWindows: [{ targetName: "ally", spellId: "118", spellName: "Polymorph",
+      dispelType: "Magic", timeSeconds: 10, durationSeconds: 5 }],
+    lateCleanseWindows: [{ targetName: "ally", spellId: "118", spellName: "Polymorph",
+      dispelType: "Magic", timeSeconds: 10, durationSeconds: 5 }],
+  } as never);
+  check(110);
+  expect(violate).not.toHaveBeenCalled();
+  check(180);
+  expect(violate.mock.calls.map(c => c[0])).toEqual(["lateCleanseReach"]);
+  violate.mockClear();
+  check(180, false);
+  expect(violate.mock.calls.map(c => c[0])).toEqual(["spentTeamCleanseNamed", "spentOwnerCleanseNamed"]);
 });

@@ -102,11 +102,12 @@ describe("buildFindingsPrompt", () => {
     expect(p).toMatch(/eligibleDispellers/);
     // F-C7 (triage 2026-09-29): the owner has no dispel SPELL for the type —
     // not "the class CANNOT remove it" (a rogue's Cloak of Shadows can).
-    // T664 review (user 12-10): at-the-moment — no dispel in hand during
-    // the window, a spent / cooling one included
-    expect(p).toMatch(
-      /had no dispel for this debuff type in hand during this window — none in their kit, or the one they have was on cooldown or otherwise unavailable then/,
-    );
+    expect(p).toContain("the owner did not have a removal for this debuff type ready, free to cast and within reach for a continuous 3 seconds during this window");
+    expect(p).toContain("Its absence alone never means the owner dispelled it or was the one who was late");
+    expect(p).toContain("every teammate listed in facts.eligibleDispellers");
+    expect(p).toContain("when missing positions leave the owner’s reach unknown");
+    expect(p).not.toContain('facts.ownerSelfRemoval (with ownerCanDispel="no" only)');
+    expect(p).not.toContain("the owner could not dispel it then");
     expect(p).not.toMatch(/has no dispel spell for this debuff type/);
     expect(p).not.toMatch(/CANNOT remove this debuff type/);
     // F-C15: a curse is not a CC
@@ -742,6 +743,10 @@ describe("FT-T15 M1–M4 (2026-10-10): a legend names every fact key its rows ca
     });
     expect(legend).not.toMatch(/seconds without a friendly dispel/);
     expect(legend).toMatch(/facts\.latencyS/);
+    expect(legend).not.toMatch(/facts\.latencyS seconds after (?:it landed|landing)/);
+    expect(legend).toContain("the start of the first continuous 3-second interval");
+    expect(legend).toContain("facts.ownerDispelSpell");
+    expect(legend).toContain("facts.eligibleDispellers");
     expect(legend).toMatch(/the debuff WAS dispelled/);
     expect(legend).toMatch(/never write that nobody dispelled it/);
     for (const key of [

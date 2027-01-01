@@ -1390,6 +1390,10 @@ export function missedCleanseEvents(
     | "postCcAbsorbed"
     | "cleanseWasOnCD"
     | "spentOrdinary"
+    | "actionableRemovals"
+    | "actualRemoverId"
+    | "laterDispellerIds"
+    | "unknownReachIds"
     | "dispellersLockedOut"
     | "dispellersBlockedS"
     | "losReachable"
@@ -1470,14 +1474,11 @@ export function missedCleanseEvents(
           ? w.worth !== "skip"
           : w.priority === "Critical" || w.priority === "High") &&
         !w.cleanseWasOnCD &&
-        // Feasibility gate (2026-08-02): windows where the dispellers were
-        // CC'd/locked out with no reaction window, or where position data
-        // exists and everyone was out of range / had no line of sight, do not
-        // enter the coaching menu — there is nothing to coach. losReachable
-        // === null (no position data) never flips the verdict; the tri-state
-        // is an iron rule.
-        !w.dispellersLockedOut &&
-        w.losReachable !== false &&
+        // Older summaries have only the early team sweep. New summaries
+        // require a continuous opportunity anywhere in the window.
+        (w.actionableRemovals
+          ? w.actionableRemovals.length > 0
+          : !w.dispellersLockedOut && w.losReachable !== false) &&
         // Owner capability gate: solo shuffle has nobody to hand this off to.
         (canRemoveNow(owner, w) || !isShuffle),
     )
@@ -1666,7 +1667,10 @@ export function missedCleanseEvents(
           ...(ownerCanDispel
             ? {}
             : {
-                ownerCanDispel: "no",
+                ...((w.actualRemoverId && w.actualRemoverId === owner.id) ||
+                  w.laterDispellerIds?.includes(owner.id) || w.unknownReachIds?.includes(owner.id)
+                  ? {}
+                  : { ownerCanDispel: "no" }),
                 // W1a (2026-09-25): a teammate already dead when the CC landed
                 // cannot be asked to dispel it (1e37).
                 eligibleDispellers:
