@@ -343,8 +343,8 @@ export function reading(
 export interface StackRound {
   combat: AtomicArenaCombat;
   streams: RawStreams | undefined;
-  /** what the evidence was when it was bound */
-  shape?: string;
+  /** what was in the evidence when it was bound (`contentOf`) */
+  content?: readonly unknown[];
   /** its own number, for what is kept of a reading elsewhere */
   no: number;
   /** how many rows it had then */
@@ -356,49 +356,33 @@ const roundOf = new WeakMap<object, StackRound>();
 const roundsOf = new WeakMap<object, WeakMap<object, StackRound>>();
 const NO_STREAMS = {};
 /** An evidence object changed in place is other evidence, also where nothing
- * was added or taken out: the binding goes by what is in it. One that cannot
- * be read is bound all the same: unbound, its readers would fall back on the
- * ledger, where the stack's own answer is `stack-error`. */
-const shapeOf = (streams: RawStreams | undefined): string => {
-  if (!streams) return "";
+ * was added or taken out: the binding goes by what was in it, value by value —
+ * every field at any depth, with its name and each list's length, as numbers
+ * and strings nobody can write to (a hash two evidences share is no proof).
+ * One that cannot be read is bound all the same: unbound, its readers would
+ * have no round to ask. */
+const contentOf = (streams: RawStreams | undefined): readonly unknown[] => {
+  const out: unknown[] = [];
+  const add = (v: unknown): void => {
+    if (v === null || typeof v !== "object") out.push(v);
+    else if (Array.isArray(v)) {
+      out.push(v.length);
+      for (const x of v) add(x);
+    } else
+      for (const [k, x] of Object.entries(v)) {
+        out.push(k);
+        add(x);
+      }
+  };
   try {
-    const { available, castFailed, manaSamples, roundLines } = streams;
-    let hash = 0x811c9dc5;
-    const add = (value: string | number | undefined) => {
-      const text = String(value);
-      for (let i = 0; i < text.length; i++)
-        hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193);
-      hash = Math.imul(hash ^ 0x1f, 0x01000193);
-    };
-    for (const f of castFailed ?? [])
-      for (const v of [f.lineIndex, f.tSeconds, f.unitGuid, f.spellId, f.reason])
-        add(v);
-    for (const m of manaSamples ?? [])
-      for (const v of [m.lineIndex, m.tSeconds, m.unitGuid, m.mana, m.manaMax])
-        add(v);
-    for (const ms of roundLines?.stamps ?? []) add(ms);
-    for (const [i, text] of roundLines?.rows ?? []) {
-      add(i);
-      add(text);
-    }
-    const { roster = [], unsettled = [] } = roundLines?.facts ?? {};
-    for (const f of roster)
-      for (const v of [f.line, f.id, f.name ?? "", f.kind, f.reaction, f.ownerId])
-        add(v);
-    for (const u of unsettled)
-      for (const v of [u.line, u.from, u.until, u.as]) add(v);
-    return [
-      available,
-      castFailed?.length,
-      manaSamples?.length,
-      roundLines?.stamps.length,
-      roundLines?.rows.length,
-      hash >>> 0,
-    ].join();
+    add(streams);
+    return out;
   } catch {
-    return "unreadable";
+    return [{}]; // (the same as nothing, this one read again included)
   }
 };
+const sameContent = (a: readonly unknown[], b: readonly unknown[]): boolean =>
+  a.length === b.length && a.every((v, i) => Object.is(v, b[i]));
 let rounds = 0;
 
 /** How many rows it has: a round that had some put in since it was bound
@@ -419,10 +403,11 @@ function bindingFor(
   const held = roundsOf.get(combat) ?? new WeakMap<object, StackRound>();
   roundsOf.set(combat, held);
   const key = streams ?? NO_STREAMS;
-  const [shape, rows] = [shapeOf(streams), rowsIn(combat)];
+  const [content, rows] = [contentOf(streams), rowsIn(combat)];
   const known = held.get(key);
-  if (known?.shape === shape && known.rows === rows) return known;
-  const round = { combat, streams, shape, rows, no: ++rounds };
+  if (known?.rows === rows && sameContent(known.content ?? [], content))
+    return known;
+  const round = { combat, streams, content, rows, no: ++rounds };
   held.set(key, round);
   return round;
 }

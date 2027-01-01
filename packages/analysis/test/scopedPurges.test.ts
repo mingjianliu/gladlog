@@ -492,6 +492,15 @@ describe("missedPurgeNotActionable — the formatter's three 'not actionable' co
     expect(agree({ purgeReadyAtSeconds: 103.6 }).onCooldownThroughout).toBe(
       true,
     );
+    // down, and nobody can say when it came back: neither "the whole buff"
+    // nor a time is said
+    const undated = { purgeReadyAtSeconds: Infinity };
+    expect(agree(undated).onCooldownThroughout).toBe(false);
+    expect(
+      formatMissedPurgeExemption(w(undated)).endsWith(
+        " | purge on cooldown at application",
+      ),
+    ).toBe(true);
     // 4.6 s left: the tool came back in time
     expect(agree({ purgeReadyAtSeconds: 103.4 }).onCooldownThroughout).toBe(
       false,

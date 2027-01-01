@@ -102,7 +102,8 @@ function perLoadout<T extends object>(
   };
 }
 
-/** The entries whose definition traded spells on 12.1.5, traded back. */
+/** The entries whose definition traded spells on 12.1.5, traded back; each a
+ * copy, for what is kept may hold nothing its owner can write to. */
 const traded = perLoadout((_spec, talents) =>
   talents.map((t) => {
     if (!t) return t;
@@ -112,7 +113,7 @@ const traded = perLoadout((_spec, talents) =>
       if (t.id1 === b[0] && t.id2 === b[1])
         return { ...t, id1: a[0], id2: a[1] };
     }
-    return t;
+    return { ...t };
   }),
 );
 
@@ -183,15 +184,12 @@ export const ensureHeroTalents = (): Promise<void> => heroLoad;
 /** Whether the hero-talent table has loaded (synchronous probe). */
 export const heroTalentsReady = (): boolean => heroReady;
 
-export const findHeroTalent = memoizeWhenReady(
-  () => heroReady,
-  (talents: ({ id2: number } | null)[]): HeroTalent | null => {
-    const heroTalentId = talents.find(
-      (e) => e && Object.keys(heroTalentMap).includes(`${e.id2}`),
-    );
-    return heroTalentId ? heroTalentMap[heroTalentId.id2] : null;
-  },
-);
+export const findHeroTalent = (
+  talents: ({ id2: number } | null)[],
+): HeroTalent | null => {
+  const entry = talents.find((e) => e && Object.hasOwn(heroTalentMap, e.id2));
+  return entry ? heroTalentMap[entry.id2]! : null;
+};
 
 /**
  * The complete universe of hero-tree names (e.g. "Flameshaper") from the SAME

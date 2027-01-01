@@ -26,6 +26,7 @@ import {
   stackRoundOf,
   stackRoundOfUnit,
 } from "../src/utils/stackReadiness";
+import { findHeroTalent } from "../src/utils/talents";
 import {
   makeAdvancedAction,
   makeAuraEvent,
@@ -327,6 +328,42 @@ describe("只取决于玩家配置的读数", () => {
     i.talents.push({ id1: 81616, id2: 102604, count: 1 });
     expect(ids(i)).toContain(PROTECTION);
   });
+
+  it("复审 5:留着的不借用配置里的条目:换成等值的一份,再改摘下来的那份,读数不变", () => {
+    // (before 12.1.5: the entries go through the trade, which copies)
+    const day = (i: ReturnType<typeof info>) => {
+      const startTime = Date.UTC(2026, 7, 1);
+      const unit = makeUnit("p", {
+        ...paladin,
+        info: i,
+        spellCastEvents: [
+          { ...cast("19750", 1), logLine: { ...cast("19750", 1).logLine, timestamp: startTime + 1000 } },
+        ],
+      } as never);
+      return extractMajorCooldowns(unit, {
+        startTime,
+        endTime: startTime + 60_000,
+        units: { p: unit },
+      } as never)
+        .map((cd) => cd.spellId)
+        .sort();
+    };
+    const i = info();
+    const had = day(i);
+    expect(had).toContain(PROTECTION);
+    const [taken] = i.talents;
+    i.talents[0] = { ...taken! };
+    taken!.count = 0;
+    expect(day({ ...i })).toEqual(had);
+  });
+
+  it("复审 5:英雄天赋按数组现在的内容读", () => {
+    const talents = [{ id2: 123362 }];
+    const first = findHeroTalent(talents)?.name;
+    talents[0]!.id2 = 123359;
+    expect(findHeroTalent(talents)?.name).toBe(findHeroTalent([{ id2: 123359 }])?.name);
+    expect(findHeroTalent(talents)?.name).not.toBe(first);
+  });
 });
 
 describe("切面上不知道的事", () => {
@@ -404,6 +441,26 @@ describe("别处留着的读数,什么变了就要重读", () => {
     attachStackRound(combat, streams);
     attachStackRound(written(50), full());
     expect(read()).toBe(1);
+  });
+
+  it("复审 5:证据改了一行,哈希撞上了也不是同一份", () => {
+    use("A", { unknown: "drop" });
+    const vial = (streams: ReturnType<typeof full>, combat = round(rogue)) => {
+      attachStackRound(combat, streams);
+      return stackProvider().cooldown(stackRoundOf(combat), HERO, VIAL, START + 3000, HERO);
+    };
+    const gate = "ARENA_MATCH_START,572,42,Rated Solo Shuffle,0";
+    const streams = full();
+    const first = streams.roundLines!.rows[0]!;
+    expect(first[1]).toContain(gate);
+    // the two lines an FNV-1a of 32 bits cannot tell apart
+    first[1] = `${first[1].split("  ")[0]}  ${gate},234375108`;
+    const combat = round(rogue);
+    expect(vial(streams, combat)?.state).toBe("ready");
+    first[1] = `${first[1].split("  ")[0]}  XXXXX_XXXXX_XXXXX,572,42,Rated Solo Shuffle,0,467909655`;
+    const again = vial(streams, combat);
+    expect(again).toEqual(vial(structuredClone(streams)));
+    expect(again?.state).toBe("unknown");
   });
 
   it("只有一个单位换了绑定,也重读", () => {
