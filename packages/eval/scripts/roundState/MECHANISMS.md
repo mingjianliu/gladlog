@@ -223,7 +223,7 @@ Cast time, the cost of each resource, and delivered effects require separate pro
 ## 临时次数和免耗的按键反查 · 12.1.7.71319
 
 [按键门](alternatives.ts)与[合成反例](../../test/actionTemporaryCharge.test.ts)调用
-[temporaryCharge](../../../analysis/src/actionWindows/temporaryCharge.ts)。固定冷却两个否定出口的接线待协调。查询只读此前的行，历史消耗同毫秒按行号截断。除明确的剩余剂量外，以下授权不证明就绪。
+[temporaryCharge](../../../analysis/src/actionWindows/temporaryCharge.ts)。固定冷却的两个否定出口共用此谓词，见[接线回归](../../test/actionCooldownGrants.test.ts)。查询只读此前的行，历史消耗同毫秒按行号截断。除明确的剩余剂量外，以下授权不证明就绪。
 
 [行序与计时](../../../analysis/src/actionWindows/grantTiming.ts) 对 1833、198793、703 的授权移除保留 `CAST_ROW_LAG_MAX_MS`。1833 和 1480 的 198793 在当前无授权时追溯最近一次可证付费，按类别的 12、25 秒扣显示余量。中间可能免费的施放不重启恢复。SpellCooldowns 191、22851 的独立短锁分别为 1000、750 毫秒。实测最短间隔 968、751 毫秒，两者均预留整个行延迟余量。
 
