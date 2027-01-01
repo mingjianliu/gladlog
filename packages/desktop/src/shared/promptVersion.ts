@@ -2224,5 +2224,8 @@
  *  v760 (2027-01-01): missed-cleanse eligibility and late dispel timing
  *  use the first continuous three-second opportunity for the same removal.
  *  See docs/prompt-version-history.md.
+ *  v761 (2027-01-01): ordinary cleanse opportunities exclude Mass Dispel.
+ *  A refused Mass Dispel is reported separately from ordinary attempts.
+ *  See docs/prompt-version-history.md.
  */
-export const PROMPT_VERSION = 760;
+export const PROMPT_VERSION = 761;
