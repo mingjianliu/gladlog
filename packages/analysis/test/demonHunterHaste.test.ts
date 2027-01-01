@@ -74,7 +74,7 @@ describe("demonHunterHasteWindows", () => {
     );
   });
 
-  it("空虚按层数逐段算,没点天赋不算", () => {
+  it("万界空虚按层数逐段算,没点天赋不算", () => {
     const u = hunter(Spec.DemonHunter_Devourer, [
       [12, 40],
       [14, 100],
@@ -105,7 +105,7 @@ describe("demonHunterHasteWindows", () => {
     ]);
   });
 
-  it("两人给的同一光环只算一次,持久折磨只给浩劫", () => {
+  it("两人给的同一光环只算一次,弥久苦痛只给浩劫", () => {
     const two = map(iv("10060", 5, 20), iv("10060", 8, 23));
     expect(read(hunter(), two)).toEqual([
       { fromSeconds: 5, toSeconds: 23, mult: 1.2 },
@@ -123,7 +123,7 @@ describe("demonHunterHasteWindows", () => {
 
 describe("demonHunterHasteScaled", () => {
   const dev = hunter(Spec.DemonHunter_Devourer);
-  it("收割只在点了影刃时吃急速", () => {
+  it("收割只在点了晦暗之刃时吃急速", () => {
     expect(demonHunterHasteScaled(dev, "1226019", all)).toBe(true);
     expect(demonHunterHasteScaled(dev, "1245453", none)).toBe(false);
   });

@@ -38,8 +38,8 @@ import { effects } from "../actionWindows/actionSwiftmend";
 import { directCastRows, selectedInstantRules } from "../actionWindows/actionTiming";
 import { invocationAuras,invocationChildren } from "../actionWindows/actionTriggered";
 import { allyButtons, openingAuras, rateAuras, rateCarriers, selfButtons, tolerances } from "../actionWindows/actionVariable";
-import { eruptionDiscountAuras, regrowthManaRules } from "../actionWindows/stepPower";
 import { armamentOpportunityIds } from "../actionWindows/armamentOpportunities";
+import { eruptionDiscountAuras, regrowthManaRules } from "../actionWindows/stepPower";
 import { temporaryChargeTalents } from "../actionWindows/temporaryCharge";
 import { temporaryChargeIds } from "../actionWindows/temporaryCharge";
 import {
@@ -197,6 +197,9 @@ import {
   HAVOC_FURY_COSTS,
   SHATTERED_DESTINY_TALENT_ID,
 } from "../utils/demonForm";
+import { eradicateIds } from "../utils/demonHunterEradicate";
+import { formCooldownIds } from "../utils/demonHunterFormCooldown";
+import { demonHunterHasteIds } from "../utils/demonHunterHaste";
 import { demonHunterReceiptRecoveries } from "../utils/demonHunterReceiptRecharge";
 import { devourerRecovery } from "../utils/devourerRecharge";
 import {
@@ -504,7 +507,8 @@ BREWS,   CONSUMED_BUFF_PRESS_COOLDOWNS,
 LEAD_THE_CHARGE_CLASS_ROWS,
   ON_INTERRUPT_COOLDOWN_REDUCTIONS,
   PER_PRESS_STACK_COOLDOWNS,
-SHAMAN_TOTEM_IDS,   STACKED_RATE_CARRIERS,
+SHAMAN_TOTEM_IDS,     SHARED_COOLDOWN_MATES,
+STACKED_RATE_CARRIERS,
 THERMAL_FINGERS_TALENTS,   TIME_SPIRAL_FREE_PRESSES,
   UNPRICED_COOLDOWN_TALENTS,
   UP_TO_COOLDOWN_REDUCTIONS,
@@ -763,6 +767,9 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   t("demonHunterReceiptRecharge.demonHunterReceiptRecoveries", "utils/demonHunterReceiptRecharge.ts", "mixed", () =>
     demonHunterReceiptRecoveries.flatMap((row) => [row.key, ...row.targets, ...row.relatedIds]),
   ),
+  t("demonHunterHaste.demonHunterHasteIds", "utils/demonHunterHaste.ts", "mixed", () => demonHunterHasteIds),
+  t("demonHunterEradicate.eradicateIds", "utils/demonHunterEradicate.ts", "mixed", () => eradicateIds),
+  t("demonHunterFormCooldown.formCooldownIds", "utils/demonHunterFormCooldown.ts", "mixed", () => formCooldownIds),
   t("ascendanceRecharge.ascendanceRecovery", "utils/ascendanceRecharge.ts", "mixed", () =>
     [ascendanceRecovery.key, ascendanceRecovery.target, ...ascendanceRecovery.relatedIds],
   ),
@@ -2320,6 +2327,9 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
     FRENZIED_REGENERATION_STARLORD.talentId,
     FRENZIED_REGENERATION_STARLORD.auraId,
   ]),
+  t("SHARED_COOLDOWN_MATES", "data/talentScriptedCooldowns.ts", "cast", () =>
+    Object.entries(SHARED_COOLDOWN_MATES).flatMap(([id, mates]) => [id, ...mates]),
+  ),
   t("FELBLADE_RETREAT_SPENDS", "data/talentScriptedCooldowns.ts", "mixed", () => [
     FELBLADE_RETREAT_SPENDS.spellId,
     FELBLADE_RETREAT_SPENDS.talentId,

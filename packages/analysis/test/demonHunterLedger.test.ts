@@ -111,14 +111,14 @@ describe("吞噬:收割的充能", () => {
     ]);
     expect(back(plain("1226019"), 12.1) - back(fed("1226019"), 12.1)).toBeCloseTo(2, 5);
   });
-  it("渴望时刻返一层,不是两层", () => {
+  it("噬欲时刻返一层,不是两层", () => {
     const e = ledger(Spec.DemonHunter_Devourer, base, [
       ...spent,
       ["on", "1238495", 14],
     ])("1226019");
     expect(cdChargesReadyAt(e, 15)).toBe(1);
   });
-  it("没点影刃不吃急速,点了才吃", () => {
+  it("没点晦暗之刃不吃急速,点了才吃", () => {
     const read = (talents: object[]) =>
       ledger(Spec.DemonHunter_Devourer, talents, spent, 880)("1226019");
     expect(read(base).cooldownSeconds).toBe(8);
@@ -137,7 +137,7 @@ describe("吞噬:收割的充能", () => {
     expect(cdChargesReadyAt(e, 13)).toBe(0);
     expect(back(e, 12.1)).toBeCloseTo(17.5, 5);
   });
-  it("灌注让点了影刃的收割更快转好", () => {
+  it("灌注让点了晦暗之刃的收割更快转好", () => {
     const rows: Row[] = [["on", "10060", 9], ...spent];
     const at = (talents: object[]) =>
       back(ledger(Spec.DemonHunter_Devourer, talents, rows)("1226019"), 12.1);
@@ -145,7 +145,7 @@ describe("吞噬:收割的充能", () => {
     // 8 s of work at 1.2 from the first press on
     expect(at([...base, T.umbralBlade])).toBeCloseTo(16.2, 5);
   });
-  it("群体加速:进虚空变形返一层", () => {
+  it("质量加速:进虚空变形返一层", () => {
     const rows: Row[] = [...spent, ["on", "1217607", 14]];
     const charges = (talents: object[]) =>
       cdChargesReadyAt(
