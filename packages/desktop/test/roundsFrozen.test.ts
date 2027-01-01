@@ -77,8 +77,13 @@ describe("进了分析的回合没有人改写", () => {
       title: c.type,
       explanation: "",
     })) as never;
-  const withStack = async <T>(work: () => Promise<T>): Promise<T> => {
-    const back = setActionStack("D", { unknown: "drop" });
+  const withStack = async <T>(
+    work: () => Promise<T>,
+    // (the written round's one external has a press the log lost: unknown, and
+    // with it dropped no pack is left to read)
+    unknown: "drop" | "accuse" = "accuse",
+  ): Promise<T> => {
+    const back = setActionStack("D", { unknown });
     setRoundsFrozenForTest(true);
     stackCounts.errors.clear();
     try {
