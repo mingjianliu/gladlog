@@ -171,6 +171,7 @@ import { eradicatePressMs } from "./demonHunterEradicate";
 import {
   formCooldownSeconds,
   isPressOutsideForm,
+  withoutFormRestatements,
 } from "./demonHunterFormCooldown";
 import {
   demonHunterHasteScaled,
@@ -9293,8 +9294,18 @@ function buildCooldownEntry(
   // (a use is dated by what earned it: `earnedAtMs`)
   const triggerInRound = (g: { atMs: number; earnedAtMs?: number }) =>
     (g.earnedAtMs ?? g.atMs) <= roundEndAtMs;
+  // Void Metamorphosis entries and ends are counted off this unit's rows
+  const formUnit =
+    unit.spec === CombatUnitSpec.DemonHunter_Devourer
+      ? withoutFormRestatements(
+          unit,
+          selfBuffIntervalsOf(unit, combat).byId.get("1217607"),
+          matchStartMs,
+          roundEndAtMs,
+        )
+      : unit;
   const resetAtSeconds = eventTriggersFor(
-    unit,
+    formUnit,
     // a dated row (GH #193) resolves per trigger below
     reductions.filter(
       (r) =>
@@ -9798,7 +9809,7 @@ function buildCooldownEntry(
     const atMs = Math.round(matchStartMs + c.timeSeconds * 1000);
     const line = castEvents.find((e) => e.logLine.timestamp === atMs)?.logLine
       .lineIndex;
-    if (isPressOutsideForm(unit, spell.spellId, { atMs, line }))
+    if (isPressOutsideForm(formUnit, spell.spellId, { atMs, line }))
       c.cooldownSecondsOverride = 0;
   }
 
@@ -9980,7 +9991,7 @@ function buildCooldownEntry(
       cooldownSeconds,
       [
         ...eventTriggersFor(
-          unit,
+          formUnit,
           reductions,
           holds,
           rankOf,
@@ -10014,7 +10025,7 @@ function buildCooldownEntry(
     chargeEffects = {
       reductions: [
         ...eventTriggersFor(
-          unit,
+          formUnit,
           reductions,
           holds,
           rankOf,

@@ -28,6 +28,7 @@ const T = {
   reapCharge: talent(110009, 136499),
   craving: talent(107770, 133106),
   metamorphosis: talent(107340, 132282),
+  violentTransformation: talent(110115, 136622),
   umbralBlade: talent(107997, 133368),
   voidpurge: talent(110174, 136699),
   massAcceleration: talent(109447, 135665),
@@ -248,4 +249,66 @@ describe("审查第一轮的反例", () => {
     expect(exactBack(e, 56.5)).toBeCloseTo(57, 5);
   });
 
+  const spentInForm: Row[] = [
+    ...entered,
+    ["cast", "1245453", 47],
+    ["cast", "1245453", 49],
+  ];
+  it("形态光环重报不是又进了一次形态", () => {
+    const talents = [T.metamorphosis, T.massAcceleration, T.reapCharge];
+    const at = (rows: Row[]) =>
+      cdChargesReadyAt(
+        ledger(Spec.DemonHunter_Devourer, talents, rows)("1226019"),
+        51,
+      );
+    expect(at([...spentInForm, ["on", "1217607", 50]])).toBe(0);
+    // removed and applied again a millisecond later: the same form
+    expect(
+      at([
+        ...spentInForm,
+        ["off", "1217607", 50],
+        ["on", "1217607", 50.001],
+        ["off", "1217607", 66],
+      ]),
+    ).toBe(0);
+    // a real second entry still returns one
+    expect(
+      at([...spentInForm, ["off", "1217607", 49.5], ["on", "1217607", 50]]),
+    ).toBe(1);
+  });
+  it("猛烈变形:重报也不重置灵魂献祭", () => {
+    const read = (rows: Row[]) =>
+      ledger(
+        Spec.DemonHunter_Devourer,
+        [T.metamorphosis, T.violentTransformation],
+        [...entered, ["cast", "1241937", 47], ...rows],
+      )("1241937");
+    expect(exactBack(read([["on", "1217607", 50]]), 51)).toBeCloseTo(107, 5);
+    expect(
+      exactBack(read([["off", "1217607", 49], ["on", "1217607", 50]]), 51),
+    ).toBeCloseTo(50, 5);
+  });
+  it("形态重报、重播都不让虚空射线提前转好", () => {
+    const read = (rows: Row[]) =>
+      exactBack(
+        ledger(Spec.DemonHunter_Devourer, [T.metamorphosis], [
+          ...entered,
+          ["cast", "473728", 50],
+          ...rows,
+        ])("473728"),
+        55,
+      );
+    expect(
+      read([
+        ["off", "1217607", 54],
+        ["on", "1217607", 54.001],
+        ["off", "1217607", 68],
+      ]),
+    ).toBeCloseTo(66, 5);
+    expect(read([["on", "1217607", 54], ["off", "1217607", 68]])).toBeCloseTo(
+      66,
+      5,
+    );
+    expect(read([["off", "1217607", 54]])).toBeCloseTo(54, 5);
+  });
 });
