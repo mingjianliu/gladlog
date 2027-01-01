@@ -5644,6 +5644,7 @@ function readyDuringHealerControl(
   try {
     return readyDuringHealerControlRuns(...args).map((r) => r.name);
   } catch {
+    recordProductionFailure("candidateFindings.readyDuringControl");
     return [];
   }
 }
