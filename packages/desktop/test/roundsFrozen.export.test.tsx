@@ -10,7 +10,7 @@ import { ExportReportPage } from "../src/renderer/src/report/ExportReportPage";
 import { storedRounds } from "./support/productSurface";
 import { AFTER_1215, writtenRound } from "./support/writtenRounds";
 
-type Page = { __gladlogFixture?: unknown; __gladlogExportReady?: boolean };
+type Page = { __gladlogFixture?: unknown; __gladlogExport?: string };
 
 describe("导出页", () => {
   it("回合冻住、行动栈开着:画得出来,没有人改写,都有绑定", async () => {
@@ -22,7 +22,7 @@ describe("导出页", () => {
       },
       icon: { get: async () => null },
     };
-    page.__gladlogExportReady = undefined;
+    page.__gladlogExport = undefined;
     const logged = vi.spyOn(console, "error");
     const back = setActionStack("D", { unknown: "drop" });
     setRoundsFrozenForTest(true);
@@ -33,7 +33,7 @@ describe("导出页", () => {
       expect(
         await screen.findByTestId("rpt-overflow-btn", {}, { timeout: 30_000 }),
       ).toBeTruthy();
-      await waitFor(() => expect(page.__gladlogExportReady).toBe(true), {
+      await waitFor(() => expect(page.__gladlogExport).toBe("ready"), {
         timeout: 30_000,
       });
       // the page did ask the stack

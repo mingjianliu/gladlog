@@ -50,6 +50,7 @@ report/derive/idMemo.ts#cache	module Map	given	stores nothing before every table
 report/derive/idMemo.ts#identities	module WeakMap
 report/derive/inlineRich.tsx#bucketCache	module let	given	keyed by the name index, null before the names are in	test/lazyTableReaders.proofs.test.ts › 行内富文本:名字表没到时不建索引
 report/derive/legacySource.ts#cache	module Map
+report/derive/legacySource.ts#onRead	module let
 report/derive/mistakes.ts#localized	module WeakMap
 report/derive/offThread/offThreadDerive.ts#inflightInput	module WeakMap
 report/derive/offThread/offThreadDerive.ts#inflightMistakes	module WeakMap
@@ -65,11 +66,15 @@ report/derive/offThread/offThreadDerive.ts#watchdog	module let
 report/derive/offThread/offThreadDerive.ts#worker	module let	given	the worker	test/offThreadDerive.test.tsx › 没有 worker:prepare* 返回 null
 report/derive/offThread/useAnalysisInput.ts#useAnalysisInput.plan	useMemo	hero+talents+names	off until `enabled`, a required argument and a dep: useAnalysisData()	test/lazyTablesPage.test.tsx › 视频页:缓存的 AI 结论在到齐后出现
 report/derive/rawStreamsCache.ts#cache	module Map	given	raw log rows	test/rawStreamsCache.test.ts › late raw results stay with the exact revision
+report/derive/rawStreamsCache.ts#entered	module WeakMap
 report/derive/rawStreamsCache.ts#inFlight	module Map
 report/derive/rawStreamsCache.ts#listeners	module Map
 report/derive/rawStreamsCache.ts#openReads	module WeakMap	given	raw log rows	test/rawStreamsCache.test.ts › late raw results stay with the exact revision
+report/derive/rawStreamsCache.ts#streamsNo	module let
+report/derive/rawStreamsCache.ts#streamsSeen	module WeakMap
 report/derive/sourceMemo.ts#cache	module Map	given	stores nothing before every table is in	test/sourceMemo.test.ts › 分析数据表没载完之前什么都不存
 report/derive/sourceMemo.ts#dataReady	module let
 report/derive/sourceMemo.ts#evictedInFill	module let	given	which sources lost their entry in a fill	test/sourceMemo.test.ts › 填到一半条目被淘汰
 report/derive/sourceMemo.ts#onUse	module let
+report/derive/sourceMemo.ts#scope	module let	given	two questions, no value	test/sourceMemoScope.test.ts › 读法不同,同一个键各存各的
 report/derive/sourceMemo.ts#unkept	module let	given	which keys were not kept in a fill	test/sourceMemo.test.ts › 数据表在填到一半时才就绪

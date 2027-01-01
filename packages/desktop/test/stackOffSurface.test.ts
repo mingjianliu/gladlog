@@ -127,10 +127,11 @@ const UNCALLED: Readonly<Record<string, readonly string[]>> = {
   "only with the stack on: where a page hears of its errors": ["onStackError"],
   "counts a recovery from an error": ["recordProductionFailure"],
   "loads or looks up a data table": [
-    "analysisDataReady",
+    "analysisDataEpoch",
     "englishNameIndex",
     "ensureHeroTalents",
     "ensureSpellNames",
+    "ensureTalentData",
     "spellNamesReady",
   ],
   "reads the model's reply, or facts already stored": [

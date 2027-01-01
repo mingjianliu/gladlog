@@ -69,9 +69,8 @@ const scoped = (source: ReportSource, key: string): string => {
   const under = scope?.of(source);
   return under ? `${key}\u0000${under}` : key;
 };
-const computed = <T>(source: ReportSource, compute: () => T): T => {
+const entered = (source: ReportSource): void => {
   if (scope?.of(source)) scope.enter(source);
-  return compute();
 };
 
 /** Forget everything kept for `source` — called when its legacy copy is
@@ -158,7 +157,8 @@ export function sourceMemo<T>(
     onUse?.(source);
     if (entry.has(key)) return entry.get(key) as T;
   }
-  const value = computed(source, compute);
+  entered(source);
+  const value = compute();
   if (!dataReady) {
     let missed = unkept.get(source);
     if (!missed) unkept.set(source, (missed = new Set()));
@@ -199,7 +199,8 @@ export function sourceMemoWith<T>(
     slot.inputs.every((v, i) => Object.is(v, inputs[i]));
   if (!same) {
     slot.inputs = inputs;
-    slot.value = computed(source, compute);
+    entered(source);
+    slot.value = compute();
   }
   return slot.value;
 }

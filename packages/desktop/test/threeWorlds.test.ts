@@ -239,7 +239,8 @@ describe("放回去就要报:手写的菜单", () => {
     type,
     t,
     unitNames: ["A"],
-    facts: { t: String(t), ...facts },
+    // (the cd-waste row has no t of its own)
+    facts: { ...(type !== "cd-waste" && { t: String(t) }), ...facts },
     ...more,
   });
   const page = (...candidates: CandidateEvent[]): Surface => ({
