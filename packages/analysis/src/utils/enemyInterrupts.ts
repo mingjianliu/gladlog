@@ -758,6 +758,8 @@ export interface IEnemyInterruptState {
    * now (triage res-readiness F-C5b, ruling A′16). false when the round's
    * units were not handed in — unknown is never "blocked". */
   ccd: boolean;
+  /** whether it was kept from casting is not known (`untold`) */
+  ccdUntold?: true;
   /** whether it was off cooldown is not told (`untold`) — it is on none of
    * the lists the cooldown decides (`isInterruptUsable`), and a line that
    * says no kick was up needs every one of them told */
@@ -887,6 +889,7 @@ export function computeEnemyInterruptAvailability(
       seen,
       assumedReady: cdRemainingSeconds === 0 && !seen,
       ccd,
+      ...(untold(control) && { ccdUntold: true as const }),
       // (one on cooldown is no kick, whatever holds its caster)
       ...(((combat && interruptUntold(enemy, def.spellId, atMs)) ||
         (remainingMs === 0 && untold(control))) && { untold: true as const }),

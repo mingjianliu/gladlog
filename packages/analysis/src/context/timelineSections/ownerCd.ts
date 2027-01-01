@@ -746,7 +746,7 @@ export function emitOwnerCdEntries(
           const open = states.filter((s) => s.untold);
           if (upKicks.length > 0) {
             interruptNote = ` | enemy interrupts UP: ${upKicks.map(kickLabel).join(", ")}`;
-          } else if (open.some((s) => !s.ccd)) {
+          } else if (open.some((s) => !s.ccd || s.ccdUntold)) {
             // whether one was up is not told: neither "UP" nor "none"
           } else if (ccdKicks.length > 0) {
             interruptNote = ` | no enemy interrupt usable (CC'd: ${ccdKicks.map(kickLabel).join(", ")})`;
