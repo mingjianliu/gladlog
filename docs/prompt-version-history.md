@@ -8953,6 +8953,17 @@ machine; 605 | 1215, contexts 3,519 | 2,955): changed contexts 555 | 595; scan5
 in-total violations on 605 28,377 -> 28,363; one kind rose on each corpus,
 resEnemySameSecondPressMissing / noAura (inventory) 205 -> 221 | 176 -> 194,
 T260's own exemption as in B212; gates identical on both.
+Correction (T433, GH #254 B258 F1; pipeline T681): T269 asked for two legs and
+only one was coded. The coded leg is the cut empower hold's cast row (Dream
+Breath / Fire Breath `back`, above). The other leg was Hover refused "Not yet
+recovered" while the model still held a charge back. It was never coded: T269's
+commits change only `cutHolds` / `rowIsCutHold` in cooldowns.ts, and Hover's
+charge model is untouched in this batch. scan5 t137 hoverRefusedAfterBack
+stays 0 | 6 (1215 7b14969f, a Devastation round). The Hover leg was split off:
+T449 (investigated from DB2, record-only; the Time Stop pause T454 is held),
+then the 0.3.1 fixes d7310cd7c (Time Skip × Blessing of the Bronze) and
+3efb70fe6 (Flow State × Blessing of the Bronze). Hover under Time Stop is
+still open on GH #254.
 
 v678 (pipeline batch B259, Mac eval-only bundle E1: T277 T304; the first bundle
 on the user's 2026-11-26 eval-only check). No prompt line changes: the

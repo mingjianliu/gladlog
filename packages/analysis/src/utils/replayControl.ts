@@ -23,7 +23,7 @@ import {
   empowerSpans,
   rowIsPressEndingCast,
 } from "./castCommitSpans";
-import { isNoPressRow } from "./castPress";
+import { noPressForUnit } from "./castPress";
 import { CANCEL_CC_NEAR_S } from "./castStopEvidence";
 import { ccLandingStateAt } from "./ccBreakAnalysis";
 import { ccFullDurationForApplication } from "./ccDuration";
@@ -174,17 +174,19 @@ export function makeReplayControl(
         e.logLine.event === LogEvent.SPELL_CAST_SUCCESS,
     )
     .sort((a, b) => a.timestamp - b.timestamp);
+  const reviewNoPress = noPressForUnit(unit, castRows, reviewEndMs);
   const reviewSuccess = castRows.filter(
     (e) =>
-      !isNoPressRow(e, castRows) &&
+      !reviewNoPress(e) &&
       !isStasisReplayCast(unit, e.spellId, e.timestamp, e.logLine.lineIndex),
   );
   const stasis = stasisReplayWindows(unit);
   const observedSuccess = (atMs: number) => {
     const seen = castRows.filter((e) => e.timestamp <= atMs);
+    const noPress = noPressForUnit(unit, seen, atMs);
     return seen.filter(
       (e) =>
-        !isNoPressRow(e, seen) &&
+        !noPress(e) &&
         !stasis.some((w) => w.from <= e.timestamp && e.timestamp <= w.to),
     );
   };

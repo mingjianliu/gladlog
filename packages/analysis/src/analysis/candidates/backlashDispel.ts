@@ -48,22 +48,19 @@ import {
 import { getEnglishSpellName } from "../../data/spellEffectData";
 import { dropAuraRebroadcasts } from "../../utils/auraIntervals";
 import {
-  chargeStateAt,
   gridHpPct,
   isHealerSpec,
-  playerTalentIdSets,
 } from "../../utils/cooldowns";
 import {
   canDefensiveCleanse,
   castPricedRemovalBackAtMs,
-  cleanseRecoveryOf,
   DISPEL_PENALTY_SPELLS,
   dispelBacklashAuraId,
   type DispelPriority,
-  distinctDispelPressSeconds,
   getDispelType,
   type IDispelEvent,
   isCastPricedRemoval,
+  ordinaryCleanseBackAt,
   reconstructDispelSummary,
   removalSpellIdsFor,
 } from "../../utils/dispelAnalysis";
@@ -329,24 +326,7 @@ export function backlashDispelDecisionPoints(
     }
     let back = -Infinity;
     for (const [spellId, times] of bySpell) {
-      const { cooldownSeconds, charges } = cleanseRecoveryOf(
-        spellId,
-        new Set(
-          (
-            (f.info as { pvpTalents?: unknown[] } | undefined)?.pvpTalents ?? []
-          ).map(String),
-        ),
-        String(f.spec),
-        playerTalentIdSets(f as never),
-      );
-      if (!(cooldownSeconds > 0)) continue;
-      const st = chargeStateAt(
-        distinctDispelPressSeconds(times),
-        cooldownSeconds,
-        charges,
-        atRel,
-      );
-      if (st.charges === 0) back = Math.max(back, st.nextRecharge);
+      back = Math.max(back, ordinaryCleanseBackAt(f as never, spellId, times, atRel));
     }
     return Math.min(ordinaryHeld ? back : Infinity, ...castPricedBack);
   };

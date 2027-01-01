@@ -6,6 +6,7 @@ import {
 
 import { getEnglishSpellName } from "../data/spellEffectData";
 import { channelSpans } from "../utils/castCommitSpans";
+import { isAutoEffectRow, noPressForUnit } from "../utils/castPress";
 import type { RawStreams } from "../utils/rawStreams";
 import { burstProtectionDecisions } from "./burstProtection";
 import type { BurstWindowDecisionPoint } from "./burstWindowDecisionPoints";
@@ -227,10 +228,14 @@ export class ReviewDecisions {
             );
         }
         if (!p) continue;
-        const casts = (owner.spellCastEvents ?? [])
+        const rows = owner.spellCastEvents ?? [];
+        // Keep deliberate second stages, as in momentSnapshot.
+        const noPress = noPressForUnit(owner, rows, Infinity, isAutoEffectRow);
+        const casts = rows
           .filter(
             (c) =>
               c.srcUnitId === owner.id &&
+              !noPress(c) &&
               c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
               c.logLine.timestamp >=
                 Math.max(start, start + p.time * 1000 - RESPONSE_PRE_MS) &&

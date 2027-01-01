@@ -24,7 +24,7 @@ import {
 import { dropAuraRebroadcasts, supersededAuraBreaks } from "./auraIntervals";
 import { buffFullDurationForCaster } from "./buffDuration";
 import { castingLockIntervalsOf } from "./castingLocks";
-import { isCompanionCastRow } from "./castPress";
+import { isCompanionCastRow, noPressForUnit } from "./castPress";
 import { charmedAt } from "./charmedPlayer";
 import {
   CONTROL_ENDING_BUTTON_IDS,
@@ -378,17 +378,18 @@ export function healNamesOf(
  *    erased every other lockout of that priest (555 lockouts).
  */
 export function pressedHeals(
-  unit: Pick<ICombatUnit, "id" | "spellCastEvents" | "healOut" | "absorbsOut">,
+  unit: Pick<ICombatUnit, "id" | "spellCastEvents" | "healOut" | "absorbsOut"> & Partial<Pick<ICombatUnit, "auraEvents">>,
 ): Map<string, number[]> {
   const healNames = healNamesOf(unit);
   const presses = new Map<string, number[]>();
   const rows = unit.spellCastEvents ?? [];
+  const noPress = noPressForUnit(unit, rows, Infinity, isCompanionCastRow);
   for (const c of rows) {
     const id = c.spellId;
     if (c.logLine.event !== LogEvent.SPELL_CAST_SUCCESS || !id) continue;
     if (!healNames.has(getEnglishSpellName(id, ""))) continue;
     // GH #188: the companion row of another press is no press of its own
-    if (isCompanionCastRow(c, rows)) continue;
+    if (noPress(c)) continue;
     if (
       isSchoolLockExemptCast(id) &&
       effectiveCooldownSeconds(id) === undefined

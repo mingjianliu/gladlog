@@ -63,6 +63,7 @@ import {
 } from "./cannotCastIntervals";
 import { castBarOutcomesOf, JUKE_LOOKBACK_MS } from "./castBarOutcomes";
 import { PRESS_LANDED_SAME_INSTANT_MS } from "./castMissRows";
+import { noPressForUnit } from "./castPress";
 import {
   PRESSED_SPIRIT_OF_REDEMPTION_AURA_IDS,
   SPIRIT_OF_REDEMPTION_AURA_IDS,
@@ -323,11 +324,12 @@ export function noHealStretchesBeforeFirstDeath(params: {
   // "Power Infusion ×2" off the raw rows (codex 80-PIPE-49-B49-v1-T88). Not
   // `filterRealPresses`: it folds presses a global cooldown apart.
   const casts = owner.spellCastEvents ?? [];
+  const noPress = noPressForUnit(owner, casts, Infinity, isNoPlayerPressRow);
   const presses = foldSamePressRows(
     casts.filter(
       (e) =>
         (e.logLine.event as string) === "SPELL_CAST_SUCCESS" &&
-        !isNoPlayerPressRow(e, casts),
+        !noPress(e),
     ),
   );
   // …and a press whose heal the log writes under another name is a heal

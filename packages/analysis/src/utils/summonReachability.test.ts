@@ -3,7 +3,8 @@ import { beforeEach,describe, expect, it, vi } from "vitest";
 
 import { summonReach } from "./summonReachability";
 
-vi.mock("../data/spellEffectData", () => ({
+vi.mock("../data/spellEffectData", async (importOriginal) => ({
+  effectiveCooldownSeconds: (await importOriginal<typeof import("../data/spellEffectData")>()).effectiveCooldownSeconds,
   spellEffectData: {
     "123": { durationSeconds: 5 },
   },

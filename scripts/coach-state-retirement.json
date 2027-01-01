@@ -491,7 +491,7 @@
     "packages/analysis/src/context/timelineSections/healerCastGapFiller.ts": {
       "component": "casting",
       "count": 3,
-      "sha256": "b50aebe1f3c9e85caee9008090e85552c692b7d1f8cfda91dd9a03574f791c86"
+      "sha256": "e2fb802d00ed69dddffa17237bf4e6379ef807b038a9986ca61bcd3ec2163209"
     },
     "packages/analysis/src/context/timelineSections/kick.ts": {
       "component": "control",
@@ -522,6 +522,11 @@
       "component": "report",
       "count": 1,
       "sha256": "6c27d20490770c2400e039e33e991839a2523279bb3f2e8845f4c5ac2b4303ee"
+    },
+    "packages/desktop/src/renderer/src/report/derive/casts.ts": {
+      "component": "presses",
+      "count": 1,
+      "sha256": "bb460dc598946e986431da4031e4a6d2146bd6e72d8ed581912d614899fc492a"
     },
     "packages/desktop/src/renderer/src/report/derive/deathRecap.ts": {
       "component": "health",

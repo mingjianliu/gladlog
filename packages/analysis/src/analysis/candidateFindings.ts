@@ -81,7 +81,7 @@ import {
   ownerCastCancels,
 } from "../utils/castCancels";
 import { isControlCast } from "../utils/castMissRows";
-import { pressIdsMatch } from "../utils/castPress";
+import { noPressForUnit, pressIdsMatch } from "../utils/castPress";
 import { AURA_BEFORE_CAST_ROW_MAX_MS } from "../utils/castRowLag";
 import { STOPPED_JUST_BEFORE_S } from "../utils/castStopEvidence";
 import {
@@ -1382,6 +1382,7 @@ export function missedCleanseEvents(
     | "postCcDamage"
     | "postCcAbsorbed"
     | "cleanseWasOnCD"
+    | "spentOrdinary"
     | "dispellersLockedOut"
     | "dispellersBlockedS"
     | "losReachable"
@@ -1767,11 +1768,13 @@ export function dispellerPressedFact(
   const successRows = ((f.spellCastEvents ?? []) as any[]).filter(
     (c) => c.logLine?.event === LogEvent.SPELL_CAST_SUCCESS,
   );
+  const noPress = noPressForUnit(f, successRows, Infinity, isNoPlayerPressRow);
   const presses = successRows
     // a passive proc logged as a cast is not a press (codex 40-FT-83:
     // Reclamation read as something the paladin pressed), nor a copy of
     // another press (pipeline T12: 1d26a991 Twin Flame beside Disintegrate)
-    .filter((c) => !isNoPlayerPressRow(c, successRows))
+    // …nor an Overgrowth bundle's Rejuvenation row (T674, ruling R204)
+    .filter((c) => !noPress(c))
     .map((c) => ({
       t: (c.logLine.timestamp - matchStartMs) / 1000,
       name: getEnglishSpellName(String(c.spellId), c.spellName),

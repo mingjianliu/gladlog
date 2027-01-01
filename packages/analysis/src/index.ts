@@ -60,7 +60,7 @@ export * from "./utils/castCancels";
 // desktop cast lanes drop the same rows as the prompt's cast lines (GH #187)
 export { allyCopyRecipient, isAllyCopyWallId } from "./utils/allyCopyWall";
 export { castBarOutcomesOf, castCompletionTimes, interveningCastPress, JUKE_LOOKBACK_MS } from "./utils/castBarOutcomes";
-export { isAutoEffectRow, isCompanionCastRow } from "./utils/castPress";
+export { isAutoEffectRow, isCompanionCastRow, noPressForUnit } from "./utils/castPress";
 export * from "./utils/ccBreakAnalysis";
 export * from "./utils/ccBreaks";
 export * from "./utils/ccTrinketAnalysis";
@@ -84,6 +84,7 @@ export * from "./utils/killAttempts";
 export * from "./utils/killWindowTargetSelection";
 export * from "./utils/offensiveWindows";
 export * from "./utils/outgoingCcChains";
+export { overgrowthBundleRowsOf } from "./utils/overgrowthBundle";
 export * from "./utils/positionSampling";
 export * from "./utils/rawStreams";
 export * from "./utils/refusedPressVisibility";

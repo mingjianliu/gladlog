@@ -115,9 +115,9 @@
     "raw-history spellCastEvents 7844ee36646b52a8"
   ],
   "packages/analysis/src/context/timelineSections/healerCastGapFiller.ts": [
-    "raw-history spellCastEvents 6ef1c97829093814",
-    "raw-history spellCastEvents ad9e41560791548b",
-    "raw-history spellCastEvents 0eeda9d2a505f3da"
+    "raw-history spellCastEvents b3356a04191e7786",
+    "raw-history spellCastEvents 5d3d0760d0238f48",
+    "raw-history spellCastEvents a18267a1a9747a51"
   ],
   "packages/analysis/src/context/timelineSections/kick.ts": [
     "raw-history auraEvents fd234b87c6033bfa"
@@ -152,6 +152,9 @@
   ],
   "packages/desktop/src/renderer/src/report/components/RoundInspector.tsx": [
     "timer-arithmetic readyMs 9d07192e25b78271"
+  ],
+  "packages/desktop/src/renderer/src/report/derive/casts.ts": [
+    "raw-history auraEvents fbcf69661c34f93f"
   ],
   "packages/desktop/src/renderer/src/report/derive/deathRecap.ts": [
     "raw-history auraEvents 841b5e8b2e07f1ba",

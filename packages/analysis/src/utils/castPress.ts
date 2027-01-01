@@ -53,6 +53,7 @@ import {
   pressFollowUpCastRows,
 } from "./castMissRows";
 import { isGroundingTotemTarget } from "./npcGuid";
+import { overgrowthBundleRowsOf } from "./overgrowthBundle";
 
 /** How far from a cast its own aura lines are logged (the press's 117679
  * APPLIED lands 0–3 ms after the SUCCESS in the logs read). */
@@ -591,6 +592,28 @@ export function isAutoEffectRow<
     isCompanionCastRow(e, rows) ||
     isPressImpactRow(e, rows)
   );
+}
+
+/** Classify one actor's rows together. Live readers supply only the seen
+ * casts and bound the removal evidence to the same instant. Keep the
+ * reader's existing policy on deliberate later stages and companion rows.
+ * The spam threshold counts even copies, so it uses just isBundle. */
+export function noPressForUnit<T extends {
+  spellId?: string;
+  destUnitId?: string;
+  destUnitName?: string;
+  logLine: { timestamp: number; event?: string };
+}>(
+  unit: Pick<ICombatUnit, "id"> & Partial<Pick<ICombatUnit, "auraEvents">>,
+  rows: readonly T[],
+  throughMs = Infinity,
+  otherRows: (row: T, rows: readonly T[]) => boolean = isNoPressRow,
+) {
+  const bundle = overgrowthBundleRowsOf(
+    { id: unit.id, auraEvents: unit.auraEvents ?? [] }, rows, throughMs,
+  );
+  const isBundle = (row: T) => bundle.has(row);
+  return Object.assign((row: T) => isBundle(row) || otherRows(row, rows), { isBundle });
 }
 
 export function isNoPressRow<

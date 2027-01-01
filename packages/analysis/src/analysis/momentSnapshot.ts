@@ -17,7 +17,7 @@ import { CombatUnitReaction, type ICombatUnit, LogEvent } from "@gladlog/parser-
 
 import { castKeyOfAura } from "../data/castEffectAuras";
 import { buildAuraIntervals } from "../utils/auraIntervals";
-import { isAutoEffectRow } from "../utils/castPress";
+import { isAutoEffectRow, noPressForUnit } from "../utils/castPress";
 import {
   cdAvailableAt,
   cdIsProcOnly,
@@ -150,6 +150,7 @@ export function largestCastGap(
   matchStartMs: number,
 ): { fromT: number; toT: number; gapS: number } | null {
   const events = (unit.spellCastEvents ?? []) as any[];
+  const noPress = noPressForUnit(unit, events, Infinity, isAutoEffectRow);
   const times = events
     // GH #108: a passive proc does not break an idle gap; GH #188 / #244:
     // nor a row the game wrote for another press (`isAutoEffectRow`)
@@ -157,7 +158,7 @@ export function largestCastGap(
       (e) =>
         e.logLine?.event === LogEvent.SPELL_CAST_SUCCESS &&
         !isPassiveProcCast(e) &&
-        !isAutoEffectRow(e, events),
+        !noPress(e),
     )
     .map((e) => (e.logLine.timestamp - matchStartMs) / 1000)
     .filter((s) => s >= fromS && s <= toS)
@@ -192,6 +193,8 @@ export function buildCastFlowLines(
   const rows: { relS: number; text: string }[] = [];
   for (const u of players) {
     const events = (u.spellCastEvents ?? []) as any[];
+    // T674: nor an Overgrowth bundle's Rejuvenation row (ruling R204)
+    const noPress = noPressForUnit(u, events, Infinity, isAutoEffectRow);
     for (const e of events) {
       if (e.logLine?.event !== LogEvent.SPELL_CAST_SUCCESS) continue;
       if (isPassiveProcCast(e)) continue; // GH #108: not a press
@@ -200,7 +203,7 @@ export function buildCastFlowLines(
       // button's deliberate later stage (Champion's Spear's re-press
       // 1271980) IS the player acting and stays (codex 85-tk-L3-T436-1b,
       // b692663d r4 0:10.301)
-      if (isAutoEffectRow(e, events)) continue;
+      if (noPress(e)) continue;
       const relS = (e.logLine.timestamp - matchStartMs) / 1000;
       if (relS < fromS || relS > toS) continue;
       rows.push({

@@ -235,6 +235,7 @@ import * as offensiveWasteAnalysis from "@gladlog/analysis/src/utils/offensiveWa
 import * as offensiveWindows from "@gladlog/analysis/src/utils/offensiveWindows";
 import * as offListPress from "@gladlog/analysis/src/utils/offListPress";
 import * as outgoingCcChains from "@gladlog/analysis/src/utils/outgoingCcChains";
+import * as overgrowthBundle from "@gladlog/analysis/src/utils/overgrowthBundle";
 import * as overrideVariantEra from "@gladlog/analysis/src/utils/overrideVariantEra";
 import * as ownShieldAbsorb from "@gladlog/analysis/src/utils/ownShieldAbsorb";
 import * as petCommandsMod from "@gladlog/analysis/src/utils/petCommands";
@@ -1202,6 +1203,16 @@ const INDEX_A: PredicateRow[] = [
   },
   {
     file: `${A}/utils/dispelAnalysis.ts`,
+    symbol: "ordinaryCleanseBackAt",
+    mod: dispelAnalysis,
+  },
+  {
+    file: `${A}/utils/dispelAnalysis.ts`,
+    symbol: "spentOrdinaryRemovals",
+    mod: dispelAnalysis,
+  },
+  {
+    file: `${A}/utils/dispelAnalysis.ts`,
     symbol: "cleanseRecoveryOf",
     mod: dispelAnalysis,
   },
@@ -1649,6 +1660,31 @@ const INDEX_A: PredicateRow[] = [
   },
   {
     file: `${A}/utils/incomingPressure.ts`,
+    symbol: "deferredTickIdOfRow",
+    mod: incomingPressure,
+  },
+  {
+    file: `${A}/utils/castPress.ts`,
+    symbol: "noPressForUnit",
+    mod: castPress,
+  },
+  {
+    file: `${A}/utils/overgrowthBundle.ts`,
+    symbol: "overgrowthBundleRowsOf",
+    mod: overgrowthBundle,
+  },
+  {
+    file: `${A}/context/timelineSections/healerCastGapFiller.ts`,
+    symbol: "SPAM_FOLD_THRESHOLD",
+    mod: healerCastGapFiller,
+  },
+  {
+    file: `${A}/data/mitigationData.ts`,
+    symbol: "MITIGATION_OVERRIDES",
+    mod: mitigationData,
+  },
+  {
+    file: `${A}/utils/incomingPressure.ts`,
     symbol: "incomingPressureEvents",
     mod: incomingPressure,
   },
@@ -2061,6 +2097,11 @@ const INDEX_A: PredicateRow[] = [
   {
     file: `${A}/utils/rootReachability.ts`,
     symbol: "canReachTargetAt",
+    mod: rootReachability,
+  },
+  {
+    file: `${A}/utils/rootReachability.ts`,
+    symbol: "rootedLandingsOnOthers",
     mod: rootReachability,
   },
   {

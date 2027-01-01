@@ -242,6 +242,23 @@ describe("T170: a healer's own reach, and the rooted unit's landed casts", () =>
         .unreachableSeconds,
     ).toBe(6);
   });
+  it("keeps Tree of Life's bundled landing as reach without counting a press on the ally", () => {
+    const druid = unit("Druid", CombatUnitSpec.Druid_Restoration, CombatUnitReaction.Friendly, 0, {
+      rootedBy: "Mage",
+    });
+    druid.spellCastEvents = [castOn("Hit", 6.172, "155777"), castOn("Druid", 6.176, "33891")];
+    druid.auraEvents.splice(1, 0, {
+      spellId: "1301989", srcUnitId: druid.id, destUnitId: druid.id, timestamp: T0 + 6173,
+      logLine: { event: "SPELL_AURA_REMOVED", timestamp: T0 + 6173, parameters: [] },
+    });
+    const [r] = computeRootReachability(combat, [druid, ally(60), mage]);
+    expect.soft(r.reachSweep).toMatchObject({ swept: 6, unreachable: 5, proven: 1 });
+    expect(r.castsOnOthers).toBeUndefined();
+    const line = formatRootReachabilityEntries([r], druid.id)[0].line;
+    expect.soft(line).toContain("in 5 sampled seconds");
+    expect(line).not.toMatch(/worked like hard CC|cast 1 spell/);
+  });
+
   it("a rooted melee that lands a cast on an enemy each second could attack (5fc73da2 r0 0:36)", () => {
     const dk = unit(
       "DK",

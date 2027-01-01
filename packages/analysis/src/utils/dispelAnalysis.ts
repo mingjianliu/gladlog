@@ -348,6 +348,9 @@ export function coPresentBacklash(
 const teamHasBalanceDruid = (team: readonly ICombatUnit[]): boolean =>
   team.some((u) => u.spec === CombatUnitSpec.Druid_Balance);
 
+/** What a cleanse press costs when the table above has no entry. */
+export const DEFAULT_CLEANSE_CD_S = 8;
+
 /** @internal exported for data/curatedIdRegistry (corpus rot scan) */
 export const DISPEL_COOLDOWNS_BY_SPELL = new Map<string, number>([
   ["374251", 60], // Cauterizing Flame (Preservation Evoker)
@@ -356,12 +359,9 @@ export const DISPEL_COOLDOWNS_BY_SPELL = new Map<string, number>([
   ["89808", 15], // Singe Magic (the Imp's own cast)
   [WARLOCK_SINGE_MAGIC_ID, WARLOCK_SINGE_MAGIC_COOLDOWN_S],
   [GRIMOIRE_IMP_LORD_ID, GRIMOIRE_IMP_LORD_COOLDOWN_S],
-  ["475", 0], // Remove Curse (Mage)
-  ["2782", 0], // Remove Corruption (Druid)
+  ["475", effectiveCooldownSeconds("475") ?? DEFAULT_CLEANSE_CD_S], // Remove Curse (Mage)
+  ["2782", effectiveCooldownSeconds("2782") ?? DEFAULT_CLEANSE_CD_S], // Remove Corruption (Druid)
 ]);
-
-/** What a cleanse press costs when the table above has no entry. */
-export const DEFAULT_CLEANSE_CD_S = 8;
 
 /**
  * Removals whose cooldown runs from the PRESS, whatever it removed
@@ -497,8 +497,8 @@ function cleansePetSpansCover(
  * THIS unit (codex 85-tk-L13-T631-1 #1 / #5): a cast-priced removal (Mass
  * Dispel, Singe Magic) pressed inside its own cooldown before the window
  * opened, and the Imp's Singe Magic when the Imp is not the pet out for the
- * reaction floor of the window. The ordinary cleanse stays: its cooldown is
- * the window's own `cleanseWasOnCD` reading. The window's team-level doors
+ * reaction floor of the window. An ordinary removal spent throughout the
+ * window is unavailable to its owner. The window's team-level doors
  * ask whether ANYONE could act; a line that names one unit's button asks
  * this.
  */
@@ -512,6 +512,7 @@ export function removalIdsInHandOver(
     toMs: number;
     roundEndMs?: number;
     targetName?: string;
+    spentOrdinary?: ICleanseWindowRef["spentOrdinary"];
   },
   units: readonly ICombatUnit[],
 ): readonly string[] {
@@ -530,6 +531,7 @@ export function removalIdsInHandOver(
     );
   const ready = held.filter(
     (id) =>
+      !win.spentOrdinary?.some((r) => r.unitId === unit.id && r.spellId === id) &&
       !(impGone && id === SINGE_MAGIC_ID) &&
       !(id === SINGE_MAGIC_ID && unit.spec === CombatUnitSpec.Warlock_Demonology &&
         !canDefensiveCleanse(unit, dispelType)) &&
@@ -543,6 +545,8 @@ export function removalIdsInHandOver(
 
 /** The slice of a missed-cleanse window the at-the-moment reading needs. */
 export interface ICleanseWindowRef {
+  /** Only a spend covering the entire window excludes a personal button. */
+  spentOrdinary?: readonly { unitId: string; spellId: string }[];
   dispelType: DispelType;
   targetCharmed?: boolean;
   targetName: string;
@@ -576,6 +580,7 @@ export function removalIdsInHandForWindow(
       matchStartMs: round.matchStartMs,
       fromMs: round.matchStartMs + w.timeSeconds * 1000,
       targetName: w.targetName,
+      spentOrdinary: w.spentOrdinary,
       toMs: round.matchStartMs + (w.timeSeconds + w.durationSeconds) * 1000,
       ...(round.roundEndAtMs !== undefined
         ? { roundEndMs: round.roundEndAtMs }
@@ -2020,7 +2025,7 @@ export interface IDispelEvent {
   sourceFriendly?: boolean;
 }
 
-export interface IMissedCleanseWindow {
+export interface IMissedCleanseWindow extends Pick<ICleanseWindowRef, "spentOrdinary"> {
   timeSeconds: number;
   durationSeconds: number;
   targetName: string;
@@ -3626,6 +3631,56 @@ export function distinctDispelPressSeconds(times: readonly number[]): number[] {
   return out;
 }
 
+/** Earliest return of one ordinary removal, using successful removal
+ * times before the decision. Multiple effects can describe one press. */
+export function ordinaryCleanseBackAt(
+  unit: ICombatUnit,
+  spellId: string,
+  times: readonly number[],
+  atSeconds: number,
+): number {
+  const { cooldownSeconds, charges } = cleanseRecoveryOf(
+    spellId,
+    new Set((unit.info?.pvpTalents ?? []).map(String)),
+    String(unit.spec),
+    playerTalentIdSets(unit),
+  );
+  if (!(cooldownSeconds > 0)) return -Infinity;
+  const state = chargeStateAt(
+    distinctDispelPressSeconds(times.filter((t) => t < atSeconds)),
+    cooldownSeconds,
+    charges,
+    atSeconds,
+  );
+  return state.charges > 0 ? -Infinity : state.nextRecharge;
+}
+
+/** A teammate's ready button cannot prove the owner's button ready.
+ * Keep the team exemption at application and leave partial windows alone.
+ * An observed removal during the window disproves a full lockout. */
+export function spentOrdinaryRemovals(
+  units: readonly ICombatUnit[],
+  cleanses: readonly IDispelEvent[],
+  type: DispelType,
+  from: number,
+  to: number,
+): NonNullable<ICleanseWindowRef["spentOrdinary"]> {
+  const spent: { unitId: string; spellId: string }[] = [];
+  for (const unit of units) {
+    for (const id of removalSpellIdsFor(unit, type)) {
+      if (isCastPricedRemoval(id)) continue;
+      const times = cleanses.filter((c) =>
+        c.sourceName === unit.name && c.dispelSpellId === id &&
+        c.dispelKind === "deliberate" && !c.delayedRepeat && c.timeSeconds <= to,
+      ).map((c) => c.timeSeconds);
+      if (!times.length || times.some((t) => t >= from)) continue;
+      if (ordinaryCleanseBackAt(unit, id, times, from) >= to)
+        spent.push({ unitId: unit.id, spellId: id });
+    }
+  }
+  return spent;
+}
+
 /** Did the debuffed unit free ITSELF with a rider (its own form shift /
  * movement ability, or a form expiring) at this removal? User ruling
  * 2026-09-24 (reliability audit D1): 「自己变形解掉的，当然不算」 — such a
@@ -4335,6 +4390,13 @@ function reconstructDispelSummaryUncached(
   }
 
   allyCleanse.sort((a, b) => a.timeSeconds - b.timeSeconds);
+  const personalSpends = (type: DispelType, fromMs: number, toMs: number) => {
+    const spentOrdinary = spentOrdinaryRemovals(
+      friends, allyCleanse, type,
+      (fromMs - combat.startTime) / 1000, (toMs - combat.startTime) / 1000,
+    );
+    return spentOrdinary.length ? { spentOrdinary } : {};
+  };
   ourPurges.sort((a, b) => a.timeSeconds - b.timeSeconds);
   hostilePurges.sort((a, b) => a.timeSeconds - b.timeSeconds);
   summonTargetDispels.sort((a, b) => a.timeSeconds - b.timeSeconds);
@@ -4769,6 +4831,7 @@ function reconstructDispelSummaryUncached(
             const lateSeconds = (removal.ts - lateFromMs) / 1000;
             if (lateSeconds < MISSED_CLEANSE_THRESHOLD_S) continue;
             lateCleanseWindows.push({
+              ...(!lateCap.charmed ? personalSpends(windowDispelType, applyTs, removal.ts) : {}),
               ...(lateW ? { worth: lateW.worth } : {}),
               timeSeconds: (applyTs - combat.startTime) / 1000,
               durationSeconds,
@@ -5035,13 +5098,14 @@ function reconstructDispelSummaryUncached(
             // (Purification — 19% of consecutive Purify pairs are closer than
             // the single-charge cooldown). Count per dispeller, compare with
             // what that dispeller actually holds.
-            const recentByName = new Map<string, number>();
+            const recentByName = new Map<string, Map<string, number[]>>();
             const chargesByName = new Map<string, number>();
             for (const c of recentCleanses) {
-              recentByName.set(
-                c.sourceName,
-                (recentByName.get(c.sourceName) ?? 0) + 1,
-              );
+              const bySpell = recentByName.get(c.sourceName) ?? new Map<string, number[]>();
+              const times = bySpell.get(c.dispelSpellId) ?? [];
+              times.push(c.timeSeconds);
+              bySpell.set(c.dispelSpellId, times);
+              recentByName.set(c.sourceName, bySpell);
               const { charges } = cleanseRecoveryOf(
                 c.dispelSpellId,
                 pvpTalentsByName.get(c.sourceName),
@@ -5055,7 +5119,12 @@ function reconstructDispelSummaryUncached(
             }
             const dispellersWhoUsedCD = new Set(
               [...recentByName]
-                .filter(([name, n]) => n >= (chargesByName.get(name) ?? 1))
+                .filter(([name, bySpell]) => {
+                  const presses = [...bySpell.values()].reduce(
+                    (n, times) => n + distinctDispelPressSeconds(times).length, 0,
+                  );
+                  return presses >= (chargesByName.get(name) ?? 1);
+                })
                 .map(([name]) => name),
             );
             // T631 (ruling R185): a dispeller is out of cleanses only when
@@ -5109,6 +5178,8 @@ function reconstructDispelSummaryUncached(
               ? consequenceGatedWorth(windowCell, postCcDamage, missDied)
               : undefined;
           missedCleanseWindows.push({
+            // Keep the explicit team cooldown exemption visible in the timeline.
+            ...(!charmed && !cleanseWasOnCD ? personalSpends(windowDispelType, applyTs, removal.ts) : {}),
             ...(missW ? { worth: missW.worth } : {}),
             timeSeconds: (applyTs - combat.startTime) / 1000,
             durationSeconds,

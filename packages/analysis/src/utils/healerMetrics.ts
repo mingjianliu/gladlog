@@ -1,6 +1,7 @@
 import {
   CombatUnitType,
   IArenaMatch,
+  type IHpEvent,
   IShuffleRound,
   LogEvent,
 } from "@gladlog/parser-compat";
@@ -8,7 +9,7 @@ import {
 import { isNotMajorDefensive } from "../data/abilityProfile";
 import { isNoWallPress } from "./auraMasteryBranch";
 import { isControlCast } from "./castMissRows";
-import { isCompanionCastRow } from "./castPress";
+import { isCompanionCastRow, noPressForUnit } from "./castPress";
 import {
   analyzePlayerCCAndTrinket,
   CC_AVOIDANCE_FACT_ONLY_IDS,
@@ -24,7 +25,7 @@ import {
 } from "./cooldowns";
 import { reconstructEnemyCDTimeline } from "./enemyCDs";
 import { detectHealingGaps } from "./healingGaps";
-import { isDeferralAbsorb } from "./incomingPressure";
+import { deferredTickIdOfRow, isDeferralAbsorb } from "./incomingPressure";
 import { medianFinite } from "./stats";
 
 // The median goes through the shared predicate -- do not sort locally here;
@@ -106,8 +107,21 @@ export function computeHealerMetrics(
   if (!healerUnit)
     throw new Error(`Healer unit ${playerName} not found in combat.`);
 
+  // A deferral shield's delayed damage landing on its own holder
+  // (`isDeferredTickId`: Stagger 124255, Stretch Time 413924, …) is damage
+  // the healer took, not offense — the one predicate the denominator's
+  // `isDeferralAbsorb` drop reads the other side of (claude-review T589-1
+  // P2-1: keyed on Stagger alone, a Preservation Evoker's own Stretch Time
+  // ticks still counted as its damage). A tick a shield ate is its absorb
+  // row (`deferredTickIdOfRow`; claude-review T589-2 P2: Time Dilation
+  // 361029 absorbed by 209426)
   const totalDamageOut = healerUnit.damageOut.reduce(
-    (sum: number, a: any) => sum + Math.abs(a.effectiveAmount),
+    (sum: number, a: IHpEvent) =>
+      deferredTickIdOfRow(a) !== undefined &&
+      a.srcUnitId === healerUnit.id &&
+      a.destUnitId === healerUnit.id
+        ? sum
+        : sum + Math.abs(a.effectiveAmount),
     0,
   );
   // Heal contribution uses the compat-computed effectiveAmount (amount minus
@@ -203,12 +217,16 @@ export function computeHealerMetrics(
     enemyPets,
   );
   // GH #108: passive procs are not casts the healer landed; GH #188: nor
-  // the companion row of another press (Germination's 774)
+  // the companion row of another press (Germination's 774); T674: nor an
+  // Overgrowth bundle's Rejuvenation row
+  const noPress = noPressForUnit(
+    healerUnit, healerUnit.spellCastEvents, Infinity, isCompanionCastRow,
+  );
   const successCasts = healerUnit.spellCastEvents.filter(
     (e: any) =>
       e.logLine.event === "SPELL_CAST_SUCCESS" &&
       !isPassiveProcCast(e) &&
-      !isCompanionCastRow(e, healerUnit.spellCastEvents),
+      !noPress(e),
   ).length;
   const interuptsOnMe = ccTrinketSummary.interruptInstances.length;
   const effectiveCastRatio = successCasts / (successCasts + interuptsOnMe + 1);
