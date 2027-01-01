@@ -309,7 +309,7 @@ describe("offThreadDerive: 页面一侧", () => {
     expect(canDeriveOffThread(doc.data)).toBe(false);
     expect(prepareMistakes(doc.data)).toBeNull();
     expect(prepareAnalysisInput(doc.data, "m")).toBeNull();
-    const { result } = renderHook(() => useAnalysisInput(doc.data, "m"));
+    const { result } = renderHook(() => useAnalysisInput(doc.data, "m", true));
     expect(result.current.pending).toBe(false);
     expect(result.current.input).toEqual(
       buildAnalysisInputWith(pageParse(fullPayload()).data, "m", undefined),
@@ -324,7 +324,7 @@ describe("offThreadDerive: 页面一侧", () => {
     const payload = fullPayload();
     const doc = pageParse(payload);
     adoptLazyDoc(doc, payload);
-    const { result } = renderHook(() => useAnalysisInput(doc.data, "m"));
+    const { result } = renderHook(() => useAnalysisInput(doc.data, "m", true));
     expect(result.current).toEqual({ input: null, pending: true });
     open();
     await waitFor(() => expect(result.current.pending).toBe(false));
@@ -372,7 +372,7 @@ describe("offThreadDerive: 页面一侧", () => {
     adoptLazyDoc(doc, payload);
     await expect(prepareMistakes(doc.data)).rejects.toThrow("boom");
     expect(sourceMemoHas(doc.data, "deriveMistakes")).toBe(false);
-    const { result } = renderHook(() => useAnalysisInput(doc.data, "m"));
+    const { result } = renderHook(() => useAnalysisInput(doc.data, "m", true));
     await waitFor(() => expect(result.current.pending).toBe(false));
     expect(result.current.input).toEqual(
       buildAnalysisInputWith(pageParse(fullPayload()).data, "m", undefined),
@@ -780,7 +780,7 @@ it("a mounted prompt picks up raw evidence and a late cold reply cannot evict it
       }),
     },
   });
-  const { result } = renderHook(() => useAnalysisInput(source, source.id));
+  const { result } = renderHook(() => useAnalysisInput(source, source.id, true));
   const cold = prepareAnalysisInput(source, source.id);
   expect(result.current.pending).toBe(true);
   await act(async () => {

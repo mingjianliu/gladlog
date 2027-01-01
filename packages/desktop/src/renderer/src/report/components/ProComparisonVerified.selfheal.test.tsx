@@ -23,6 +23,7 @@ vi.mock("@gladlog/analysis", async (importOriginal) => {
   return {
     ...actual,
     analysisDataReady: () => mockState.ready,
+    analysisDataEpoch: () => (mockState.ready ? 7 : 0),
     ensureAnalysisData: () =>
       new Promise<void>((resolve) => {
         mockState.resolveEnsure = () => {

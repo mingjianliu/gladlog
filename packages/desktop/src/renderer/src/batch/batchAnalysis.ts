@@ -1,6 +1,7 @@
-import { ensureAnalysisData, type Finding } from "@gladlog/analysis";
+import type { Finding } from "@gladlog/analysis";
 
 import type { Language } from "../../../shared/i18n/index";
+import { loadAnalysisData } from "../analysisData";
 import { bridge } from "../bridge";
 import {
   buildAnalysisInput,
@@ -29,6 +30,9 @@ export type BatchStatus = {
   /** End time of the most recent batch (drives showing/hiding the completion
    * summary); cleared when a new batch starts. */
   finishedAt: number | null;
+  /** The analysis tables did not load: nothing was sent, every match counts
+   * as failed, and the summary says why. */
+  noData: boolean;
 };
 
 type CachedResult = {
@@ -58,6 +62,7 @@ const status: BatchStatus = {
   currentLabels: [],
   cancelled: false,
   finishedAt: null,
+  noData: false,
 };
 
 /** Concurrency (2026-08-01 production feedback "batch is too slow": switched
@@ -328,6 +333,7 @@ export async function startBatch(
   status.failed = 0;
   status.cancelled = false;
   status.finishedAt = null;
+  status.noData = false;
   status.currentLabels = [];
   notify();
 
@@ -445,7 +451,14 @@ export async function startBatch(
   try {
     // Spell names in the prompt must never degrade: the tables have to be ready
     // before candidates are built (contract in analysis/data/ensure.ts)
-    await ensureAnalysisData();
+    try {
+      await loadAnalysisData();
+    } catch {
+      status.noData = true;
+      status.failed = items.length;
+      status.done = items.length;
+      return; // nobody awaits a batch: the summary is where this is told
+    }
     await Promise.all(
       Array.from({ length: Math.min(BATCH_CONCURRENCY, items.length) }, () =>
         worker(),

@@ -10,7 +10,7 @@ import {
 } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { AnthropicLike } from "./ai";
 import { listAiDebug } from "./aiDebugLog";
@@ -249,6 +249,56 @@ describe("learning 服务", () => {
       readFileSync(join(root, "learning", "rules.json"), "utf-8"),
     ).toContain("cat:MARK-CAT 你总是不按");
   });
+
+  it("归并发出的提示不读三张懒加载表:全都加载失败时逐字相同", async () => {
+    const DATA = "../../../analysis/src/data/";
+    const TABLES = [DATA + "spellNames.json", DATA + "talentIdMap.json"];
+    const promptWith = async (tables: "loaded" | "failed") => {
+      vi.resetModules();
+      if (tables === "failed")
+        for (const t of TABLES)
+          vi.doMock(t, () => {
+            throw new Error("chunk missing");
+          });
+      try {
+        const { analysisDataEpoch, ensureAnalysisData } = await import(
+          "@gladlog/analysis"
+        );
+        await ensureAnalysisData().catch(() => {});
+        expect(analysisDataEpoch()).toBe(tables === "loaded" ? 7 : 0);
+        const learning = await import("./learning");
+        const root = mkdtempSync(join(tmpdir(), "gl-learn-tables-"));
+        seedMatches(root, 20);
+        const asked: unknown[] = [];
+        const svc = learning.createLearningService({
+          getSettings: () => ({
+            anthropicApiKey: "k",
+            aiModels: null,
+            wowDirectory: null,
+            language: "zh" as const,
+          }),
+          clientFactory: () => ({
+            async *stream(req: unknown) {
+              asked.push(req);
+              yield { delta: "[]" };
+            },
+          }),
+          matchesDir: join(root, "matches"),
+          learningDir: join(root, "learning"),
+          emit: () => {},
+        });
+        svc.init();
+        await vi.waitFor(() => expect(asked).toHaveLength(1), 5_000);
+        return asked;
+      } finally {
+        for (const t of TABLES) vi.doUnmock(t);
+        vi.resetModules();
+      }
+    };
+    const want = await promptWith("loaded");
+    expect(JSON.stringify(want)).toContain("死于集火时没开减伤");
+    expect(await promptWith("failed")).toEqual(want);
+  }, 60_000);
 
   // 第 5 单复审 #4
   it("新分析进台账:别名先归一,认不得的类别和级别写成固定值", async () => {

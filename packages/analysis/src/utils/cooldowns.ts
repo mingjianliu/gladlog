@@ -168,6 +168,7 @@ import { feignDeathUnconsciousMs } from "./castStopEvidence";
 import { combatMemo, identityToken, roundFingerprint } from "./combatMemo";
 import { isGhostAtRenderSecondOf, isStasisReplayCast } from "./combatStates";
 import { interruptPressCooldownSeconds } from "./enemyInterrupts";
+import { epochWeakMap } from "./epochCache";
 import { castlessImmunityPressesMs, hiddenPressEarliestMs, hiddenPressMs, isCastBorneAuraAt, isPressVariantOf } from "./hiddenPress";
 import {
   incomingPressureEvents,
@@ -1514,7 +1515,7 @@ export interface IReflectedOffensiveRun {
   toMs: number;
   rows: ReadonlyArray<ICombatUnit["auraEvents"][number]>;
 }
-const REFLECTED_RUNS = new WeakMap<
+const REFLECTED_RUNS = epochWeakMap<
   object,
   {
     n: number;
@@ -1733,7 +1734,7 @@ export function reflectedOffensiveAuraRows(
   );
 }
 
-const WITHOUT_REFLECTED = new WeakMap<
+const WITHOUT_REFLECTED = epochWeakMap<
   object,
   {
     auras: unknown;
@@ -5397,7 +5398,7 @@ export function isVariantPress(spellId: string): boolean {
  *
  * Memoised per unit, like `playerTalentIdSets` it reads.
  */
-const talentReplacementsCache = new WeakMap<
+const talentReplacementsCache = epochWeakMap<
   ICombatUnit,
   { procOnly: ReadonlySet<string>; pressedAs: ReadonlyMap<string, string[]> }
 >();
@@ -6582,7 +6583,7 @@ interface IPlayerTalentIdSets {
    * bonuses (`SET_BONUS_COOLDOWN_ROWS`, GH #175) */
   classSetPieces: Readonly<Record<string, number>>;
 }
-const talentIdSetsCache = new WeakMap<ICombatUnit, IPlayerTalentIdSets>();
+const talentIdSetsCache = epochWeakMap<ICombatUnit, IPlayerTalentIdSets>();
 
 export function playerTalentIdSets(unit: ICombatUnit): IPlayerTalentIdSets {
   const cached = talentIdSetsCache.get(unit);
@@ -7103,7 +7104,7 @@ interface SelfBuffIntervals {
  * 381753 is an evoker ally's raid buff on the priest, −15 % on Leap of
  * Faith's category — fact3 D13; read as self-applied only, it never
  * carried). */
-const selfBuffCache = new WeakMap<
+const selfBuffCache = epochWeakMap<
   ICombatUnit,
   { combat: AtomicArenaCombat; intervals: SelfBuffIntervals }
 >();
@@ -8479,7 +8480,7 @@ export function entryAvailabilityTransitions(
   flush(untilSeconds);
   return out;
 }
-const unitCooldownEntryCache = new WeakMap<
+const unitCooldownEntryCache = epochWeakMap<
   ICombatUnit,
   {
     combat: AtomicArenaCombat;
@@ -11697,7 +11698,7 @@ interface IOffensiveAuraRow {
   cdId: string;
   casterSpec: unknown;
 }
-const OFFENSIVE_AURA_ROWS = new WeakMap<
+const OFFENSIVE_AURA_ROWS = epochWeakMap<
   object,
   {
     unitId: string;
@@ -11801,7 +11802,7 @@ interface IOffensiveRunsEntry {
   d: number;
   runs: IOffensiveRun[];
 }
-const OFFENSIVE_RUNS = new WeakMap<object, IOffensiveRunsEntry[]>();
+const OFFENSIVE_RUNS = epochWeakMap<object, IOffensiveRunsEntry[]>();
 const OFFENSIVE_RUNS_ENTRIES_MAX = 4;
 /** no round given: the whole log is the window */
 const NO_ROUND = { startTime: 0, endTime: Number.MAX_SAFE_INTEGER };

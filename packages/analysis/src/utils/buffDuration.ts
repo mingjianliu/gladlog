@@ -39,6 +39,7 @@ import {
   isDemonFormSpell,
   METAMORPHOSIS_PRESS_SECONDS,
 } from "./demonForm";
+import { epochWeakMap } from "./epochCache";
 import {
   recordedPassiveRank,
   talentModifierOwnershipOf,
@@ -1527,7 +1528,7 @@ function perCritExtensionSeconds(
  */
 // keyed by both arrays, and re-read when either grows (a reader can append
 // rows after a first read: codex 80-WSL-BWB-2 #5's shape)
-const reapplicationRowsCache = new WeakMap<
+const reapplicationRowsCache = epochWeakMap<
   object,
   WeakMap<
     object,

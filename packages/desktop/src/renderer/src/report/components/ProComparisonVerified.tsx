@@ -1,12 +1,9 @@
 import {
-  analysisDataReady,
   combatUpToRoundOver,
   computeDpsMetrics,
   computeHealerMetrics,
   enemyCompArchetype,
   enemyCompSignature,
-  ensureAnalysisData,
-  ensureHeroTalents,
   heroBuildGroupOf,
   isHealerSpec,
   specToString,
@@ -35,7 +32,9 @@ import { makeRichText } from "../derive/inlineRich";
 import { toLegacySafe } from "../derive/legacySource";
 import { backendModelLabel } from "../derive/slotLabel";
 import type { ReportSource } from "../derive/types";
+import { AnalysisDataNotice } from "./AnalysisDataNotice";
 import { CohortDimsTable } from "./CohortDimsTable";
+import { useAnalysisDataEpoch, useAnalysisDataState } from "./useAnalysisData";
 import { useElapsedSince } from "./useElapsedSince";
 
 type CompareResult = {
@@ -255,7 +254,14 @@ export function ProComparisonVerified({
   // Derive the compare input from the parsed match: the Friendly healer's
   // metrics, spec, talents, and the enemy-comp archetype. Defensive: any
   // shape mismatch yields null (button disabled) rather than crashing.
+  // Nothing until the analysis tables are in: the comparison can start by
+  // itself (the auto-run below), goes to the model and is stored, so an input
+  // read without the talents — hero group "*" — would outlive this page.
+  const dataState = useAnalysisDataState();
+  const dataReady = dataState === "ready";
+  const dataEpoch = useAnalysisDataEpoch();
   const input = useMemo(() => {
+    if (!dataReady) return null;
     try {
       // toLegacySafe, not bare toLegacyMatch (desktop-dev rule): a doc with a
       // stripped event array throws inside the conversion, this useMemo's
@@ -286,9 +292,7 @@ export function ProComparisonVerified({
       const talents = (owner.info?.talents ?? [])
         .map((t: { id1: number }) => t.id1)
         .filter(Boolean);
-      // #37 缺口二: same predicate as the corpus builder. Before the talent
-      // map finishes its background load this returns "*" (build-agnostic) —
-      // lookupCell then just falls back a tier, never guesses.
+      // #37 缺口二: same predicate as the corpus builder.
       const heroGroup = heroBuildGroupOf(owner.info?.talents);
       return {
         matchId,
@@ -304,29 +308,16 @@ export function ProComparisonVerified({
     } catch {
       return null;
     }
-  }, [source, matchId]);
+  }, [source, matchId, dataReady]);
 
   // Inline icons (#15): the spellNames table loads in the background and may
   // not be ready at first evaluation → englishNameIndex() is null and rich
-  // rendering degrades to plain text permanently. Once dataReady flips true we
+  // rendering degrades to plain text permanently. Once the table is in we
   // rebuild the rich-text function so the display path heals itself (same
   // pattern as StructuredAnalysisPanel).
-  const [dataReady, setDataReady] = useState(analysisDataReady);
-  useEffect(() => {
-    if (dataReady) return;
-    let alive = true;
-    void ensureHeroTalents();
-    void ensureAnalysisData().then(() => {
-      if (alive) setDataReady(true);
-    });
-    return () => {
-      alive = false;
-    };
-  }, [dataReady]);
-
   const rich = useMemo(
     () => makeRichText(source, lang),
-    [source, lang, dataReady],
+    [source, lang, dataEpoch],
   );
 
   const handleCompare = async (opts?: { auto?: boolean }) => {
@@ -364,10 +355,12 @@ export function ProComparisonVerified({
   const lastSignal = useRef(runSignal ?? 0);
   useEffect(() => {
     if (runSignal == null || runSignal === lastSignal.current) return;
+    // a run asked for before the tables are in waits for them
+    if (!dataReady) return;
     lastSignal.current = runSignal;
     void handleCompare();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [runSignal]);
+  }, [runSignal, dataReady]);
 
   // Auto-run backfill (prod triage 2026-08-04): the runSignal nonce above was
   // the comparison's ONLY trigger in the whole product — hideActions removes
@@ -555,13 +548,14 @@ export function ProComparisonVerified({
           button next to the merged one" — not "never show a button". With no
           result this escape hatch has to stay, otherwise a blank block leaves
           the user with nothing to do but re-run the whole match analysis. */}
+      <AnalysisDataNotice brief />
       {(!hideActions || !result) && (
         <div className="rpt-ai-actions">
           <button
             onClick={() => void handleCompare()}
             disabled={!input || state === "running"}
           >
-            {buttonText}
+            {dataState === "loading" ? t("report.ai.preparing") : buttonText}
           </button>
         </div>
       )}

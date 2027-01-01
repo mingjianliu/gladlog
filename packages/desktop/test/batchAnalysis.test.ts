@@ -17,6 +17,7 @@ vi.mock("../src/renderer/src/report/derive/analysisInput", () => ({
   buildDeepenPacks: vi.fn(() => [{ findingIndex: 0 }]),
 }));
 vi.mock("@gladlog/analysis", () => ({
+  analysisDataReady: () => true,
   ensureAnalysisData: async () => {},
   // rawStreamsCache.ts's fetchRawStreams calls this to derive its 3rd
   // getRawStreams arg — must be present or the mock module makes it

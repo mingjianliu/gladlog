@@ -8,7 +8,6 @@ import {
   sourcePressedAuraNear,
   sourcePressOfApplied,
 } from "../data/castEffectAuras";
-import { analysisDataReady } from "../data/ensure";
 import { CC_DURATION_TALENT_MODIFIERS } from "../data/spellEffectData";
 import {
   dropAuraRebroadcasts,
@@ -25,6 +24,7 @@ import {
 import type { CastParamCaster } from "./castParam";
 import { AURA_BEFORE_CAST_ROW_MAX_MS } from "./castRowLag";
 import { ccFullDurationForCaster } from "./ccDuration";
+import { epochWeakMap } from "./epochCache";
 import {
   chargelessOwnAuraMs,
   isResyncBatchAt,
@@ -2059,7 +2059,7 @@ const NO_CASTERS: object = {};
 /** aura stream → casters container → entries. A caller that builds a fresh
  * `castersById` every call (five do) gets its own short-lived list and
  * never pushes out another caller's entries (review of 698fc58). */
-const auraIntervalsCache = new WeakMap<
+const auraIntervalsCache = epochWeakMap<
   readonly unknown[],
   WeakMap<object, AuraIntervalsEntry[]>
 >();
@@ -2074,8 +2074,8 @@ const auraIntervalsCache = new WeakMap<
  * `supersededAuraBreaks` keys its own cache by) and holds the other inputs the
  * reading depends on: the unit id, the stream's length, the combat window, the
  * casters container (`castersById`, else `combat.units`) and the casters'
- * cast counts. A call made before the analysis data is ready is never cached
- * (an official duration read then could differ from the one read after).
+ * cast counts. A table that loads later starts the cache
+ * empty (`epochWeakMap`: an official duration read before could differ).
  * Callers get a fresh array each time; the interval objects are shared, and
  * no consumer writes to one (the call sites were read for that).
  *
@@ -2102,7 +2102,7 @@ export function buildAuraIntervals(
   resyncRows?: ICombatUnit["auraEvents"],
 ): IAuraInterval[] {
   const events = unit.auraEvents;
-  if (!events || !analysisDataReady() || resyncRows)
+  if (!events || resyncRows)
     return buildAuraIntervalsUncached(unit, combat, castersById, resyncRows);
   const casters: object = castersById ?? combat.units ?? NO_CASTERS;
   // the holder's own casts bound its own effect's evidence (T532), with

@@ -130,6 +130,9 @@ const talentLoad = import("./talentIdMap.json").then((mod) => {
   fillNodeMaps(talentIdMap);
   talentDataLoaded = true;
 });
+// a failed load is told to whoever awaits it; until someone does it is no
+// unhandled rejection
+talentLoad.catch(() => {});
 export const ensureTalentData = (): Promise<void> => talentLoad;
 
 function fillNodeMaps(talentIdMap: RaidBotsTalentData): void {

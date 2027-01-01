@@ -3,13 +3,13 @@ import {
   buildRescueState,
   combatUpToRoundOver,
   createRoundDefense,
-  ensureAnalysisData,
   peerMedallionWindows,
   roundEvidence,
   roundState,
 } from "@gladlog/analysis";
 import { CombatUnitReaction } from "@gladlog/parser-compat";
 
+import { loadAnalysisData } from "../../analysisData";
 import { toLegacySafe } from "./legacySource";
 import { pendingRoundStreams } from "./rawStreamsCache";
 import { sourceMemo } from "./sourceMemo";
@@ -22,7 +22,7 @@ function lazy<T>(read: () => T) {
 
 // All panels use the same round boundary. Opening one does not build the others.
 async function roundSession(source: ReportSource) {
-  await ensureAnalysisData();
+  await loadAnalysisData();
   const streams = await pendingRoundStreams(source);
   return sourceMemo(
     source,

@@ -12,6 +12,7 @@ export const zhBatch = {
   "batch.finishedPrefix": "批量完成:",
   "batch.summary": "成功 {ok} · 跳过 {skipped} · 失败 {failed}",
   "batch.dismissAria": "关闭小结",
+  "batch.noData": "技能和天赋数据没有加载成功,这 {n} 场都没有分析。",
   "batch.selected": "已勾选 {n} 场",
   "batch.clearSelection": "清除勾选",
   // Around the number input: "最近 [N] 场".

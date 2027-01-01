@@ -10,6 +10,7 @@ import { CombatUnitSpec } from "@gladlog/parser-compat";
 
 import { getEnglishSpellName } from "../../data/spellEffectData";
 import { specToString } from "../../utils/cooldowns";
+import { epochValue } from "../../utils/epochCache";
 import { fmtTime } from "../../utils/renderGrid";
 import {
   type IShieldOnCharmedEnemy,
@@ -94,7 +95,10 @@ const SHIELD_ON_ENEMY_LINE = (() => {
       ),
   );
 })();
-let charmNames: ReadonlySet<string> | undefined;
+const charmNames = epochValue(
+  (): ReadonlySet<string> =>
+    new Set(CHARM_SPELL_IDS.map((id) => getEnglishSpellName(id, ""))),
+);
 
 /** Is this one of the forms `emitShieldOnEnemyEntries` prints, with spell
  * names it can print? The gate's reading: a line with anything more in it,
@@ -104,13 +108,10 @@ export function isShieldOnEnemyLine(line: string): boolean {
     Boolean,
   )?.groups;
   if (!g) return false;
-  charmNames ??= new Set(
-    CHARM_SPELL_IDS.map((id) => getEnglishSpellName(id, "")),
-  );
   const { shields, jumpSources } = shieldSpellNames();
   return (
     shields.has(g.shield!) &&
-    charmNames.has(g.charm!) &&
+    charmNames().has(g.charm!) &&
     (g.from === undefined || jumpSources.has(g.from))
   );
 }

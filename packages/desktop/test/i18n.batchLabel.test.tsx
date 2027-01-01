@@ -25,6 +25,7 @@ const status: { current: BatchStatus } = {
     currentLabels: [],
     cancelled: false,
     finishedAt: null,
+  noData: false,
   },
 };
 

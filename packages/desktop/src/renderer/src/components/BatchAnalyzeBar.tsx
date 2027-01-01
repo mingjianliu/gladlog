@@ -12,6 +12,7 @@ import {
 import { formatBatchItemLabel } from "../batch/itemLabel";
 import { bridge } from "../bridge";
 import { useT } from "../i18n/LangProvider";
+import { ReloadWindowButton } from "../report/components/AnalysisDataNotice";
 
 /**
  * Entry point for batch AI analysis (top of the match-list sidebar). Two ways
@@ -115,15 +116,22 @@ export function BatchAnalyzeBar({
     return (
       <div className="batch-bar" data-testid="batch-bar">
         <span className="batch-summary">
-          {st.cancelled
-            ? t("batch.cancelledPrefix")
-            : t("batch.finishedPrefix")}
-          {t("batch.summary", {
-            ok: st.ok,
-            skipped: st.skipped,
-            failed: st.failed,
-          })}
+          {st.noData ? (
+            t("batch.noData", { n: st.total })
+          ) : (
+            <>
+              {st.cancelled
+                ? t("batch.cancelledPrefix")
+                : t("batch.finishedPrefix")}
+              {t("batch.summary", {
+                ok: st.ok,
+                skipped: st.skipped,
+                failed: st.failed,
+              })}
+            </>
+          )}
         </span>
+        {st.noData && <ReloadWindowButton />}
         <button
           className="batch-dismiss"
           aria-label={t("batch.dismissAria")}

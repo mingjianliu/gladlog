@@ -2,6 +2,7 @@ import { fmtTime } from "@gladlog/analysis";
 import type { ReactNode } from "react";
 
 import { useT } from "../../i18n/LangProvider";
+import { ReloadWindowButton } from "./AnalysisDataNotice";
 import { ChipIcon } from "./SpellInline";
 
 /** Same shape as the deep-dive chips (matching deepDive.chips in
@@ -31,6 +32,7 @@ export type WindowCardState =
   | { phase: "none" } // no signal (deterministic, zero cost — the gate already filtered in the renderer, no model call)
   | { phase: "audit-empty" } // every model output failed the audit → retryable
   | { phase: "no-client" } // no AI configured
+  | { phase: "no-data" } // the analysis tables did not load → nothing was sent
   | { phase: "error" } // network/service failure (kept separate from audit-empty; also retryable)
   | { phase: "busy" }; // a request for the same match+window is already in flight (idempotency guard hit) → retryable, no polling
 
@@ -126,6 +128,12 @@ export function WindowAnalysisCard({
       )}
       {state.phase === "no-client" && (
         <p className="rpt-finding-body">{t("report.windowAi.noClient")}</p>
+      )}
+      {state.phase === "no-data" && (
+        <>
+          <p className="rpt-finding-body">{t("report.data.notAnalyzed")}</p>
+          <ReloadWindowButton />
+        </>
       )}
       {state.phase === "busy" && (
         <>

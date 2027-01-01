@@ -1,4 +1,3 @@
-import { ensureAnalysisData } from "@gladlog/analysis";
 import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 
@@ -7,12 +6,14 @@ import {
   type ChatEvidence,
 } from "../../../../shared/chatProtocol";
 import type { Language } from "../../../../shared/i18n/index";
+import { loadAnalysisData } from "../../analysisData";
 import { bridge } from "../../bridge";
 import { useT } from "../../i18n/LangProvider";
 import { buildAnalysisInput } from "../derive/analysisInput";
 import { buildChatEvidence } from "../derive/chatEvidence";
 import { renderMarkdown } from "../derive/markdown";
 import type { ReportSource } from "../derive/types";
+import { ReloadWindowButton } from "./AnalysisDataNotice";
 import { ContentLangBadge } from "./ContentLangBadge";
 import { RoundInspector } from "./RoundInspector";
 
@@ -61,6 +62,8 @@ export function CoachChatCard({
   const [chatState, setChatState] = useState<ChatState | null>(null);
   const [pending, setPending] = useState<string | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
+  /** the failed question never left: the analysis tables did not load */
+  const [notSent, setNotSent] = useState(false);
   const [draft, setDraft] = useState("");
   const [available, setAvailable] = useState(true);
   const msgsRef = useRef<HTMLDivElement | null>(null);
@@ -150,6 +153,7 @@ export function CoachChatCard({
     };
     setPending(question);
     setFailed(null);
+    setNotSent(false);
     // Fix for the in-flight draft being wiped (final review F6a): the clear
     // moved to the start of the send instead of waiting for a successful
     // response — the local parameter `question` already captured the text to
@@ -159,13 +163,22 @@ export function CoachChatCard({
     // only when this send came from the draft (fromDraft) — see the note above.
     if (fromDraft) setDraft("");
     try {
+      // Without the tables there is no evidence to cite and none to check the
+      // answer against, and the turn is paid for and kept: nothing is sent.
+      try {
+        await loadAnalysisData();
+      } catch {
+        setNotSent(true);
+        setFailed(question);
+        setPending(null);
+        return;
+      }
       // What the answer may cite (GH #262): built once per send from the
       // same analysis input the findings prompt came from, and sent with
       // both the first call and the reseed retry. null (no owner, a trimmed
       // document) only means the turn is stored without citations.
       let evidence: ChatEvidence | undefined;
       try {
-        await ensureAnalysisData();
         evidence = buildChatEvidence(source, matchId) ?? undefined;
       } catch {
         /* the question is still sent */
@@ -178,7 +191,6 @@ export function CoachChatCard({
         evidence,
       });
       if (r.status === "need-reseed") {
-        await ensureAnalysisData();
         const input = buildAnalysisInput(source, matchId);
         const cached = (await bridge().analysis.getCached(matchId)) as {
           findings?: Array<{ title: string; explanation?: string }>;
@@ -318,8 +330,9 @@ export function CoachChatCard({
           <div className="coach-chat-msg coach-chat-msg--user coach-chat-failed">
             {failed}
             <span className="coach-chat-fail-text">
-              {t("report.chat.sendFailed")}
+              {t(notSent ? "report.data.notSent" : "report.chat.sendFailed")}
             </span>
+            {notSent && <ReloadWindowButton />}
             <button
               className="coach-chat-retry"
               onClick={() => void doSend(failed, false)}

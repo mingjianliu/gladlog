@@ -52,6 +52,7 @@ import {
   SPELL_CANONICAL_IDS,
   unitCooldownOf,
 } from "./cooldowns";
+import { epochValue } from "./epochCache";
 import { logInstantOf } from "./logEra";
 import { isProcOwnActivationAt } from "./procTriggeredCast";
 import {
@@ -663,7 +664,15 @@ export function isPressVariantOf(id: string, spellId: string): boolean {
   );
 }
 
-let observedCastNames: Set<string> | undefined;
+const observedCastNames = epochValue(() => {
+  const names = new Set<string>();
+  for (const id of OBSERVED_CAST_SPELL_IDS) {
+    if (!((spellEffectData[id]?.cooldownSeconds ?? 0) > 0)) continue;
+    const n = getEnglishSpellName(id, "");
+    if (n !== "") names.add(n);
+  }
+  return names;
+});
 let observedCastButtons: Set<string> | undefined;
 
 /**
@@ -700,15 +709,7 @@ export function canBeHiddenPress(spellId: string): boolean {
   if (observedCastButtons.has(spellId)) return true;
   const name = getEnglishSpellName(spellId, "");
   if (name === "") return false;
-  if (!observedCastNames) {
-    observedCastNames = new Set();
-    for (const id of OBSERVED_CAST_SPELL_IDS) {
-      if (!((spellEffectData[id]?.cooldownSeconds ?? 0) > 0)) continue;
-      const n = getEnglishSpellName(id, "");
-      if (n !== "") observedCastNames.add(n);
-    }
-  }
-  return observedCastNames.has(name);
+  return observedCastNames().has(name);
 }
 
 type OwnAuraRow = NonNullable<ICombatUnit["auraEvents"]>[number];

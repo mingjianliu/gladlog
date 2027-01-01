@@ -27,6 +27,7 @@ import { ccLandingStateAt, ccRemainingSeconds } from "../utils/ccBreakAnalysis";
 import { ccLengthIsDrEvidence } from "../utils/ccTrinketAnalysis";
 import { PRESS_EFFECT_LEAD_MS } from "../utils/cooldowns";
 import { ccRecastSplitsResend } from "../utils/drAnalysis";
+import { epochWeakMap } from "../utils/epochCache";
 import { groundingRedirects } from "../utils/groundingRedirects";
 import { isDeferralAbsorb } from "../utils/incomingPressure";
 import { commandReflectRows, REFLECT_CAST_LEAD_MS } from "../utils/petCommands";
@@ -2273,7 +2274,7 @@ export function rejectRunStatesRow(
   );
 }
 
-const reflectedRunMemo = new WeakMap<
+const reflectedRunMemo = epochWeakMap<
   readonly ICombatUnit[],
   Map<number, { all: IReflected[]; absorbOwnIds: Map<object, string> }>
 >();

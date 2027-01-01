@@ -2330,6 +2330,26 @@ pre {
   background: rgba(248, 113, 113, 0.05);
   border-radius: 4px;
 }
+/* 技能 / 天赋数据没有加载成功(AnalysisDataNotice) */
+.rpt-data-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--loss);
+  font-size: 12px;
+  padding: 8px;
+  margin-bottom: 8px;
+  background: rgba(248, 113, 113, 0.05);
+  border-radius: 4px;
+}
+.rpt-data-notice p {
+  margin: 0;
+}
+.rpt-data-notice small {
+  color: var(--ink-2);
+  flex-basis: 100%;
+}
 .rpt-ai-actions {
   display: flex;
   gap: 8px;

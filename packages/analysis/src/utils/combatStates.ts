@@ -11,6 +11,7 @@ import { empowerSpans } from "./castCommitSpans";
 import { COPY_CAST_IDS } from "./castPress";
 import { AURA_BEFORE_CAST_ROW_MAX_MS } from "./castRowLag";
 import { DAMPENING_AURA_ID } from "./dampening";
+import { epochWeakMap } from "./epochCache";
 import { aliveAfterRow } from "./killingBlow";
 import { roundEndMs } from "./roundEnd";
 import { auraBlocksMechanic, INTERRUPT_MECHANIC } from "./spellMechanics";
@@ -210,7 +211,7 @@ export function isGhostAtRenderSecond(
   );
 }
 
-const ghostIntervalsCache = new WeakMap<
+const ghostIntervalsCache = epochWeakMap<
   object,
   Map<number, ISpiritOfRedemptionInterval[]>
 >();
@@ -810,7 +811,7 @@ function landedBeforeStoring(
 const realUnitId = (id: string | undefined): string | undefined =>
   id && !/^0+$/.test(id) ? id : undefined;
 
-const stasisReplayRowsCache = new WeakMap<
+const stasisReplayRowsCache = epochWeakMap<
   ICombatUnit,
   Map<string, Array<number | undefined>>
 >();
@@ -896,7 +897,7 @@ export function stasisDreamBreathReleaseMs(
   return holds?.length === 1 ? holds[0]!.endMs : undefined;
 }
 
-const stasisDoseWalksCache = new WeakMap<ICombatUnit, IStasisDoseWalk[]>();
+const stasisDoseWalksCache = epochWeakMap<ICombatUnit, IStasisDoseWalk[]>();
 /** @internal exported for the release line and the scans */
 export function stasisDoseWalks(unit: ICombatUnit): IStasisDoseWalk[] {
   const hit = stasisDoseWalksCache.get(unit);

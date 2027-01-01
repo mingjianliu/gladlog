@@ -17,6 +17,10 @@ export const enBatch = {
   "batch.finishedPrefix": "Batch done: ",
   "batch.summary": "{ok} succeeded · {skipped} skipped · {failed} failed",
   "batch.dismissAria": "Dismiss summary",
+  "batch.noData": (p: MessageParams) =>
+    Number(p.n) === 1
+      ? "Spell and talent data didn't load, so the match was not analyzed."
+      : `Spell and talent data didn't load, so none of these ${p.n} matches were analyzed.`,
   "batch.selected": (p: MessageParams) => `${matches(p.n)} checked`,
   "batch.clearSelection": "Clear selection",
   "batch.recentBefore": "Latest",

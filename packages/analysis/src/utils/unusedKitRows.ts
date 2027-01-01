@@ -6,6 +6,7 @@ import {
   kitSpellIdOf,
   kitSpellNameOf,
 } from "./cooldowns";
+import { epochWeakMap } from "./epochCache";
 
 /**
  * The cooldowns a unit OWNS and has not pressed this round: the rows of its
@@ -27,7 +28,7 @@ import {
  * 2026-10-20, fact1215 retest idx 60 「都要」 — a roster defensive in the kit
  * and never pressed is in hand the whole round).
  */
-const cache = new WeakMap<
+const cache = epochWeakMap<
   ICombatUnit,
   { combat: AtomicArenaCombat; rows: { spellId: string; name: string }[] }
 >();

@@ -22,6 +22,7 @@ import {
 } from "../derive/videoMoments";
 import type { VulnBand } from "../derive/vulnWindows";
 import { useMatchPageActive } from "../pageActive";
+import { useAnalysisData, useAnalysisDataEpoch } from "./useAnalysisData";
 import { VideoBattleTimeline } from "./VideoBattleTimeline";
 import {
   advanceFeed,
@@ -136,7 +137,13 @@ export function VideoTab({
   // the timed chips are not lost.
   const analysisInputRef = useRef<AnalysisRunInput | null>(null);
   const refreshRef = useRef<(() => void) | null>(null);
-  const { input: analysisInput } = useAnalysisInput(source, matchId);
+  const dataReady = useAnalysisData();
+  const dataEpoch = useAnalysisDataEpoch();
+  const { input: analysisInput } = useAnalysisInput(
+    source,
+    matchId,
+    dataReady,
+  );
   useEffect(() => {
     analysisInputRef.current = analysisInput;
     if (analysisInput) refreshRef.current?.();
@@ -161,7 +168,7 @@ export function VideoTab({
     // after first paint (codex B1#4, B2#7).
     () => deriveVideoMoments(source, aiChips, lang, mistakes),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [source, aiChips, lang, namesVersion, mistakes],
+    [source, aiChips, lang, namesVersion, mistakes, dataEpoch],
   );
   useEffect(() => {
     momentsRef.current = moments;

@@ -201,6 +201,7 @@
     "test/enemyDefensives.test.ts",
     "test/enemyImmuneDrFamily.test.ts",
     "test/englishSpellNameFallback.test.ts",
+    "test/epochCacheRegistry.test.ts",
     "test/evasionRangedShots.test.ts",
     "test/evasionRangedShotsRows.test.ts",
     "test/exposureEnemyRef.test.ts",

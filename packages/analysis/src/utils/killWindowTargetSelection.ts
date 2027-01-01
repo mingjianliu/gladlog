@@ -32,6 +32,7 @@ import {
   unitCooldownAvailableAt,
   unitCooldownOf,
 } from "./cooldowns";
+import { epochWeakMap } from "./epochCache";
 import {
   kwAuraReadPressesS,
   kwAuraReadUnpressedInHand,
@@ -585,7 +586,7 @@ export function killOpportunityAt(
  * baseline, 4 on a PvP talent, none on anything else; 0 talent blobs
  * undecoded (fix-FT/wp-kill-attempt-judgments/r08_tierPaired-605.txt).
  */
-const unpressedWallsCache = new WeakMap<
+const unpressedWallsCache = epochWeakMap<
   ReadonlyArray<{ spellId: string; name: string }>,
   ReadonlyArray<{ spellId: string; name: string }>
 >();
