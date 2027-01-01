@@ -46,7 +46,8 @@ export const TRACKED: Record<string, readonly string[]> = {
     isCCReadyAt cdBackForPressInSecond computeReadyNames externalNotReadySpans
     lastPressBehindAvailability availabilityWindow pressReadiness backAtMs
     freeToPressMsBefore unpressedKitDefensiveInHand kwAuraReadUnpressedInHand
-    ordinaryCleanseBackAt interruptModelAt healCooldownModel buttonReadyAt selfOffCooldownSinceS`),
+    ordinaryCleanseBackAt removalBackAtMs
+    removalOpportunity interruptModelAt healCooldownModel buttonReadyAt selfOffCooldownSinceS`),
   trinket: words(`
     getTrinketStateAtTime getTrinketStateAtSeconds pvpTrinketReadyAtSecond
     pvpTrinketRemainingSecondsAt pvpTrinketStateAt trinketLockReadyAt

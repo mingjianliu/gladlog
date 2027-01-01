@@ -588,11 +588,16 @@ describe("要求按钮已经没有的规则", () => {
 });
 
 describe("净化「在转」", () => {
-  // 601bb64a r3 0:22: Purify just spent, Mass Dispel's state unknown and the
-  // ledger has it ready; the line once blamed the dispel for a Howl of Terror
-  it.each(["accuse", "drop"] as const)(
-    "backlash-dispel(%s):群体驱散未知,不写「控制来时净化都在转」",
-    (unknown) => {
+  // 601bb64a r3 0:22: Purify just spent, and a Howl of Terror lands. With the
+  // one cleanse unknown the line may not blame the dispel for it; Mass Dispel
+  // is no answer either way (user ruling 37)
+  it.each([
+    ["accuse", "527", false],
+    ["drop", "527", false],
+    ["drop", "32375", true],
+  ] as const)(
+    "backlash-dispel(%s):%s 未知,「控制来时净化都在转」有实据 = %s",
+    (unknown, button, blamed) => {
       use("A", { unknown });
       const at = (s: number) => START + s * 1000;
       const aura = (
@@ -634,7 +639,7 @@ describe("净化「在转」", () => {
       registerStackProvider({
         ...real,
         cooldown: (r, u, id, ...rest) =>
-          id === "32375"
+          id === button
             ? { state: "unknown", code: "x" }
             : real.cooldown(r, u, id, ...rest),
       });
@@ -645,7 +650,10 @@ describe("净化「在转」", () => {
           combat as never,
         );
         expect(points).toHaveLength(1);
-        expect(points[0]!.cdCcHit).toBeNull();
+        // (an unproven button takes the facts off the card: accusedButtons.ts)
+        expect(
+          points[0]!.cdCcHit!.cleansesDown!.every((b) => b.proven),
+        ).toBe(blamed);
       } finally {
         registerStackProvider(real);
       }

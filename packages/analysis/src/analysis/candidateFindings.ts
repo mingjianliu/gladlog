@@ -112,7 +112,6 @@ import {
   cdNeverSpent,
   cdReadiness,
   computePressureWindows,
-  cooldownViewBefore,
   DEFENSIVE_TAGS,
   extractMajorCooldowns,
   type IMajorCooldownInfo,

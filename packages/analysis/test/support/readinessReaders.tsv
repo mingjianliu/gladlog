@@ -32,10 +32,7 @@ analysis/src/analysis/candidateFindings.ts#teamPlayEvents	fallback	STANDING	1	me
 analysis/src/analysis/candidateFindings.ts#teamPlayEvents	reach	enemyTargetReaches	1	fact	geometry of its own, not asked of the stack (positions: nearest or interpolated samples, later ones too). No sample: not named (fails closed), and no line says it was out of reach
 analysis/src/analysis/candidateFindings.ts#teamPlayEvents	reach	positionalWallReaches	1	fact	geometry of its own, not asked of the stack (positions: nearest or interpolated samples, later ones too). No sample: not named (fails closed), and no line says it was out of reach
 analysis/src/analysis/candidateFindings.ts#teamPlayEvents	reach	saveReachEvidence	1	fact	geometry of its own, not asked of the stack (positions: nearest or interpolated samples, later ones too). No sample: nothing said — the count keeps `missing` apart
-analysis/src/analysis/candidates/backlashDispel.ts#backlashDispelDecisionPoints	cooldown	backAtMs	1	menu	the card's buttons go through `applyUnknownPolicy`
-analysis/src/analysis/candidates/backlashDispel.ts#backlashDispelDecisionPoints	cooldown	castPricedRemovalBackAtMs	1	menu	the card's buttons go through `applyUnknownPolicy`
-analysis/src/analysis/candidates/backlashDispel.ts#backlashDispelDecisionPoints	cooldown	ordinaryCleanseBackAt	1	ledger	`today`, beside the stack's answer
-analysis/src/analysis/candidates/backlashDispel.ts#backlashDispelDecisionPoints	cooldown	sum	1	ledger	`today`, beside the stack's answer
+analysis/src/analysis/candidates/backlashDispel.ts#backlashDispelDecisionPoints	cooldown	removalBackAtMs	1	menu	the card's buttons go through `applyUnknownPolicy`
 analysis/src/analysis/candidates/backlashDispel.ts#backlashDispelDecisionPoints	fallback	STANDING	2	menu	the card's buttons go through `applyUnknownPolicy`
 analysis/src/analysis/candidates/cooldownTiming.ts#cdHoardedEvents	cooldown	cdReadiness	3	menu	the card's buttons go through `applyUnknownPolicy`
 analysis/src/analysis/candidates/cooldownTiming.ts#cdHoardedEvents	cooldown	cdReadinessInTime	1	menu	the card's buttons go through `applyUnknownPolicy`
@@ -294,10 +291,9 @@ analysis/src/utils/dispelAnalysis.ts#castPricedRemovalBackAtMs	cooldown	backAtMs
 analysis/src/utils/dispelAnalysis.ts#castPricedRemovalBackAtMs	cooldown	sum	1	ledger	`today`, beside the stack's answer
 analysis/src/utils/dispelAnalysis.ts#castPricedRemovalBackAtMs	fallback	STANDING	1	stack	the default of a `say` the caller passes
 analysis/src/utils/dispelAnalysis.ts#castPricedRemovalOnCooldown	cooldown	castPricedRemovalBackAtMs	1	stack	
-analysis/src/utils/dispelAnalysis.ts#cleanseOpportunitiesForRound	cooldown	reverseMagicReadyForWindow	1	stack	asks through `removalIdsInHandOver`
+analysis/src/utils/dispelAnalysis.ts#cleanseOpportunitiesForRound	cooldown	removalOpportunity	2	stack	
 analysis/src/utils/dispelAnalysis.ts#cleanseOpportunitiesForRound	reach	cleanseReachSourcesAt	1	fact	geometry of its own, not asked of the stack (positions: nearest or interpolated samples, later ones too). No sample: whose reach is asked, no answer of its own
-analysis/src/utils/dispelAnalysis.ts#cleanseOpportunitiesForRound	reach	cleanseReachUnitAt	2	fact	geometry of its own, not asked of the stack (positions: nearest or interpolated samples, later ones too). No sample: whose reach is asked, no answer of its own
-analysis/src/utils/dispelAnalysis.ts#cleanseOpportunitiesForRound	reach	pairInReachAt	1	fact	geometry of its own, not asked of the stack (positions: nearest or interpolated samples, later ones too). No sample: passed on as null
+analysis/src/utils/dispelAnalysis.ts#cleanseOpportunitiesForRound	reach	cleanseReachUnitAt	1	fact	geometry of its own, not asked of the stack (positions: nearest or interpolated samples, later ones too). No sample: whose reach is asked, no answer of its own
 analysis/src/utils/dispelAnalysis.ts#cleanseReachSourcesAt	cooldown	castPricedRemovalOnCooldown	1	stack	
 analysis/src/utils/dispelAnalysis.ts#cleanseReachSourcesAt	reach	cleanseReachUnitAt	1	fact	geometry of its own, not asked of the stack (positions: nearest or interpolated samples, later ones too). No sample: whose reach is asked, no answer of its own
 analysis/src/utils/dispelAnalysis.ts#cleanseReachYardsAt	cooldown	castPricedRemovalOnCooldown	1	stack	
@@ -308,6 +304,7 @@ analysis/src/utils/dispelAnalysis.ts#lockTold	control	dispellersBlockedMsInWindo
 analysis/src/utils/dispelAnalysis.ts#missedPurgesFor	cooldown	purgeReadyAtSeconds	1	stack	
 analysis/src/utils/dispelAnalysis.ts#occupancyIntervalsWithin	control	buildCannotCastIntervals	1	fact	the presses themselves, or how a control did end
 analysis/src/utils/dispelAnalysis.ts#ordinaryCleanseBackAt	cooldown	chargeStateAt	1	relay	the callers' rows say what they do with it
+analysis/src/utils/dispelAnalysis.ts#outOfCleanses	cooldown	removalBackAtMs	1	stack	
 analysis/src/utils/dispelAnalysis.ts#outOfCleanses	fallback	STANDING	1	stack	the caller asks for an unknown first (`cdUntold`)
 analysis/src/utils/dispelAnalysis.ts#reachFacts	reach	anyDispellerReachable	1	open	geometry of its own, not asked of the stack (positions: nearest or interpolated samples, later ones too). No sample: null, and the missed cleanse / purge STANDS on it (`losReachable !== false`): reads as in reach
 analysis/src/utils/dispelAnalysis.ts#reconstructDispelSummaryUncached	control	dispellersBlockedMsInWindow	5	stack	
@@ -323,8 +320,10 @@ analysis/src/utils/dispelAnalysis.ts#removalIdsInHandForWindow	fallback	STANDING
 analysis/src/utils/dispelAnalysis.ts#removalIdsInHandOver	cooldown	castPricedRemovalBackAtMs	1	stack	
 analysis/src/utils/dispelAnalysis.ts#removalIdsInHandOver	cooldown	pressReadiness	1	stack	
 analysis/src/utils/dispelAnalysis.ts#removalIdsInHandOver	fallback	STANDING	1	stack	the default of a `say` the caller passes
-analysis/src/utils/dispelAnalysis.ts#reverseMagicReadyForWindow	cooldown	castPricedRemovalOnCooldown	1	stack	
-analysis/src/utils/dispelAnalysis.ts#reverseMagicReadyForWindow	reach	anyDispellerReachable	1	fact	geometry of its own, not asked of the stack (positions: nearest or interpolated samples, later ones too). No sample: passed on as null
+analysis/src/utils/dispelAnalysis.ts#removalOpportunity	cooldown	removalBackAtMs	1	stack	
+analysis/src/utils/dispelAnalysis.ts#removalOpportunity	reach	cleanseReachUnitAt	1	fact	geometry of its own, not asked of the stack (positions: nearest or interpolated samples, later ones too). No sample: whose reach is asked, no answer of its own
+analysis/src/utils/dispelAnalysis.ts#removalOpportunity	reach	pairInReachAt	1	fact	geometry of its own, not asked of the stack (positions: nearest or interpolated samples, later ones too). No sample: passed on as null
+analysis/src/utils/dispelAnalysis.ts#reverseMagicReadyForWindow	cooldown	removalOpportunity	1	stack	
 analysis/src/utils/dispelAnalysis.ts#spentOrdinaryRemovals	cooldown	ordinaryCleanseBackAt	1	open	a button spent all through the window leaves its holder uncharged
 analysis/src/utils/dispelAnalysis.ts#targetSelfBlocked	control	dispellersBlockedMsInWindow	2	stack	
 analysis/src/utils/enemyCDs.ts#reconstructEnemyCDTimelineUncached	cooldown	pressReadyAgainAtSeconds	2	fact	nobody reads the number, only whether there is one
@@ -383,8 +382,8 @@ analysis/src/utils/healerOffenseAnalysis.ts#isCCReadyByCasts	cooldown	isCooldown
 analysis/src/utils/healerOffenseAnalysis.ts#isCCReadyByCasts	cooldown	sum	1	ledger	`today`, beside the stack's answer
 analysis/src/utils/healerOffenseAnalysis.ts#ownerCcBackSecond	cooldown	ccBackForPressInSecond	1	fact	the press itself is the proof that it was back
 analysis/src/utils/healingGaps.ts#detectHealingGaps	control	buildCannotCastIntervals	1	fact	a control the log wrote, whichever spell: no button asked, so the stack is not. 11 logs, 7,314 healer seconds: unknown to it 13, opposite 2; in 521 more this reading has the healer held while one of their heals could go out (it asks after any spell, not one)
-analysis/src/utils/hiddenPress.ts#canBeHiddenPress	cooldown	sum	1	model	what the ledger and the stack are both built on
 analysis/src/utils/hiddenPress.ts#isPressVariantOf	cooldown	sum	1	model	what the ledger and the stack are both built on
+analysis/src/utils/hiddenPress.ts#observedCastNames	cooldown	sum	1	model	what the ledger and the stack are both built on
 analysis/src/utils/killAttempts.ts#extractKillAttempts	trinket	lockedTierTrinketHold	1	fact	the presses the log has, and the seconds they hold the trinket for certain
 analysis/src/utils/killAttempts.ts#extractKillAttempts	trinket	readyTrinketRacialNameAt	1	stack	an unknown is asked for first (`untold`) and left out
 analysis/src/utils/killAttempts.ts#formatKillAttemptsForContext	trinket	killAttemptRacialReadyFact	1	stack	an unknown is asked for first (`untold`) and left out

@@ -74,13 +74,11 @@ import { analyzeOutgoingCCChains } from "../../utils/outgoingCcChains";
 import { recordProductionFailure } from "../../utils/productionDiagnostics";
 import { roundEndMs } from "../../utils/roundEnd";
 import {
-  backAtMs,
   MAYBE,
   PROVEN,
   type ReturnDate,
   type Say,
   stackOn,
-  stackReads,
   STANDING,
 } from "../../utils/stackReadiness";
 import { roomFor } from "../../utils/wholeLists";
