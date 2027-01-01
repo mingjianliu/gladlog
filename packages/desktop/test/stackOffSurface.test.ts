@@ -4,10 +4,10 @@
  * the shapes the stack's work touched, field by field against a surface
  * recorded before that work.
  *
- * The recording (`fixtures/stack-off-surface.json.gz`) is of dev c3f090c5e plus
- * the ported fixes and the user's `(pet)` wording, with no action stack in the
- * readers (rehearsal commits 98d480f18, 4abd55e32, 992a44f44), recorded again
- * from 103aa07e7 with each entry's bytes (`AS_BUILT`). To record again,
+ * The recording (`fixtures/stack-off-surface.json.gz`) is of dev 8d53c3cbd plus
+ * the 0.3.3 fixes dev does not have yet (1c5059b7f..8c46306c7, less the three of
+ * Reverse Magic) and the user's `(pet)` wording (4abd55e32, 992a44f44), with no
+ * action stack in the readers. To record again,
  * check that tree out, copy this file, `support/productSurface.ts` and
  * `support/writtenRounds.ts` into it, and run it there with
  * GLADLOG_SURFACE_RECORD=<path of the .json.gz>. Never record from the tree
@@ -125,6 +125,7 @@ const UNCALLED: Readonly<Record<string, readonly string[]>> = {
     "TREND_BUCKET_MATCHES",
   ],
   "only with the stack on: where a page hears of its errors": ["onStackError"],
+  "counts a recovery from an error": ["recordProductionFailure"],
   "loads or looks up a data table": [
     "analysisDataReady",
     "englishNameIndex",
@@ -154,16 +155,16 @@ const UNCALLED: Readonly<Record<string, readonly string[]>> = {
     "buildRetryPrompt",
     "claimChecker",
     "corpusHasBuildGroup",
+    "countedAsNow",
+    "fmtCohortValue",
+    "incomparableMetrics",
     "interpolate",
     "lookupCell",
     "metricLabel",
+    "metricRevisionKey",
     "metricScore",
     "verdictLabel",
     "verifiedComparison",
-  ],
-  "asked with the stack on alone (threeWorlds.test.ts)": [
-    "dropsUnknown",
-    "syncReadyCdEntry",
   ],
   "words a field the surface holds": [
     "backlashSharesDebuffName",
@@ -171,6 +172,7 @@ const UNCALLED: Readonly<Record<string, readonly string[]>> = {
     "immunitySchoolWords",
     "isNamedDrCategory",
     "parseSyncReadyCdEntry",
+    "refusedInLockPresses",
     "splitNoPress",
   ],
   "reads rows of the log only, on a shape no round here has (real logs: scripts/productSurface.ts)": [

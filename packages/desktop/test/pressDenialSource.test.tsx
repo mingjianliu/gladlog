@@ -435,6 +435,13 @@ const SAID: ReadonlyArray<{
     text: "unpressed",
     by: "name",
   },
+  // the legend of `readyDuringControl`: "whether or not actually pressed"
+  {
+    file: "analysis/src/analysis/buildFindingsPrompt.ts",
+    site: "CHAIN_LEGENDS.death-setup",
+    text: "not actually pressed",
+    by: "note",
+  },
   // notes of the registry and of a ruling, on no page and in no prompt
   {
     file: "analysis/src/data/candidateTypeRegistry.ts",

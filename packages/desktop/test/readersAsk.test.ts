@@ -70,6 +70,7 @@ const NOT_BROUGHT_TO_BEAR: Record<string, string> = {
   "analysis/src/utils/deathOutcomeAnalysis.ts#kickClosesButtonAtDeath": ON_REAL_LOGS,
   "analysis/src/utils/dispelAnalysis.ts#abilitiesReadyAtSeconds": ON_REAL_LOGS,
   "analysis/src/utils/dispelAnalysis.ts#castPricedRemovalBackAtMs": ON_REAL_LOGS,
+  "analysis/src/utils/dispelAnalysis.ts#outOfCleanses": ON_REAL_LOGS,
   "analysis/src/utils/dispelAnalysis.ts#removalIdsInHandOver": ON_REAL_LOGS,
   "analysis/src/utils/enemyInterrupts.ts#interruptUntold": ON_REAL_LOGS,
   "analysis/src/utils/gapClosers.ts#buttonReadiness": ON_REAL_LOGS,
