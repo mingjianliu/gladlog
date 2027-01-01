@@ -144,7 +144,12 @@ export function demonHunterHasteWindows(
   endMs: number,
   holds: (talentId: string) => boolean,
 ): IHasteWindow[] {
-  if (unit.class !== CombatUnitClass.DemonHunter) return [];
+  // Vengeance is unmeasured (6 player-rounds): it keeps its rating alone
+  if (
+    unit.spec !== CombatUnitSpec.DemonHunter_Havoc &&
+    unit.spec !== CombatUnitSpec.DemonHunter_Devourer
+  )
+    return [];
   const endS = (endMs - startMs) / 1000;
   const spans: Array<{ id: string; from: number; to: number; pct: number }> =
     [];

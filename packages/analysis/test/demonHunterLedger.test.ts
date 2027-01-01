@@ -322,4 +322,18 @@ describe("审查第一轮的反例", () => {
     expect(exactBack(at("473728"), 55)).toBeCloseTo(54, 5);
     expect(exactBack(at("1226019"), 47)).toBeCloseTo(53, 5);
   });
+  it("复仇专精的答案与本族改动前一样", () => {
+    for (const [spell, back] of [
+      ["258920", 25],
+      ["203720", 30],
+    ] as const) {
+      const e = ledger(Spec.DemonHunter_Vengeance, [], [
+        ["on", "10060", 9],
+        ["cast", spell, 10],
+        ["off", "10060", 24],
+      ])(spell);
+      expect(e.rateWindows).toBeUndefined();
+      expect(exactBack(e, 23.5)).toBeCloseTo(back, 5);
+    }
+  });
 });
