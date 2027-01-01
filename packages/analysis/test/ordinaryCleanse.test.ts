@@ -317,3 +317,28 @@ it("keeps owner reach unknown when only the teammate has positions", () => {
   expect(facts?.ownerCanDispel).toBeUndefined();
   expect(sample("257", "527", 0, { ...opts, farFrom: 0 }).menu[0]?.facts.ownerCanDispel).toBe("no");
 });
+
+it.each([true, false])("does not call a cleanse late 0.4 s after the button returned (shuffle %s)", (shuffle) => {
+  // Spent at 10 s, back at 18 s. The debuff lands at 15.2 s and is removed
+  // at 18.4 s: 3.2 s on the target, 0.4 s with a removal to press.
+  const pressed = sample("264", "77130", 5200,
+    { magic: true, late: true, shuffle, duration: 3200 });
+  expect.soft(pressed.latency).toBeUndefined();
+  expect(pressed.menu).toHaveLength(0);
+});
+
+it.each([true, false])("keeps the late card when the button was ready all along (shuffle %s)", (shuffle) => {
+  // The same 3.2 s debuff, with the previous press long recharged.
+  const waited = sample("264", "77130", 5200,
+    { magic: true, late: true, shuffle, duration: 3200, presses: [0] });
+  expect.soft(waited.latency).toBeCloseTo(3.2, 5);
+  expect(waited.menu).toHaveLength(1);
+  expect(waited.menu[0]?.facts.latencyS).toBe("3");
+});
+
+it("prints the delay from the button's return, not from the debuff", () => {
+  // 6.8 s on the target, of which 4 s after the button came back at 18 s.
+  const facts = sample("264", "77130", 5200,
+    { magic: true, late: true, duration: 6800 }).menu[0]?.facts;
+  expect(facts?.latencyS).toBe("4");
+});
