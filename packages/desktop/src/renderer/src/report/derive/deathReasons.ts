@@ -148,11 +148,13 @@ export interface LaneNote {
   tMs: number;
   kind: "unpressed" | "missed" | "blocked";
   spellName: string;
+  /** "unpressed" only: the log shows it was not pressed */
+  provenNotPressed?: true;
 }
 
 /**
- * Lane notes keyed by unitId. `unitIdByName` resolves a recap's caster name
- * to the lane it belongs to; a caster with no lane (not in this replay) is
+ * Lane notes keyed by unitId: the caster's own GUID, or for a recap without
+ * one what `unitIdByName` says of the name; a caster with no lane (not in this replay) is
  * dropped rather than guessed.
  */
 export function laneNotesFromRecaps(
@@ -169,15 +171,20 @@ export function laneNotesFromRecaps(
     const tMs = startTimeMs + r.deathS * 1000;
     const why = deathReasons(r);
     for (const i of why.unpressed)
-      push(r.unitId, { tMs, kind: "unpressed", spellName: i.spellName });
+      push(r.unitId, {
+        tMs,
+        kind: "unpressed",
+        spellName: i.spellName,
+        ...(i.provenNotPressed ? { provenNotPressed: true as const } : {}),
+      });
     for (const m of why.missed)
-      push(unitIdByName.get(m.casterName), {
+      push(m.casterId ?? unitIdByName.get(m.casterName), {
         tMs,
         kind: "missed",
         spellName: m.spellName,
       });
     for (const m of why.blocked)
-      push(unitIdByName.get(m.casterName), {
+      push(m.casterId ?? unitIdByName.get(m.casterName), {
         tMs,
         kind: "blocked",
         spellName: m.spellName,

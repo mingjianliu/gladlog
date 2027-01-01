@@ -143,3 +143,77 @@ describe("scan5/t17 noManaCostOffBase", () => {
     ).toEqual({ checked: 0, seen: [] });
   });
 });
+
+it("checks the discounted price but still derives the undiscounted base from the log", () => {
+  const owner = {
+    ...paladin([cast(DIVINE_TOLL, 5000, 7500)]),
+    info: { talents: [{ id1: 81570, id2: 102551, count: 1 }] },
+  };
+  expect(
+    scan(owner, [
+      "0:07 event",
+      "      [RES] rdy:Holy Light(no mana 4.1k/8.8k)",
+    ]),
+  ).toEqual({ checked: 1, seen: [] });
+  expect(
+    scan(owner, [
+      "0:07 event",
+      "      [RES] rdy:Holy Light(no mana 4.1k/17.5k)",
+    ]).seen,
+  ).toHaveLength(1);
+});
+
+it("uses the RES second for a temporary mana grant", () => {
+  const owner = {
+    id: "self",
+    spec: "105",
+    spellCastEvents: [cast("8936", 15000, 6300)],
+    auraEvents: ["APPLIED", "REMOVED"].map((kind, i) => ({
+      spellId: "16870",
+      srcUnitId: "self",
+      destUnitId: "self",
+      timestamp: START + 5000 + i * 5000,
+      logLine: {
+        event: "SPELL_AURA_" + kind,
+        timestamp: START + 5000 + i * 5000,
+      },
+    })),
+  };
+  const tag = "      [RES] rdy:Regrowth(no mana 4.1k/6.3k)";
+  const res = scan(owner, [
+    "0:03 event",
+    tag,
+    "0:06 event",
+    tag,
+    "0:10 event",
+    tag,
+  ]);
+  expect(res.checked).toBe(3);
+  expect(res.seen).toHaveLength(1);
+});
+
+it("validates the balance and a missing owner tag at the rendered second", () => {
+  const owner = { ...paladin([cast(DIVINE_TOLL, 500, 7500)]), id: "self",
+    advancedActions: [{advancedActorId: "self", logLine: {timestamp: START + 900},
+      advancedActorPowers: [{type: 0, current: 4200, max: 250000}]}] };
+  const check = (ready: string) => scan(owner, ["0:01 event", "  [RES] rdy:" + ready + "  cd:—"]).seen;
+  expect(check("Divine Toll(no mana 4.2k/7.5k)")).toEqual([]);
+  expect(check("Divine Toll(no mana 6.3k/7.5k)")).toHaveLength(1);
+  expect(check("Divine Toll")).toHaveLength(1);
+  expect(check("Δ +Divine Toll")).toHaveLength(1);
+  expect(check("Δ -Divine Toll +2:Divine Toll")).toEqual([]);
+});
+
+it("checks a definite shortfall without claiming an uncertain balance", () => {
+  const owner = {
+    name: "Druid", id: "self", spec: "105",
+    spellCastEvents: [{ ...cast("774", 900, 4725), srcUnitId: "self",
+      logLine: { ...cast("774", 900).logLine, lineIndex: 1 } }],
+    advancedActions: [{advancedActorId: "self", logLine: {timestamp: START + 900, lineIndex: 1},
+      advancedActorPowers: [{type: 0, current: 5000, max: 250000}]}],
+  };
+  const check = (tag: string) => scan(owner, ["0:01 event", "  [RES] rdy:Tranquility" + tag + "  cd:—"]);
+  expect(check("(no mana)")).toEqual({checked: 1, seen: []});
+  expect(check("(no mana 0.3k/9.2k)").seen).toHaveLength(1);
+  expect(check("").seen).toHaveLength(1);
+});

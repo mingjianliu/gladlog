@@ -329,7 +329,7 @@ describe("context.resourceSnapshot unit tests", () => {
 
       expect(res.text).toContain("<player_loadout>");
       expect(res.text).toContain(
-        '<unit id="1" name="Player1" spec="Restoration Druid" role="log owner">',
+        '<unit id="1" name="Player1" spec="Restoration Druid" role="log owner" refused_presses="unknown">',
       );
       expect(res.text).toContain("<cooldowns>none tracked</cooldowns>");
       expect(res.text).toContain("</player_loadout>");
@@ -596,7 +596,7 @@ describe("context.resourceSnapshot unit tests", () => {
 
       // Assert the content fields
       expect(res.text).toContain(
-        '<unit id="1" name="Player1" spec="Restoration Druid" role="log owner">',
+        '<unit id="1" name="Player1" spec="Restoration Druid" role="log owner" refused_presses="unknown">',
       );
       expect(res.text).toContain(
         "<cooldowns>Ironbark [60s] [UNUSED]</cooldowns>",
@@ -815,6 +815,36 @@ describe("[RES] rdy: (no mana a/b) on an unaffordable owner cooldown (res-readin
       ownerUnit: ownerUnit as never,
       ...extra,
     });
+
+  it("prints only a definite shortfall when Rejuvenation's debit is uncertain", () => {
+    const line = (current: number) => snapshot({
+      id: "self", spec: "105", damageIn: [], absorbsIn: [], auraEvents: [],
+      advancedActions: [{ ...mana(374, current), advancedActorId: "self",
+        logLine: { timestamp: T0 + 374000, lineIndex: 1 } }],
+      spellCastEvents: [{ srcUnitId: "self", spellId: "774", powerCosts: [{ type: 0, cost: 4725 }],
+        logLine: { event: LogEvent.SPELL_CAST_SUCCESS, timestamp: T0 + 374000, lineIndex: 1 } }],
+    }, { ownerSpec: "Restoration Druid", ownerCDs: [cd("740", "Tranquility")] });
+    expect(line(5000)).toContain("[RES] rdy:Tranquility(no mana)  cd:—");
+    expect(line(12000)).toContain("rdy:Tranquility  cd:—");
+    expect(line(30000)).toContain("rdy:Tranquility  cd:—");
+  });
+
+  it("55b830df round 3, 2:34 death: Shadow Mend spent the mana for Leap of Faith", () => {
+    const points = [[152959,14154,"186263",10000],[154623,6311,"47540",3200]] as const;
+    const priest = {
+      id:"payer", spec:"256", damageIn:[], absorbsIn:[], auraEvents:[],
+      advancedActions:points.map(([ms,value],lineIndex)=>({
+        ...mana(ms/1000,value),advancedActorId:"payer",
+        logLine:{event:"ADVANCED_SAMPLE",timestamp:T0+ms,lineIndex},
+      })),
+      spellCastEvents:points.map(([ms,,spellId,cost],lineIndex)=>({
+        spellId,srcUnitId:"payer",powerCosts:[{type:0,cost}],
+        logLine:{event:LogEvent.SPELL_CAST_SUCCESS,timestamp:T0+ms,lineIndex},
+      })),
+    };
+    expect(snapshot(priest,{timeSeconds:154, ownerSpec:"Discipline Priest",
+      ownerCDs:[cd("73325","Leap of Faith")]})).toContain("Leap of Faith(no mana 4.2k/6.5k)");
+  });
 
   it("full form: the unaffordable cooldown stays ready and is tagged with mana / cost at the rendered second", () => {
     // the reading of the rendered second 374 (not of 374.6)

@@ -1,3 +1,5 @@
+import type { RecorderSource } from "@gladlog/parser";
+
 import {
   CombatResult,
   CombatUnitClass,
@@ -311,6 +313,13 @@ export interface IArenaCombatBase {
   units: Record<string, ICombatUnit>;
   startInfo: IStartInfo;
   playerId: string;
+  /** What `playerId` rests on — the parser's `recorderSource`, passed
+   * through. Absent = a document stored before the parser kept it: not
+   * recorded, never "fallback". */
+  recorderSource?: RecorderSource;
+  /** Some round of the match or lobby marks another player as its recorder
+   * (parser `recorderConflict`). */
+  recorderConflict?: true;
   playerTeamId: string | null;
   result: CombatResult;
   winningTeamId: string | null;

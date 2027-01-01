@@ -110,7 +110,7 @@ export const CHIP_INSET = 4;
  * never covers a cast (user ruling 2026-12-02, GH #255 M5). */
 export const NOTE_MARK = 2 * CHIP_INSET;
 const NOTE_KEY = {
-  unpressed: "report.gcd.noteUnpressed",
+  unpressed: "report.gcd.noteUnseen",
   missed: "report.gcd.noteMissed",
   blocked: "report.gcd.noteBlocked",
 } as const;
@@ -419,7 +419,12 @@ const LaneBody = memo(function LaneBody({
                     top={yFor(tMs) - NOTE_MARK / 2}
                     notes={group}
                     texts={group.map((n) =>
-                      tt(NOTE_KEY[n.kind], { spell: n.spellName }),
+                      tt(
+                        n.provenNotPressed
+                          ? "report.gcd.noteUnpressed"
+                          : NOTE_KEY[n.kind],
+                        { spell: n.spellName },
+                      ),
                     )}
                   />
                 ))}

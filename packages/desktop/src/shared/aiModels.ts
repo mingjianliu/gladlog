@@ -245,8 +245,12 @@ export function resolveAiCommand(
   return typeof command === "string" ? command.trim() || null : null;
 }
 
-export function isKnownModel(backend: AiBackend, id: string): boolean {
-  return AI_MODELS[backend].some((m) => m.id === id);
+/** Is this a backend and a model it offers. Takes anything: main also asks it
+ * of what the page or a file named, before the name goes on a command line. */
+export function isKnownModel(backend: unknown, id: unknown): boolean {
+  return AI_BACKENDS.some(
+    (b) => b === backend && AI_MODELS[b].some((m) => m.id === id),
+  );
 }
 
 /**

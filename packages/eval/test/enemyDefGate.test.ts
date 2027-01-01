@@ -819,7 +819,7 @@ describe("checkEnemyDefSaveEffect (FT-T07, ruling D8)", () => {
     ],
     [
       "4(WMonk) (Windwalker Monk)",
-      "Touch of Karma (absorb) (at 58% HP) | fed by: nobody pressed into it 1 s or more after it went up · sent back: 0",
+      "Touch of Karma (absorb) (at 58% HP) | fed by: nothing absorbed traced to a cast 1 s or more after it went up · sent back: 0",
     ],
     ["4(MMonk) (Mistweaver Monk)", "Life Cocoon (absorb 300k, 12.0s)"],
     ["4(ARogue) (Assassination Rogue)", "Crimson Vial (heal) (at 69% HP)"],
@@ -1290,10 +1290,12 @@ describe("checkKarmaFedClause (B20a)", () => {
     "4:24  [ENEMY DEF]   5(WMonk) (Windwalker Monk): Touch of Karma (absorb) (at 58% HP)";
   const ok = [
     `${P} | fed by (pressed 1 s or more after it went up): 2(ARogue) 122k · 3(FMage) 5k · DoTs already ticking: 66k · pressed before that: 207k · procs / auto-attacks / pets: 152k · absorbed 551k in all by 4:31 · sent back: 229k onto 3(FMage)`,
-    `${P} | fed by: nobody pressed into it 1 s or more after it went up · DoTs already ticking: 61k · pressed before that: 103k · procs / auto-attacks / pets: 21k · absorbed 185k in all by 2:40 · sent back: 0`,
+    `${P} | fed by: nothing absorbed traced to a cast 1 s or more after it went up · DoTs already ticking: 61k · pressed before that: 103k · procs / auto-attacks / pets: 21k · absorbed 185k in all by 2:40 · sent back: 0`,
     `${P} | fed by (pressed 1 s or more after it went up): 2(ARogue) 40k · absorbed 40k in all by 4:26 · sent back: 0`,
     // nothing absorbed, damage still sent back
-    `${P} | fed by: nobody pressed into it 1 s or more after it went up · sent back: 12k onto 1(RDruid)`,
+    `${P} | fed by: nothing absorbed traced to a cast 1 s or more after it went up · sent back: 12k onto 1(RDruid)`,
+    // a late press did feed it, each player's share under 0.5k
+    `${P} | fed by (pressed 1 s or more after it went up): under 1k each · procs / auto-attacks / pets: 2k · absorbed 2k in all by 4:26 · sent back: 0`,
     `${P}`,
   ];
   it("passes the rendered forms", () => {
@@ -1310,15 +1312,19 @@ describe("checkKarmaFedClause (B20a)", () => {
     ],
     [
       "the clause on another spell's line",
-      `4:24  [ENEMY DEF]   5(WMonk) (Windwalker Monk): Fortifying Brew (20%, 15.0s) | fed by: nobody pressed into it 1 s or more after it went up · sent back: 0`,
+      `4:24  [ENEMY DEF]   5(WMonk) (Windwalker Monk): Fortifying Brew (20%, 15.0s) | fed by: nothing absorbed traced to a cast 1 s or more after it went up · sent back: 0`,
     ],
     [
       "a clause with no `sent back`",
       `${P} | fed by (pressed 1 s or more after it went up): 2(ARogue) 40k · absorbed 40k in all by 4:26`,
     ],
     [
-      "`nobody pressed into it` beside a player's figure",
-      `${P} | fed by: nobody pressed into it 1 s or more after it went up · 2(ARogue) 100k · absorbed 100k in all by 4:26 · sent back: 0`,
+      "no player's share beside a player's figure",
+      `${P} | fed by: nothing absorbed traced to a cast 1 s or more after it went up · 2(ARogue) 100k · absorbed 100k in all by 4:26 · sent back: 0`,
+    ],
+    [
+      "`under 1k each` beside a player's figure",
+      `${P} | fed by (pressed 1 s or more after it went up): under 1k each · 2(ARogue) 100k · absorbed 100k in all by 4:26 · sent back: 0`,
     ],
     [
       "a part the gate cannot read",
@@ -1331,13 +1337,13 @@ describe("checkKarmaFedClause (B20a)", () => {
   it("parts under 0.5k are not printed: a small total with no printed part still adds up (review 37-BD-39)", () => {
     expect(
       checkKarmaFedClause([
-        `${P} | fed by: nobody pressed into it 1 s or more after it went up · absorbed 1k in all by 4:26 · sent back: 0`,
+        `${P} | fed by: nothing absorbed traced to a cast 1 s or more after it went up · absorbed 1k in all by 4:26 · sent back: 0`,
       ]),
     ).toEqual([]);
     // … but the allowance is three unprinted parts, not a free pass
     expect(
       checkKarmaFedClause([
-        `${P} | fed by: nobody pressed into it 1 s or more after it went up · absorbed 5k in all by 4:26 · sent back: 0`,
+        `${P} | fed by: nothing absorbed traced to a cast 1 s or more after it went up · absorbed 5k in all by 4:26 · sent back: 0`,
       ]),
     ).toHaveLength(1);
   });
@@ -1351,6 +1357,15 @@ describe("checkResReturnAnnounced (the [RES] delta chain, b19)", () => {
     FULL,
     ...rows,
   ];
+
+  it("counts a return tagged with a proven shortfall but no balance", () => {
+    expect(checkResReturnAnnounced([
+      "0:10  [YOU] [CD]   Barkskin",
+      "      [RES] rdy:Barkskin  cd:Tranquility(20s)",
+      "0:35  [YOU] [CD]   Ironbark",
+      "      [RES] rdy:Δ +Tranquility(no mana)  cd:Ironbark(60s)",
+    ])).toEqual([]);
+  });
 
   it("a cooldown back at 0:13 that the next row (0:20) does not hold as ready is a failure", () => {
     const f = checkResReturnAnnounced(

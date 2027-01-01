@@ -13,6 +13,8 @@ import generated from "./spellManaCostGenerated.json";
 interface ISpellManaCostRaw {
   /** % of base mana (`BASE_MANA`) per cast. */
   pct?: number;
+  /** SpellPower.OrderIndex. Omitted for the first resource. */
+  slot?: number;
   /** Flat absolute mana cost — mutually exclusive with `pct` in every
    * observed row so far. */
   flat?: number;
@@ -80,10 +82,11 @@ export function pctManaCost(pct: number, base: number = BASE_MANA): number {
 export function manaCostForCast(
   spellId: string,
   specId: string,
+  base: number = BASE_MANA,
 ): number | null {
   const raw = manaCostRowFor(spellId, specId);
   if (!raw) return null;
-  if (raw.pct !== undefined) return pctManaCost(raw.pct);
+  if (raw.pct !== undefined) return pctManaCost(raw.pct, base);
   if (raw.flat !== undefined) return raw.flat;
   return null;
 }
@@ -93,7 +96,7 @@ export function manaCostForCast(
  * `undefined` when neither exists. For a reader that has to know WHICH
  * encoding it got (`resourceAt.ts`: only a percentage row is converted with a
  * mana figure). */
-function manaCostRowFor(
+export function manaCostRowFor(
   spellId: string,
   specId: string,
 ): ISpellManaCostRaw | undefined {

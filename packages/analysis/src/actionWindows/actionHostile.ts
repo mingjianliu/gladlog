@@ -42,7 +42,7 @@ import type { AlternativeConstraint } from "./alternatives";
 // 12.1.7 SpellEffect 108857 / 108867 / 118198: target 6, the
 // selected enemy. For Rising Sun Kick require its 185099 hit. A copy,
 // a cleave victim or a nearby unit by itself is never an anchor.
-const directHit = new Map([
+export const directHit = new Map([
   ["100780", "100780"],
   ["100784", "100784"],
   ["107428", "185099"],
@@ -51,7 +51,7 @@ const directHit = new Map([
 // DB2 12.1.7.71319 SpellEffect, default difficulty. Each damage
 // row is Effect=2, implicit targets 6 (selected hostile unit) and 0,
 // chain target cap <= 1. A sample observes no client selection.
-const incomingDirectHit = new Map<string, readonly [string, string]>([
+export const incomingDirectHit = new Map<string, readonly [string, string]>([
   ["53", ["53", "31"]],
   ["1752", ["1752", "535"]],
   ["12294", ["12294", "5274"]],

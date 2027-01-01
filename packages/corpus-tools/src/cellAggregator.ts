@@ -1,5 +1,9 @@
 import type { IDpsMetrics, IHealerMetrics } from "@gladlog/analysis";
-import type { RotationSummary } from "@gladlog/analysis/src/compare/corpusTypes";
+import type {
+  MetricRevisions,
+  RotationSummary,
+} from "@gladlog/analysis/src/compare/corpusTypes";
+import { METRIC_REVISIONS } from "@gladlog/analysis/src/compare/metricRevisions";
 
 import type { KeystoneGate } from "./keystoneGates";
 
@@ -51,6 +55,8 @@ export interface BuildGroupDecl {
 }
 export interface Corpus {
   wowPatchVersion: string;
+  /** how the metrics of these records were counted (`METRIC_REVISIONS`) */
+  metricRevisions?: MetricRevisions;
   builtAt: string;
   sourceFloor: number;
   buildGroups: Record<string, BuildGroupDecl>;
@@ -61,7 +67,7 @@ export interface Corpus {
 // reactionLatency, or a ratio in a match with no burst) does not enter that
 // dimension's distribution. Every DPS dimension is bounded (ratios 0-1 /
 // seconds / counts), so no winsorizing is needed.
-const SCALAR_METRICS: string[] = [
+export const SCALAR_METRICS: string[] = [
   // healer
   "offensiveIndex",
   "ccDensity",
@@ -340,6 +346,7 @@ export function aggregateCells(
 
   return {
     wowPatchVersion: meta?.wowPatchVersion ?? "unknown",
+    metricRevisions: METRIC_REVISIONS,
     builtAt: new Date().toISOString(),
     sourceFloor: meta?.sourceFloor ?? 2300,
     buildGroups,

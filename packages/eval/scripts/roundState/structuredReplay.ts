@@ -90,7 +90,7 @@ function rosterOf(
 ) {
   const roster = new Map<number, string>();
   for (const [, pid, name, role] of prompt.matchAll(
-    /^ {2}<unit id="(\d+)" name="([^"]+)" spec="[^"]*" role="([^"]+)">/gm,
+    /^ {2}<unit id="(\d+)" name="([^"]+)" spec="[^"]*" role="([^"]+)"[^>]*>/gm,
   )) {
     const units = players.filter((u) => u.name === name);
     assert(units.length === 1 && !roster.has(+pid), "Ambiguous roster binding");

@@ -33,11 +33,11 @@ interface QuitLifecycleDeps {
    * processes (claude/agy/codex spawns) and the DeepSeek fetch. #21 item9, a
    * completeness fix rather than an existing bug — once the host process exits
    * these connections would naturally drop/become orphans anyway.
-   * Optional (omitting it means doing nothing); fire-and-forget, and NOT part
-   * of the timeoutMs race below — it is a synchronous call with no async tail
-   * to await.
+   * Optional (omitting it means doing nothing). What it returns is awaited
+   * under the same cap as stopRecorder: on Windows the kill is a process of
+   * its own, which dies with this one if the app exits first.
    */
-  stopAiActivity?: () => void;
+  stopAiActivity?: () => unknown;
   /** Cap on waiting for a hung stop-recording, default 4s (a 3-5s range keeps
    * quit from wedging). Task-5b: managed mode needs a longer cap (8s --
    * stopContinuous + backend.shutdown + the OBS process's own graceful
@@ -86,11 +86,10 @@ export function createQuitLifecycleHandler(
    * importers" rule this repo bans breaking: a second copy would drift and one
    * of the two quit paths would stop stopping the OBS recording. */
   async function cleanup(): Promise<void> {
-    // Fire-and-forget, same best-effort shape as stopHost: not part of the
-    // timeoutMs race below (a synchronous call has no async tail to await),
-    // and a failure must not hold up the quit flow.
+    // Best effort, like stopHost: a failure must not hold up the quit flow.
+    let aiStopped: Promise<unknown> = Promise.resolve();
     try {
-      deps.stopAiActivity?.();
+      aiStopped = Promise.resolve(deps.stopAiActivity?.()).catch(() => {});
     } catch {
       // Best effort: the quit flow must not stall on an error here.
     }
@@ -99,9 +98,12 @@ export function createQuitLifecycleHandler(
         ? deps.timeoutMs()
         : deps.timeoutMs) ?? 4000;
     await Promise.race([
-      deps.stopRecorder().catch(() => {
-        /* Best effort: the quit flow must not stall on an OBS error */
-      }),
+      Promise.all([
+        aiStopped,
+        deps.stopRecorder().catch(() => {
+          /* Best effort: the quit flow must not stall on an OBS error */
+        }),
+      ]),
       new Promise<void>((res) => setTimeout(res, timeoutMs)),
     ]);
     try {

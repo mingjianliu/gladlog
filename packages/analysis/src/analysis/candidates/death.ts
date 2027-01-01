@@ -29,6 +29,7 @@ import { roundEndMs } from "../../utils/roundEnd";
 import {
   RANGE_HITBOX_SLACK_YD,
   spellReachToAccuse,
+  zoneExternalRadiusYd,
 } from "../../utils/spellRange";
 import {
   PROVEN,
@@ -426,34 +427,20 @@ export function deathSetupEvents(parts: DeathSetupParts): CandidateEvent[] {
 // (循环),5/1.5 居中稳健,维持。数字在 issue #16 的三小件接地评论。
 export { EXTERNAL_FREE_WINDOW_S };
 
-/**
- * Caster-centred zone externals: the protected ally must stand inside this
- * radius around the CASTER (the reach table carries no radius for them —
- * spellReachGenerated has Darkness at 0/0/0, its area is an AreaTrigger).
- * Tooltip (wowhead spell=196718, read 2026-09-26): "Summons darkness around
- * you in an 8 yd radius". Reliability round 3 W1f (4446): external-unused
- * named Darkness for a hunter who died 20+ yd from the Demon Hunter.
- * Registered in curatedIdRegistry.
- */
-export const ZONE_EXTERNAL_RADIUS_YD: Readonly<Record<string, number>> = {
-  "196718": 8, // Darkness
-};
 export const EXTERNAL_FREE_MIN_GAP_S = 1.5;
 
 /** How far the owner's external reaches, for "could NOT reach" (the
  * accusing side): a zone external's radius around its caster
  * (`ZONE_EXTERNAL_RADIUS_YD`), else the cast's reach
- * (`spellReachToAccuse`), each with the hitbox slack. null — no reach
+ * (`spellReachToAccuse`), with hitbox slack for targeted casts only. null — no reach
  * known, so no reach claim — when the table has none. */
 export function externalReachYd(
   owner: Parameters<typeof spellReachToAccuse>[0],
   spellId: string,
 ): number | null {
-  const zone = ZONE_EXTERNAL_RADIUS_YD[spellId];
-  const reach =
-    zone !== undefined
-      ? zone + RANGE_HITBOX_SLACK_YD
-      : spellReachToAccuse(owner, spellId);
+  const zone = zoneExternalRadiusYd(spellId);
+  if (zone !== undefined) return zone;
+  const reach = spellReachToAccuse(owner, spellId);
   return reach === null || reach <= RANGE_HITBOX_SLACK_YD ? null : reach;
 }
 

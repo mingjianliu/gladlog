@@ -7,7 +7,7 @@ import {
 
 import { getEnglishSpellName } from "../data/spellEffectData";
 import { pressBlockedIntervalsForSpells } from "../utils/cannotCastIntervals";
-import { filterRealPresses, isAutoEffectRow, isNoPressRow } from "../utils/castPress";
+import { filterRealPresses, isAutoEffectRow, noPressForUnit } from "../utils/castPress";
 import {
   analyzePlayerCCAndTrinket,
   ccLoggedEnd,
@@ -38,10 +38,11 @@ const POST_DEATH_RECEIPT_MS = 1000;
  *  effect row, no passive trigger. Log order. */
 export function ownPressRows(owner: ICombatUnit) {
   const rows = owner.spellCastEvents ?? [];
+  const noPress = noPressForUnit(owner, rows);
   return rows.filter((row) =>
     row.srcUnitId === owner.id &&
     row.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
-    !isNoPressRow(row, rows) &&
+    !noPress(row) &&
     !isAutoEffectRow(row, rows) &&
     !isPassiveProcCast(row) &&
     !isStasisReplayCast(owner, row.spellId, row.timestamp, row.logLine.lineIndex),

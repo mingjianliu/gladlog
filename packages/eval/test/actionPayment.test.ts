@@ -82,10 +82,10 @@ it("精华迸发消耗后剩一层再刷新，不能把回响全价视作零", (
     [aura(LogEvent.SPELL_AURA_APPLIED, at + 950)], [aura(LogEvent.SPELL_AURA_APPLIED, at - 15000)]])
     expect(query("364343", spec, rows).payment?.grant).toBeUndefined();
 });
-it("激活独立标记，移除后失效，不能替代余额证据", () => {
+it("激活只回蓝，不提供免蓝凭证", () => {
   const spec = CombatUnitSpec.Druid_Restoration;
   const free = aura(LogEvent.SPELL_AURA_APPLIED, at, "29166");
-  expect(query("774", spec, [free]).payment?.grant?.scope).toBe("mana");
+  expect(query("774", spec, [free]).payment?.grant).toBeUndefined();
   expect(query("774", spec, [free, aura(LogEvent.SPELL_AURA_REMOVED, at + 800, "29166")]).payment?.grant).toBeUndefined();
 });
 
@@ -162,7 +162,7 @@ it("恢复与野性的三种愈合法力掩码保持各自专精、费用槽和�
     openInputs: ["gcd"], delaysMs: [0, 250], targetId: "Player-2",
     payment: { basis: "mana", nominalMana: 6300, manaWaiver: { aura: "132158", effect: 170814, powerRow: 367, line: 2, activationLine: 3 } },
   });
-  expect(regrowthPayment([rawAura(500, 16870)])).toMatchObject({
+  expect(regrowthPayment([rawAura(300, 29166), rawAura(500, 16870)])).toMatchObject({
     openInputs: ["gcd"], payment: { nominalMana: 6300, manaWaiver: { aura: "16870", effect: 8561, powerRow: 367 } },
   });
   expect(regrowthPayment([rawAura(500, 69369)], { spec: CombatUnitSpec.Druid_Feral, talents: "[]" })).toMatchObject({
@@ -279,4 +279,33 @@ it("自然迅捷撤销范围从更早激活开始，闭合在激活前的愈合�
     expect(step.payment?.manaWaiver, rows.join("\n")).toBeUndefined();
     expect(step.openInputs).toContain("resource");
   }
+});
+
+it("计入开场购买的减耗，仍保留原本缺蓝的免责", () => {
+  const spec = CombatUnitSpec.Paladin_Holy;
+  const unit = makeUnit(actor, {spec, info: {teamId:"0", talents:[{id1:81570,id2:102551,count:1}]}});
+  const combat = {
+    startTime: at, units: {[actor]:unit},
+    rawLines: [
+      date+"000-5  ARENA_MATCH_START,572,42,3v3,0",
+      date+"000-5  COMBATANT_INFO,"+actor+",0,"+"0,".repeat(26)+spec+",[(81570,102551,1)],(),[],[],2500,0",
+      snapshot.replace("56520,", "10000,"),
+    ],
+  } as unknown as AtomicArenaCombat;
+  const price = () => buildStepPayment(combat,()=>at)(unit,{
+    spellId:"82326",targetId:actor,openInputs:["gcd","resource"],refs:[],delaysMs:[0,250],
+  },at+950,"336126");
+  const step = price();
+  expect(step.payment).toMatchObject({nominalMana:17500,adjustedMana:8750,adjustedBalance:"thin-margin",balance:"short"});
+  combat.rawLines![1] = combat.rawLines![1]!.replace("[(81570,102551,1)]", "[]");
+  expect(price().payment?.adjustedMana).toBeUndefined();
+  expect(step.openInputs).toContain("resource");
+});
+
+it("keeps the post-debit sample and the independent success barrier", () => {
+  const spent = rawCast(800, 774) + snapshot.slice(snapshot.indexOf(",1," + actor + ",0000000000000000") + 2)
+    .replace(",273000,0,", ",273000,4725,");
+  const result = query("774", CombatUnitSpec.Druid_Restoration, [], spent);
+  expect(result.payment?.balance).toBe("intervening");
+  expect(result.payment?.sample?.mana).toBe(51795);
 });

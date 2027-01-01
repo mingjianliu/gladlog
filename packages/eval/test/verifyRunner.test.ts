@@ -331,6 +331,44 @@ describe("verify/cycle.ts", () => {
     expect(r.status).toBe(2);
     expect(r.stderr).toContain("cycle refused");
   }, 30_000);
+
+  it("a round with a hit the damage class table was never asked about: stops before the capture", () => {
+    const dir = mkdtempSync(join(tmpdir(), "verify-"));
+    const row = (rest: string) => `12/15/2026 01:14:15.1738  ${rest}`;
+    const hit = row(
+      `SPELL_DAMAGE,Player-1-A,"A-R",0x548,0x80000000,Player-2-B,"B-R",0x511,0x80000002,999999999,"x",0x2,1`,
+    );
+    const start = row("ARENA_MATCH_START,1505,33,3v3,1");
+    const end = row("ARENA_MATCH_END,1,120,1500,1500");
+    const pass = (name: string, lines: string[]) => {
+      writeFileSync(join(dir, `${name}.txt`), `${lines.join("\n")}\n`);
+      writeFileSync(join(dir, `${name}.manifest`), `${name}.txt\n`);
+      return spawnSync(
+        process.execPath,
+        [
+          "--import",
+          "tsx",
+          join(SCRIPTS, "verify/cycle.ts"),
+          "--out",
+          join(dir, name),
+          "--manifest",
+          join(dir, `${name}.manifest`),
+          "--archive-dir",
+          dir,
+        ],
+        { cwd: join(__dirname, ".."), encoding: "utf8" },
+      );
+    };
+    const inside = pass("inside", [start, hit, end]);
+    expect(inside.status).toBe(1);
+    expect(inside.stdout).toContain("  999999999\t1\n");
+    expect(inside.stdout).toContain("damage ids: FAILED");
+    expect(existsSync(join(dir, "inside", "cap"))).toBe(false);
+    // the same hit in a dungeon is not judged: the pass goes on to its capture
+    expect(pass("outside", [start, end, hit]).stdout).toContain(
+      "damage ids: ok",
+    );
+  }, 60_000);
 });
 
 describe("verify/run.ts", () => {

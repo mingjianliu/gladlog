@@ -1,4 +1,5 @@
 import { PLACEHOLDER } from "../compare/claimChecker";
+import { recordProductionFailure } from "../utils/productionDiagnostics";
 import { auditFindings, type AuditOptions } from "./auditFindings";
 import { causalLint } from "./causalLint";
 import { eventIdSetKey } from "./findingsCount";
@@ -209,6 +210,7 @@ export async function auditWithRepairs(
     const reply = await generate(local.prompt);
     return replayFindingRepairs(raw, candidates, options, reply);
   } catch {
+    recordProductionFailure("findingRepair.generatedRepair");
     return local;
   }
 }

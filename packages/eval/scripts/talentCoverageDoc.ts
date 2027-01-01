@@ -62,6 +62,10 @@ const read = <T>(p: string): T => JSON.parse(readFileSync(p, "utf8")) as T;
  * Section 5, why each open mitigation row is open: one status per (aura,
  * talent, DB2 modifier), read row by row from DB2 in T77 (GH #125 item 5).
  * A row without an entry prints the default and is one nobody has read yet.
+ * A row the audit input (2026-11-11) still lists open that the code has
+ * connected since, through `MITIGATION_OVERRIDES`' `wholeReductionTalentId`
+ * rather than `TALENT_MITIGATION_MODIFIERS`, names its commit here, so a
+ * regeneration keeps it (GH #125 item 4, pipeline T681).
  */
 const MITIGATION_OPEN_DEFAULT =
   "未接(未逐条读;多数改的不是减伤那一项:受疗 / 移速 / 耐力,见 structured.json)";
@@ -84,6 +88,14 @@ const MITIGATION_OPEN_NOTES: Record<string, string> = {
     "不接:改的是移速(保护祝福效果 #4,aura 31;破咒祝福没有这个效果位)",
   "204018|469770|points#4 15":
     "不接:改的是移速(保护祝福效果 #4,aura 31;破咒祝福没有这个效果位)",
+  "1966|79008|points#2 -20":
+    "已接(2026-11-05,ff53cc390):`MITIGATION_OVERRIDES` 1966 20 %,`wholeReductionTalentId` 79008;持有者 0.800,非持有者 0.999",
+  "5277|79008|points#2 -20":
+    "已接(2026-11-05,ff53cc390):`MITIGATION_OVERRIDES` 5277 20 %,`wholeReductionTalentId` 79008;持有者 0.800,非持有者 1.000",
+  "6940|387801|points#4 -15":
+    "已接(2026-11-08,918d98054):队友那端 15 %(`wholeReductionTalentId` 387801);605 持有者 0.854(72 个单位),非持有者 1.000;圣骑士自己那端 1.002,按 0 计",
+  "6940|469770|points#5 15":
+    "不接:改的是移速(469770 aura 107 op 33 = 效果 #5,牺牲祝福效果 #5 是 aura 31;T681 2026-12-15 逐条读)",
   "31850|469439|points#4 15": "不接:改的是受到治疗(aura 118)",
   "498|469439|points#2 15": "不接:改的是受到治疗(aura 118)",
   "403876|469439|points#2 15": "不接:改的是受到治疗(aura 118)",
@@ -139,8 +151,10 @@ const MECHANISM_RESOLVED: Record<number, string> = {
   151: "不做 —— 用户 2026-09-26「碎玉闪电击退有点太tricky了」",
   260: "不做 —— 用户 2026-09-26「地震的击倒我怎么没见过 好像没人用」",
   261: "不做 —— 同 #260",
-  232: "待裁 —— 用户 2026-09-26「打进去 尤其是给晕 等于白打 我觉得先不裁定 有点复杂」",
-  233: "待裁 —— 同 #232",
+  171: "已修 918d98054(牺牲祝福在队友身上按回响祝福的 15 % 计价,GH #126 row 171)",
+  232: "已修 ff53cc390(用户 2026-11-05 裁定，飘忽不定的 20 % 按持有者进表)",
+  233: "已修 ff53cc390(同 #232)",
+  234: "已修 918d98054(闪避的魔法减伤:持飘忽不定 0.80 × 0.85,不持只有 0.85,GH #126 row 234)",
 };
 
 interface Unit {

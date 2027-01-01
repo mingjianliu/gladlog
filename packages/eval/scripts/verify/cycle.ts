@@ -6,7 +6,8 @@
  *     [--base <dir of an earlier pass>] [--ledger <file>]
  *     [--shards 3] [--workers 3] [--archive-dir <dir>]
  *
- * capture → gates → family diff against the base → every scan → the check by
+ * damage ids (`observedDamageSpellIds.ts --check`: minutes, needs the manifest)
+ * → capture → gates → family diff against the base → every scan → the check by
  * check comparison with its rise ledger. Writes `<out>/cap` and `<out>/scan`,
  * stops at the first step that fails, and a report that exists means its step
  * finished: see `capture.ts` and `run.ts`. `--out` must be new or empty: a pass
@@ -71,7 +72,14 @@ function step(
 }
 
 mkdirSync(scan, { recursive: true });
-if (MANIFEST)
+if (MANIFEST) {
+  // what the readers of the damage class table would take for "no weapon class"
+  step("damage ids", "../observedDamageSpellIds.ts", [
+    "--check",
+    "--manifest",
+    MANIFEST,
+    ...archiveArgs,
+  ]);
   step("capture", "capture.ts", [
     "--manifest",
     MANIFEST,
@@ -81,6 +89,7 @@ if (MANIFEST)
     argOf("--shards") ?? "3",
     ...archiveArgs,
   ]);
+}
 const workers = ["--workers", argOf("--workers") ?? "3"];
 step("gates", "run.ts", [cap, "--out", scan, "--scans", "gates", ...workers]);
 if (BASE)

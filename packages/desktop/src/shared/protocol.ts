@@ -13,6 +13,15 @@ export interface AnalysisInput {
   spec: string;
   rosterSpecs?: string[];
   backendOverride?: { backend: AiBackend; model: string };
+  /** The user knows that the last call may still run (`unstopped` of
+   * getState), and wants this round all the same. */
+  evenIfUnstopped?: true;
+}
+
+/** A first round the batch asks for. Main answers whether it may start. */
+export interface BatchRun {
+  /** false = 重新分析: a match with a current result runs again. */
+  skipAnalyzed: boolean;
 }
 
 export interface FileCheckpoint {

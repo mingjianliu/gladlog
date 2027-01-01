@@ -4,10 +4,28 @@ type Raw = NonNullable<ReturnType<typeof parseLine>>;
 export type Pool = { current: number; max: number };
 
 // Same payer-side veto in offline calibration and the live prefix.
+function payer(event: string, source?: string, target?: string) {
+  if (/^SPELL_(CAST_|EMPOWER_)/.test(event)) return source;
+  if (/^(UNIT_DIED|SPELL_RESURRECT|SPELL_(PERIODIC_)?(DRAIN|LEECH|ENERGIZE))$/.test(event))
+    return target;
+}
+
 export function paymentBarrier(r: Raw) {
-  if (/^SPELL_(CAST_|EMPOWER_)/.test(r.eventName)) return r.params[0];
-  if (/^(UNIT_DIED|SPELL_RESURRECT|SPELL_(PERIODIC_)?(DRAIN|LEECH|ENERGIZE))$/.test(r.eventName))
-    return r.params[4];
+  return payer(r.eventName, r.params[0], r.params[4]);
+}
+
+// A SUCCESS sample is pre-debit only for its own payer. The stated
+// price can exceed the actual debit after discounts, so this gives a
+// conservative balance. Never infer a debit from a different cast.
+export function statedManaDebit(
+  event: string, source: string | undefined, actor: string, cost?: number,
+): number {
+  return event === "SPELL_CAST_SUCCESS" && payer(event, source) === actor &&
+    cost !== undefined && Number.isSafeInteger(cost) && cost > 0 ? cost : 0;
+}
+
+export function manaAfterPayment(current: number, debit = 0): number {
+  return debit > 0 ? Math.max(0, current - debit) : current;
 }
 
 export function validPool(p: Pool) {

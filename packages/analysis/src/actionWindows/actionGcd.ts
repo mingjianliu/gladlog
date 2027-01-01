@@ -10,6 +10,7 @@ import {
 import { NOT_READY_REASONS } from "../analysis/candidates/shared";
 import { breakRemovesCc, CC_BREAK_CAST_IDS } from "../data/ccBreakAbilities";
 import { CHANNELED_SPELL_IDS } from "../data/channeledGenerated";
+import { reviewedBuild } from "../data/mechanismBuilds";
 import {
   OFF_GCD_SPELL_IDS,
   ON_GCD_SPELL_IDS,
@@ -47,7 +48,7 @@ import { SURVIVAL_OF_THE_FITTEST_ID } from "../utils/survivalOfTheFittest";
 import { talentRankOf } from "../utils/talentOwnership";
 import type { CatalogueGap } from "./actionGcdBudget";
 import categories from "./actionGcdCategories.json";
-import { FLOOR_BUILD, type GcdFloor, localFloorReceipt, MINIMUM_SPAN } from "./actionGcdFloor";
+import { type GcdFloor, localFloorReceipt, MINIMUM_SPAN } from "./actionGcdFloor";
 import { openingGcdHaste } from "./actionGcdHaste";
 import ordinary from "./actionGcdSpellHaste.json";
 import timers from "./actionGcdTimers.json";
@@ -67,7 +68,7 @@ export type ActionGcdRead = {
 
 // Only these observed attack clocks have paired same-build controls.
 // Necrotic Coil pays the cost while Death Coil starts its GCD.
-const infusionTriggers = new Map<string, [CombatUnitPowerType, number, string]>([
+export const infusionTriggers = new Map<string, [CombatUnitPowerType, number, string]>([
   ["70/20271", [CombatUnitPowerType.Mana, 1500, "20271"]],
   ["70/383328", [CombatUnitPowerType.HolyPower, 3, "383328"]],
   ["252/1242174", [CombatUnitPowerType.RunicPower, 300, "47541"]],
@@ -76,7 +77,7 @@ const infusionTriggers = new Map<string, [CombatUnitPowerType, number, string]>(
 // Paid foreground instants checked independently with and without
 // Dark Enlightenment. Costs are for the initiating spell, not the rescue.
 type PriestInstant = { cost: number; classRow: string; firstMask: number; power?: CombatUnitPowerType };
-const priestInstants = new Map<string, Map<string, PriestInstant>>([
+export const priestInstants = new Map<string, Map<string, PriestInstant>>([
   ["256", new Map([
     ["17", { cost: 6500, classRow: "3", firstMask: 1 }],
     ["1253593", { cost: 6500, classRow: "81322", firstMask: 1 }],
@@ -96,7 +97,7 @@ const priestInstants = new Map<string, Map<string, PriestInstant>>([
   ])],
 ]);
 const darkEffect = inventory.rows.find((r) =>
-  timers.build === "12.1.7.71319" && inventory._meta.build === timers.build &&
+  reviewedBuild("darkEnlightenmentGcd", timers.build) && inventory._meta.build === timers.build &&
   r.spellId === "1250835" && r.rowId === "1255095" && r.effect === 6 &&
   r.aura === 193 && r.misc0 === 0 && r.basePoints === 3 && r.pvpMultiplier === 1 &&
   r.activation === "passive" && r.masks.every((v) => v === 0),
@@ -116,7 +117,7 @@ const infusionRisks = new Set(inventory.rows.filter((r) =>
   ),
 ).map((r) => r.spellId));
 const infusionEffect = inventory.rows.find((r) =>
-  timers.build === "12.1.7.71319" && inventory._meta.build === timers.build && r.spellId === "10060" && r.rowId === "4249" &&
+  reviewedBuild("powerInfusionGcd", timers.build) && inventory._meta.build === timers.build && r.spellId === "10060" && r.rowId === "4249" &&
   r.effect === 6 && r.aura === 193 && r.misc0 === 126 && r.basePoints === 20 &&
   r.pvpMultiplier === 1 && r.activation === "whileAura" && r.masks.every((x) => x === 0),
 );
@@ -133,7 +134,9 @@ const nativeBySpell = new Map(
 const singleAllySpells = new Set(
   ordinary.build === timers.build ? ordinary.ids : [],
 );
-const paidSpells = {
+export const executeCasts = ["163201", "281000", "280735", "5308"];
+
+export const paidSpells = {
   "78674": [CombatUnitSpec.Druid_Balance, CombatUnitPowerType.LunarPower],
   "197626": [CombatUnitSpec.Druid_Restoration, CombatUnitPowerType.Mana],
   "20473": [CombatUnitSpec.Paladin_Holy, CombatUnitPowerType.Mana],
@@ -169,7 +172,7 @@ export function recoveryCategory(id: string) {
 
 // Survival's own category is still a timer. Without a clear history or
 // when that timer is recent, neither availability nor queueing is proved.
-const disputed = new Set([SURVIVAL_OF_THE_FITTEST_ID]);
+export const disputed = new Set([SURVIVAL_OF_THE_FITTEST_ID]);
 
 type Event = { logLine: { timestamp: number; lineIndex?: number } };
 type Witness = {
@@ -1190,7 +1193,7 @@ function buildReader(
     } else if (open.logLine.event !== LogEvent.SPELL_AURA_APPLIED || changes.length !== 1 ||
                spent.logLine.event !== LogEvent.SPELL_AURA_REMOVED) return;
     if (prefix(casts, ms).some((a) => a !== row &&
-        ["163201", "281000", "280735", "5308"].includes(a.spellId) &&
+        executeCasts.includes(a.spellId) &&
         a.timestamp >= Math.min(acquired, spent.timestamp - radius) &&
         a.timestamp <= spent.timestamp + radius)) return;
     const hits = (unit.damageOut ?? []).filter((d) => inside(d) &&
@@ -1220,7 +1223,7 @@ function buildReader(
     const between = (r: Event) => r.logLine.lineIndex != null &&
       firstLine < r.logLine.lineIndex && r.logLine.lineIndex < lastLine;
     if (casts.some((a) => a !== row && between(a) &&
-        ["163201", "281000", "280735", "5308"].includes(a.spellId)) ||
+        executeCasts.includes(a.spellId)) ||
         auras.some((a) => a.spellId === "52437" && a.destUnitId === unit.id &&
           between(a) && a !== open && a !== spent && !extra.includes(a))) return;
     return ["proc:52437", "DB2:SpellDuration/29", "L" + open.logLine.lineIndex,
@@ -1488,7 +1491,7 @@ function buildReader(
   const receipts = new WeakMap<ISpellEvent, GcdFloor | null>();
   function minimum(w: Witness, ms: number, id: string) {
     if (!combat || combat.playerId !== unit.id || failed === null ||
-        timers.build !== FLOOR_BUILD || lineLimit !== undefined ||
+        !reviewedBuild("localGcdFloor", timers.build) || lineLimit !== undefined ||
         !isButtonPress(id) || w.kind !== "instant" || w.nativeMs !== 1500 || nativeBySpell.get(id) !== 1500 ||
         ms <= w.at + RESYNC_BATCH_SPAN_MS || ms >= w.at + MINIMUM_SPAN) return;
     const press = w.rows[0]!;

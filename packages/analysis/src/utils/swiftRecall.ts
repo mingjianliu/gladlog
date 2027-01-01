@@ -9,12 +9,14 @@ import {
 
 import type { IEventTrigger } from "../data/talentScriptedCooldowns";
 
+export const recallDebuffs = ["360806", "8122"];
+
 // 12.1.7.71319 Swift Recall 445027 is scripted (dummy aura 4, effect
 // 1141752: -5000 ms, PvP x1). Its text names the totems, not a class
 // mask. The lockout 457676 and its siblings use duration 18 (20 s).
 // Only the two control branches here. Neither a pulse nor a disappearing
 // debuff proves Tremor or Poison Cleansing removed a harmful effect.
-const controls = new Map([
+export const controls = new Map([
   ["192058", { aura: "118905", lifetime: 3000 }],
   ["51485", { aura: "64695", lifetime: 20000 }],
 ]);
@@ -155,7 +157,7 @@ export function tremorWindows(
       if (ally.type !== CombatUnitType.Player || ally.reaction !== team) continue;
       const removal = ally.auraEvents?.find((a) => a.logLine.lineIndex === line + 1 &&
         a.logLine.event === LogEvent.SPELL_AURA_REMOVED && a.destUnitId === ally.id &&
-        a.auraType === "DEBUFF" && ["360806", "8122"].includes(a.spellId));
+        a.auraType === "DEBUFF" && recallDebuffs.includes(a.spellId));
       if (!removal || combat.units[removal.srcUnitId]?.reaction !== opposite) continue;
       const at = removal.logLine.timestamp;
       if (at < born || at > Math.min(end, born + 2)) continue;

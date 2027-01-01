@@ -220,6 +220,8 @@ export interface TimelineCtx {
   trinketLastUsedCount: number;
   /** [GRIP] lines rendered (B17b-U8); the [GRIP] legend needs > 0 */
   gripLineCount: number;
+  /** [SHIELD ON ENEMY] lines rendered; its legend needs > 0 */
+  shieldOnEnemyLineCount: number;
   /** [RES] rows under a friendly death whose `rdy:` lost a positional
    * cooldown out of reach of the dying player (B14a); legend needs > 0 */
   resOutOfReachRows: number;

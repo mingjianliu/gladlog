@@ -36,6 +36,7 @@ export const enReportDerive = {
   "report.category.interrupts": "Interrupts",
   "report.category.dispels": "Dispels",
   "report.category.offense": "Offense",
+  "report.category.other": "Other",
   "report.findingType.death": "Death",
   "report.findingType.death-setup": "Death setup",
   "report.findingType.cd-waste": "Never used this round",
@@ -278,6 +279,10 @@ export const enReportDerive = {
   "report.mistakes.mitDefers": "defers {amount} damage",
   "report.mistakes.mitPct": "{pct}% damage reduction",
   "report.mistakes.cdWaste": "{spell} never pressed this round",
+  "report.mistakes.cdWasteUnseen":
+    "{spell}: no successful cast logged this round",
+  "report.mistakes.cdWasteRefused":
+    "{spell}: no successful cast this round; it was pressed and refused",
   "report.mistakes.crisisOutcomeTeam":
     "in this state a friendly died within 15 s {noResp}% of the time without a response vs {resp}% with one",
   "report.mistakes.crisisOutcomeOwn":
@@ -294,6 +299,11 @@ export const enReportDerive = {
   "report.mistakes.diedInWindow": ", died in the window",
   "report.mistakes.missedSyncWindow":
     "{healer} was CC'd by {cc} for {durationS}s; {readyCds} all ready, none pressed",
+  "report.mistakes.missedSyncWindowUnseen":
+    "{healer} was CC'd by {cc} for {durationS}s; {readyCds} all ready, no successful cast logged",
+  "report.mistakes.syncRefused": ". Pressed but refused: {presses}",
+  "report.mistakes.syncRefusedLater": "in the {at} CC, {presses}",
+  "report.mistakes.clauseSep": "; ",
   "report.mistakes.cdHoarded":
     "{crisisUnit} fell to {hpPct}%{own} at {t}s. The cooldown log shows {readyCds} ready, with no use recorded for this target within {seconds} s",
   "report.mistakes.saveRejected": ". A cast attempt was rejected {when}",
@@ -322,21 +332,26 @@ export const enReportDerive = {
   "report.mistakes.saveGap":
     ", with a preceding window of up to {seconds} s to attempt a cast",
   "report.mistakes.ownSelf": " (yourself)",
+  "report.mistakes.ownSelfMate": " (self)",
+  "report.mistakes.whoYou": "you",
+  "report.mistakes.whoMate": "{name}",
+  "report.mistakes.kickYours": "your {kick}",
+  "report.mistakes.kickMates": "{name}'s {kick}",
   "report.mistakes.backlashDispel":
     "At {t}s dispelled {debuff}{stacks} off {target} at {targetHpPct}% HP and took {backlash}; over 4 s, damage taken {selfDmgTrend}, healing {healTrend}{cdCc}",
   "report.mistakes.backlashCdCc":
     "; with the dispel on cooldown, {target} took a {durationS}s {spell} nobody could dispel",
   "report.mistakes.kickPriorityMissed":
-    "At {t}s {healer} hardcast {heal} ({castS}s) on kill target {target} at {targetHpPct}% HP (+{healK}k{healCasts}); your {kick} was ready, {reach}, and not used{others}",
+    "At {t}s {healer} hardcast {heal} ({castS}s) on kill target {target} at {targetHpPct}% HP (+{healK}k{healCasts}); {kick} was ready, {reach}, and not used{others}",
   "report.mistakes.reachPet": "{kicker} within {yd} yd",
   "report.mistakes.reachMelee":
     "{yd} yd away (melee kick, {range} yd; reachable during the cast)",
   "report.mistakes.reachInRange": "within {yd} yd",
   "report.mistakes.othersFeasible": "; {others} could also kick",
   "report.mistakes.kickPriorityTeam":
-    "At {t}s {healer} hardcast {heal} ({castS}s) on kill target {target} at {targetHpPct}% HP (+{healK}k{healCasts}); you could not kick it ({ownerWhy}), {teammates} could, and nobody did",
+    "At {t}s {healer} hardcast {heal} ({castS}s) on kill target {target} at {targetHpPct}% HP (+{healK}k{healCasts}); {who} could not kick it ({ownerWhy}), {teammates} could, and nobody did",
   "report.mistakes.backlashWindowImmune":
-    "At {t}s {debuff} on {target} ({targetHpPct}%) was dispellable: you had {immuneBuff}, so the backlash CC could not land",
+    "At {t}s {debuff} on {target} ({targetHpPct}%) was dispellable: {who} had {immuneBuff}, so the backlash CC could not land",
   "report.mistakes.backlashWindowWorth": (p: MessageParams) =>
     `At ${p.t}s ${p.debuff} on ${p.target} (${p.targetHpPct}%, ${p.dots} ${plural(p.dots, "DoT", "DoTs")}) was worth dispelling; they took another ${p.k}k over the next 15 s`,
   "report.mistakes.kickRefused": "{kick} went into {castSpell}'s cast",

@@ -1,4 +1,11 @@
-import { lookupCell } from "@gladlog/analysis";
+import {
+  incomparableMetrics,
+  lookupCell,
+  METRIC_REVISIONS,
+  specToString,
+} from "@gladlog/analysis";
+import { HEALER_SPECS } from "@gladlog/analysis/src/data/healerSpecs";
+import { CombatUnitSpec } from "@gladlog/parser-compat";
 import { describe, expect, it } from "vitest";
 
 import { aggregateCells, PerMatchRecord } from "./cellAggregator";
@@ -257,6 +264,35 @@ describe("P2 对阵 comp cell", () => {
         (c: any) => !c.enemyComp && c.archetype === "double-melee",
       ),
     ).toBe(true);
+  });
+
+  it("新建的表带上指标口径版本,和程序自己的一致;每一项都是真有的专精和指标", async () => {
+    const { aggregateCells, SCALAR_METRICS } = await import("./cellAggregator");
+    const corpus = aggregateCells(
+      [rec("Frost Mage", "A", 90, "Holy Priest")],
+      30,
+      undefined,
+      [],
+    );
+    expect(corpus.metricRevisions).toEqual(METRIC_REVISIONS);
+    for (const healer of HEALER_SPECS) {
+      const spec = specToString(healer);
+      expect(corpus.metricRevisions?.[spec], spec).toMatchObject({
+        offensiveIndex: 2, effectiveCastRatio: 2,
+      });
+    }
+    expect(incomparableMetrics({}, "Frost Mage").size).toBe(0);
+    const specs = new Set(
+      Object.values(CombatUnitSpec).map((s) => specToString(s as never)),
+    );
+    for (const [spec, metrics] of Object.entries(METRIC_REVISIONS)) {
+      expect(specs).toContain(spec);
+      expect(incomparableMetrics(corpus, spec).size).toBe(0);
+      expect(incomparableMetrics({}, spec)).toEqual(
+        new Set(Object.keys(metrics)),
+      );
+      for (const m of Object.keys(metrics)) expect(SCALAR_METRICS).toContain(m);
+    }
   });
 
   it("lookupCell:comp tier 置顶命中,无 comp cell 时回退旧链", async () => {

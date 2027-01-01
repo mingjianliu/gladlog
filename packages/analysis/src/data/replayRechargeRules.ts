@@ -1,6 +1,7 @@
 import { CombatUnitPowerType } from "@gladlog/parser-compat";
 
 import rating from "./hasteRatingGenerated.json";
+import { reviewedBuild } from "./mechanismBuilds";
 import { observedProcRecoveryRules } from "./observedProcRechargeRules";
 import sources from "./rechargeSources.json";
 import { improvedGarroteDuration } from "./spellEffectData";
@@ -10,7 +11,7 @@ import {
   TIME_SPIRAL_FREE_PRESSES,
 } from "./talentScriptedCooldowns";
 
-export const replayBuildMatches = sources.build === "12.1.7.71319" && sources.build === rating.meta.build;
+export const replayBuildMatches = reviewedBuild("replayRecharge", sources.build) && sources.build === rating.meta.build;
 
 // 71319: 411+500 on categories 1181, 1602, 2458 and 1518.
 // Epiphany bypasses the current cooldown for one cast, with no reset or

@@ -201,7 +201,50 @@ describe("createQuitLifecycleHandler", () => {
     expect(calls).toEqual(["host-stop", "quit"]);
   });
 
-  it("stopAiActivity 不参与 timeoutMs 封顶 race:即便 stopRecorder 永不 resolve,stopAiActivity 依旧先于超时被调用", async () => {
+  it("等 stopAiActivity 收完进程树才退出;收不完也只等到封顶时间", async () => {
+    const calls: string[] = [];
+    let gone!: () => void;
+    const handler = createQuitLifecycleHandler({
+      stopRecorder: () => Promise.resolve(),
+      stopHost: () => {},
+      stopAiActivity: () => new Promise<void>((res) => (gone = res)),
+      quit: () => calls.push("quit"),
+      timeoutMs: 5000,
+    });
+    handler.onBeforeQuit(fakeEvent());
+    await new Promise((r) => setTimeout(r, 20));
+    expect(calls).toEqual([]);
+    gone();
+    await handler.waitForIdle();
+    expect(calls).toEqual(["quit"]);
+
+    const stuck = createQuitLifecycleHandler({
+      stopRecorder: () => Promise.resolve(),
+      stopHost: () => {},
+      stopAiActivity: () => new Promise<void>(() => {}),
+      quit: () => calls.push("quit anyway"),
+      timeoutMs: 20,
+    });
+    stuck.onBeforeQuit(fakeEvent());
+    await stuck.waitForIdle();
+    expect(calls).toEqual(["quit", "quit anyway"]);
+  });
+
+  it("stopAiActivity 的 Promise 拒绝也不卡住退出", async () => {
+    const calls: string[] = [];
+    const handler = createQuitLifecycleHandler({
+      stopRecorder: () => Promise.resolve(),
+      stopHost: () => {},
+      stopAiActivity: () => Promise.reject(new Error("x")),
+      quit: () => calls.push("quit"),
+      timeoutMs: 5000,
+    });
+    handler.onBeforeQuit(fakeEvent());
+    await handler.waitForIdle();
+    expect(calls).toEqual(["quit"]);
+  });
+
+  it("stopAiActivity 先于封顶等待就被调用:即便 stopRecorder 永不 resolve,stopAiActivity 依旧先于超时被调用", async () => {
     const calls: string[] = [];
     const handler = createQuitLifecycleHandler({
       stopRecorder: () => new Promise<void>(() => {}), // never resolves

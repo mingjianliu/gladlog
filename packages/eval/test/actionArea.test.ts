@@ -93,18 +93,20 @@ it("requires a reachable centre and never uses cast range plus radius as a posit
   expect(reader(30)("51052", 3250)?.[0]?.state).toBe("unknown");
 });
 
-it("distinguishes the Darkness base, PvP talent and unreadable loadout", () => {
-  const id = "196718";
-  const build = (pvpTalents: string[]) => ({ info: { pvpTalents } });
-  expect(reader(11, build([]))(id)?.[0]?.state).toBe("restricted");
-  expect(reader(11)(id)?.[0]?.state).toBe("unknown");
-  expect(reader(11, build(["357419"]))(id)?.[0]).toMatchObject({
-    state: "supported",
-    refs: expect.arrayContaining(["talent:357419"]),
-  });
-  expect(reader(13, build(["357419"]))(id)?.[0]?.state).toBe("unknown");
-  expect(reader(15, build(["357419"]))(id)?.[0]?.state).toBe("restricted");
-});
+it.each([{ slots: undefined }, { slots: [] }, { slots: ["357419"] }])(
+  "uses the fixed Darkness boundary for loadout %j",
+  ({ slots: pvpTalents }) => {
+    const actor = pvpTalents ? { info: { pvpTalents } } : {};
+    const inside = reader(8, actor)("196718")?.[0];
+    expect(inside?.state).toBe("supported");
+    expect(inside?.refs).not.toContain("talent:357419");
+    expect(reader(8.01, actor)("196718")?.[0]).toMatchObject({
+      state: "restricted",
+      code: "area-upper-bound",
+      reason: expect.not.stringContaining("including slack"),
+    });
+  },
+);
 
 it("keeps the footprint separate from Cyclone or Mind Control eligibility", () => {
   for (const id of ["33786", "605"]) {
@@ -411,4 +413,29 @@ it("lets Holy Nova heal across a pillar without opening other area routes", () =
   expect(behind("132157", 3250)?.[0]?.areaGap).toBe("movement-margin");
   for (const id of ["97462", "98008", "51052"])
     expect(behind(id)?.[0]?.areaGap).toBe("sampled-obstacle");
+});
+
+import { type IRoundCtx } from "../scripts/scan5/ctx";
+import { run as checkExternalReach } from "../scripts/scan5/t171";
+
+it.each([8, 8.01, 9, 11])("checks the Darkness free gap at %d yd", (yards) => {
+  const samples = (x: number) =>
+    Array.from({ length: 6 }, (_, i) => makeAdvancedAction(1000 + i * 1000, x, 20));
+  const owner = makeUnit("a", {
+    advancedActions: samples(10),
+    info: { pvpTalents: ["357419"] },
+  });
+  const victim = makeUnit("b", { advancedActions: samples(10 + yards) });
+  const violations: string[] = [];
+  let checked = 0;
+  checkExternalReach({
+    start: 1000,
+    roundKey: "test",
+    menu: "type=external-unused t=5s units=a/b facts={t=5, victim=b, owner=a, external=Darkness, freeGapS=5}",
+    byName: new Map([["a", owner], ["b", victim]]),
+    bump: () => { checked++; },
+    violate: (_key: string, reason: string) => { violations.push(reason); },
+  } as unknown as IRoundCtx);
+  expect(checked).toBe(1);
+  expect(violations).toEqual(yards > 8 ? ["under the reaction allowance"] : []);
 });

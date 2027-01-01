@@ -11,7 +11,6 @@
  * the caller passes its current value and assigns back the returned one. Output
  * is pinned by the 605-file acceptanceCapture context hash.
  */
-
 import { saveCoversPressureOn } from "../../analysis/candidates/cooldownTiming";
 import { reachesAlly } from "../../data/spellTargeting";
 import { allyCopyClause } from "../../utils/allyCopyWall";
@@ -66,6 +65,7 @@ import { isPastRoundEnd } from "../../utils/roundEnd";
 import { sayingHeld } from "../../utils/stackReadiness";
 import { unitUnderFireAt } from "../../utils/threatAssessment";
 import { isDeadAt } from "../../utils/unitDeath";
+import { CARRIER_TAGS } from "../promptCarrierGrammar";
 import {
   casterOwnAuraClause,
   CHANNELED_CD_SPELL_IDS,
@@ -295,7 +295,7 @@ export function emitOwnerCdEntries(
         );
         if (win)
           extraLines.push(
-            `      [HEALING]    ${renderHealingBlock(
+            `      ${CARRIER_TAGS.healing}    ${renderHealingBlock(
               computeHealingInWindow(owner.healOut, fromMs, win.toMs),
               win.roundOver,
             )}`,

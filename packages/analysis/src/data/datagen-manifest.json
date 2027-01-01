@@ -1,6 +1,6 @@
 {
   "build": "12.1.7.71319",
-  "generatedAt": "2026-12-22T15:20:14.459Z",
+  "generatedAt": "2026-12-31T22:12:51.600Z",
   "artifacts": {
     "talentIdMap.json": {
       "specs": 40
@@ -36,7 +36,7 @@
       "rows": 10250,
       "edges": 4510,
       "truncatedTriggerEdges": 7,
-      "bytes": 3711190
+      "bytes": 3712750
     },
     "conditionalCooldownsGenerated.json": {
       "entries": 121,
@@ -70,7 +70,7 @@
       "entries": 2188
     },
     "spellDamageClassGenerated.ts": {
-      "entries": 925
+      "entries": 944
     },
     "excludeCasterGenerated.ts": {
       "entries": 45
@@ -174,13 +174,18 @@
       "entries": 5363,
       "producer": "packages/eval/scripts/observedSpellIds.ts"
     },
+    "observedDamageSpellIdsGenerated.json": {
+      "entries": 2246,
+      "producer": "packages/eval/scripts/observedDamageSpellIds.ts",
+      "consumer": "genSpellDamageClass.ts (with observedSpellIdsGenerated.json) and data/spellDamageClass.ts damageClassAsked"
+    },
     "behaviorPriorGenerated.json": {
       "entries": 9,
       "producer": "packages/eval/scripts/behaviorPriorScan.ts emit-table"
     },
     "castEffectAuraGenerated.json": {
-      "casts": 208,
-      "pairs": 272,
+      "casts": 216,
+      "pairs": 281,
       "producer": "packages/eval/scripts/castEffectAuraScan.ts --emit"
     },
     "burstWindowPriorGenerated.json": {
@@ -200,10 +205,14 @@
       "feared": 403,
       "confused": 406
     },
+    "uncertainManaDebitsGenerated.json": {
+      "entries": 27,
+      "bytes": 308
+    },
     "spellManaCostGenerated.json": {
       "entries": 346,
       "bySpecEntries": 63,
-      "bytes": 22307
+      "bytes": 32791
     },
     "hasteRatingGenerated.json": {
       "ratingPerPercent": 44,

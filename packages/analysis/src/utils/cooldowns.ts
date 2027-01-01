@@ -197,6 +197,7 @@ import {
 import { petPressedSaveRows } from "./petPressedSaves";
 import { INTERP_MAX_GAP_MS } from "./positionSampling";
 import { isProcOwnActivationAt } from "./procTriggeredCast";
+import { recordProductionFailure } from "./productionDiagnostics";
 import { fmtTime, toRenderSecond } from "./renderGrid";
 import { isResyncBatchAt, RESYNC_BATCH_SPAN_MS } from "./resyncBatch";
 import { buildRosterSides, type RosterSides } from "./rosterSide";
@@ -295,7 +296,7 @@ export function isSelfOnlyDefensive(spellId: string): boolean {
  * caster's own. Without this a Divine Hymn cast with a healthy ally selected
  * read `→ ally (100% HP)` (codex review of the #150 diff).
  */
-const CASTER_RENDERED_HEAL_CD_IDS: ReadonlySet<string> = new Set([
+export const CASTER_RENDERED_HEAL_CD_IDS: ReadonlySet<string> = new Set([
   "64843", // Divine Hymn
   "740", // Tranquility
   "200183", // Apotheosis
@@ -7334,6 +7335,7 @@ function selfBuffIntervalsOf(
       const parsed: unknown = JSON.parse(unit.info.interestingAurasJSON);
       if (Array.isArray(parsed)) flat = parsed;
     } catch {
+      recordProductionFailure("cooldowns.startList");
       // unreadable start list: nothing up at the start
     }
     const durationS = (combat.endTime - combat.startTime) / 1000;
@@ -9520,7 +9522,7 @@ function buildCooldownEntry(
     matchStartMs + matchDurationSeconds * 1000,
   ).map((timeSeconds) => ({ timeSeconds }));
   // A summon-applied immunity kept on the unit with no cast row (Guardian
-  // of the Forgotten Queen): its marker aura is the press, the reading the
+  // of the Forgotten Queen): only a marker without Gift is a press, as the
   // `[ENEMY DEF]` line prints (`castlessImmunityPressesMs`, pipeline T566)
   const markerRawCasts: ICooldownCast[] = castlessImmunityPressesMs(
     unit,

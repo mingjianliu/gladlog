@@ -14,7 +14,10 @@ import {
   openTimed,
 } from "../../openTrace";
 import { CoachMarks } from "../coach/coachMarks";
-import { buildWindowAnalysisRequest } from "../derive/analysisInput";
+import {
+  buildWindowAnalysisRequest,
+  resolveRecorder,
+} from "../derive/analysisInput";
 import { deriveAuraUptime } from "../derive/auraUptime";
 import { deriveBurstLedger } from "../derive/burstLedger";
 import { deriveCastControl } from "../derive/castControl";
@@ -28,6 +31,7 @@ import { buildReportMarkdown } from "../derive/exportReport";
 import { type CurveMetric, deriveFlowSeries } from "../derive/flowSeries";
 import { makeRichText } from "../derive/inlineRich";
 import { deriveKickDash } from "../derive/kickDash";
+import { toLegacySafe } from "../derive/legacySource";
 import { deriveMatchArc } from "../derive/matchArc";
 import type { MeterMode } from "../derive/meterRows";
 import { deriveMistakes, timedAnchorsFromMistakes } from "../derive/mistakes";
@@ -664,6 +668,10 @@ export function MatchReport({
           )
         : undefined,
     [source, L3, lang, mistakeRaw],
+  );
+  const recorderKnown = useMemo(
+    () => resolveRecorder(toLegacySafe(source)) !== undefined,
+    [source],
   );
   const mistakes = useMemo(
     () =>
@@ -1322,6 +1330,7 @@ export function MatchReport({
                   bands={vulnBands}
                   kickRows={kickFull!}
                   dispelDash={dispelFull!}
+                  recorderKnown={recorderKnown}
                 />
               ) : (
                 <SkelKpiRow />
@@ -1435,6 +1444,7 @@ export function MatchReport({
                       mistakes={mistakes}
                       onSeek={handleSeekEvent}
                       windowed={timeRange !== null}
+                      recorderKnown={recorderKnown}
                     />
                   ) : deathRecaps ? (
                     <SkelLedger

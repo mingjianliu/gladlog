@@ -42,15 +42,33 @@ export const AURA_STILL_UP_AT_ROUND_END = "still up when the round ended";
  * round ended, Ns in` (the control lines, `CC_STILL_ON_AT_ROUND_END`), `still
  * channeling when the round ended`, `no end logged; the round ended …`
  * (`[CAST STOPPED]`), `not released before the round ended` (Stasis). What
- * the legend's presence test (`formatTimeline`) and the gate
- * (`checkAuraEndWithinRound`) key on; a unit test holds each phrase to it.
+ * the legend's presence test (`statesRoundEnd`) keys on; a unit test holds
+ * each phrase to it.
  */
 export const ROUND_ENDED_WORDS = "the round ended";
 
+/** An event line (`1:19  [CONSEQ] …`) or a `[RES]` ledger row under one. A
+ * legend line is neither, and several of them carry the words. */
+const ROUND_END_STATING_LINE_RE = /^(?:\d+:\d{2}\s|\s*\[RES\]\s+rdy:)/;
+
+/**
+ * Does this rendered line state the round's end (`ROUND_ENDED_WORDS`), so
+ * that the prompt owes `roundEndLegend`? One test for the timeline's own
+ * lines (`formatTimeline`), the lines `buildMatchContext` adds after the
+ * timeline (`[CONSEQ]`) and the gate (`checkAuraEndWithinRound`). The
+ * timeline used to look at its own entries only, so a `[CONSEQ]` line that
+ * was the one place to say it left the words undefined (CI run 52857832635).
+ */
+export function statesRoundEnd(line: string): boolean {
+  return (
+    ROUND_END_STATING_LINE_RE.test(line) && line.includes(ROUND_ENDED_WORDS)
+  );
+}
+
 /**
  * The legend sentence that says — once — which instant "the round ended" is
- * on every line that says it, printed when a timeline line carries
- * `ROUND_ENDED_WORDS` (2026-10-11). `roundEndMs`'s rule in words: a Solo
+ * on every line that says it, printed when a line of the prompt states it
+ * (`statesRoundEnd`, 2026-10-11). `roundEndMs`'s rule in words: a Solo
  * Shuffle round is over at its first player death (the log runs on: a
  * round's `endTime` is at most that death + 2 s — the `[MATCH END]` line is
  * 2 s after the first `[DEATH]` line in 1,993 of the 605 capture's 2,395

@@ -1,6 +1,7 @@
 import { CombatUnitReaction, LogEvent } from "@gladlog/parser-compat";
 import { describe, expect, it } from "vitest";
 
+import { emitNoHealCastEntries } from "../src/context/timelineSections/noHealCast";
 import { noHealStretchesBeforeFirstDeath } from "../src/utils/noHealCast";
 import {
   makeAdvancedAction,
@@ -27,7 +28,7 @@ const positions = (x: number, far?: [number, number], flatHp = false) =>
     ),
   );
 
-function round(
+function roundParams(
   opts: {
     healerAuras?: ReturnType<typeof makeAuraEvent>[];
     mateFar?: [number, number];
@@ -152,7 +153,7 @@ function round(
     name: "Enemy",
     reaction: CombatUnitReaction.Hostile,
   });
-  return noHealStretchesBeforeFirstDeath({
+  return {
     owner,
     friends: [owner, mate],
     enemies: [enemy],
@@ -166,7 +167,30 @@ function round(
     zoneId: undefined,
     rawStreams: opts.rawStreams,
     lowManaPct: 15,
-  });
+  };
+}
+const round = (opts?: Parameters<typeof roundParams>[0]) =>
+  noHealStretchesBeforeFirstDeath(roundParams(opts));
+
+/** the lines the timeline prints for the round */
+function printed(opts?: Parameters<typeof roundParams>[0]): string[] {
+  const p = roundParams(opts);
+  const out: string[] = [];
+  emitNoHealCastEntries({
+    isHealer: true,
+    owner: p.owner,
+    friends: p.friends,
+    enemies: p.enemies,
+    _allUnits: p.allUnits,
+    matchStartMs: p.startMs,
+    friendlyDeaths: p.friendlyDeaths,
+    enemyDeaths: p.enemyDeaths,
+    zoneId: p.zoneId,
+    rawStreams: p.rawStreams,
+    addEntry: (_s: number, l: string) => out.push(l),
+    pid: (n: string) => n,
+  } as unknown as Parameters<typeof emitNoHealCastEntries>[0]);
+  return out;
 }
 
 describe("T88: the no-heal stretch before a teammate's first death", () => {
@@ -583,5 +607,108 @@ describe("T88: the no-heal stretch before a teammate's first death", () => {
     const out = round({ presses: [15, 21.9, 28.1] });
     expect(out).toHaveLength(1);
     expect([out[0]!.hpFromPct, out[0]!.hpToPct]).toEqual([79, 72]);
+  });
+});
+
+describe("[NO HEAL CAST] 说「没按」要看得见被拒按键(用户 2026-12-31 裁决)", () => {
+  const refused = (...rows: [string, number, number][]) =>
+    ({
+      available: true,
+      manaSamples: [],
+      castFailed: rows.map(([unitGuid, spellId, tSeconds], i) => ({
+        tSeconds,
+        rawLineNumber: i,
+        unitGuid,
+        spellId,
+        spellName: "",
+        reason: "Not yet recovered",
+      })),
+    }) as unknown as NonNullable<
+      Parameters<typeof roundParams>[0]
+    >["rawStreams"];
+  const WRATH = 190984;
+
+  it("本人录的、这段里没有被拒行:原话不变", () => {
+    const [line, ...more] = printed({
+      rawStreams: refused(["healer", WRATH, 2]),
+    });
+    expect(more).toEqual([]);
+    expect(line).toContain(
+      "7.0s with no heal pressed (free to cast; nothing else pressed) — Mate",
+    );
+  });
+
+  it("本人录的、这段里按过别的但被拒:治疗仍是没按,别的只说没有成功施法", () => {
+    expect(
+      printed({ rawStreams: refused(["healer", WRATH, 24]) })[0],
+    ).toContain(
+      "with no heal pressed (free to cast; no other successful cast logged)",
+    );
+  });
+
+  it("别人录的、谁都没有被拒行、没有流:两处都只说没有成功施法", () => {
+    for (const rawStreams of [
+      refused(["enemy-1", WRATH, 24]),
+      refused(),
+      undefined,
+    ]) {
+      const [line] = printed({ rawStreams });
+      expect(line).toContain(
+        "with no successful heal cast logged (free to cast; no other successful cast logged)",
+      );
+      expect(line).not.toMatch(/no heal pressed|nothing else pressed/);
+    }
+  });
+
+  // codex pw2 #1: neither was cast that round, so no heal row names them
+  it.each([
+    [8936, "Regrowth"],
+    [18562, "Swiftmend"],
+  ])("被拒的 %i(%s)整回合没成功过,照样是治疗按键:在那一刻切段", (id) => {
+    const lines = printed({ rawStreams: refused(["healer", id, 24]) });
+    expect(lines.map((l) => l.match(/[\d.]+s with [^(]+/)?.[0])).toEqual([
+      "3.0s with no heal pressed ",
+      "4.0s with no heal pressed ",
+    ]);
+    // both ends touch the refused heal: neither says nothing was pressed
+    for (const l of lines) expect(l).not.toContain("nothing else pressed");
+  });
+
+  it("被拒的键说不清是不是治疗(苦修、徽章):不切段,这一段只说没有成功的治疗", () => {
+    for (const id of [47540, 336126]) {
+      const lines = printed({ rawStreams: refused(["healer", id, 24]) });
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain(
+        "7.0s with no successful heal cast logged (free to cast; no other successful cast logged)",
+      );
+      // outside the stretch it says nothing about it
+      expect(
+        printed({ rawStreams: refused(["healer", id, 20.9]) })[0],
+      ).toContain("no heal pressed (free to cast; nothing else pressed)");
+    }
+  });
+
+  it("说不清的那一次正落在段的起点或终点:也算在这一段里", () => {
+    for (const t of [21, 28])
+      expect(
+        printed({ rawStreams: refused(["healer", 336126, t]) })[0],
+      ).toContain("no successful heal cast logged");
+  });
+
+  it("说不清的那一次只影响它所在的那一段", () => {
+    const lines = printed({
+      rawStreams: refused(["healer", 8936, 24], ["healer", 336126, 26]),
+    });
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toContain("no heal pressed");
+    expect(lines[1]).toContain("no successful heal cast logged");
+  });
+
+  it("被拒的是控制或伤害(妖术、愤怒):治疗仍是没按", () => {
+    for (const id of [51514, WRATH]) {
+      const lines = printed({ rawStreams: refused(["healer", id, 24]) });
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain("7.0s with no heal pressed");
+    }
   });
 });

@@ -104,6 +104,7 @@ import {
   hiddenPressMs,
   hiddenPressReadings,
   isCastBorneAuraAt,
+  isGiftQueenMarker,
   isResyncBatchAt,
   ownAuraUpBeforeRow,
   relistedRunAt,
@@ -397,6 +398,8 @@ export function isStolenAuraAcquisition(
 export interface IAllyShieldCarrierSpan {
   /** the press's cast row */
   pressMs: number;
+  /** its line, when the log has one */
+  pressLine?: number;
   /** the carrier's row on the holder the press put there */
   fromMs: number;
   /** the carrier's REMOVED on the holder plus
@@ -534,6 +537,9 @@ export function allyShieldCarrierSpansMs(
     );
     out.push({
       pressMs,
+      ...(c.logLine.lineIndex !== undefined
+        ? { pressLine: c.logLine.lineIndex }
+        : {}),
       fromMs,
       toMs: endMs + ALLY_SHIELD_CARRIER_END_SLACK_MS,
     });
@@ -4160,20 +4166,15 @@ export function enemyDefensiveEventsUncached(
     });
   }
 
-  // Pipeline T566 (GH #225 E15): a summon-applied immunity pressed with NO
-  // cast row. Guardian of the Forgotten Queen kept on the paladin logs its
-  // SPELL_SUMMON 228048 and the paladin's own marker aura 228049, then the
-  // guardian's 228050 on the paladin — and no SPELL_CAST_SUCCESS at all
-  // (b303f290 r0 1:27.6 and 2:23.8; 19 of the 43 summons in three logs,
-  // against 1 with a cast row naming the paladin and 23 naming an ally).
-  // The loop above reads cast rows only, so the owner's immunity had no
-  // line and the kill windows called it defenseless through it. The press
-  // is the marker aura's APPLIED (`castlessImmunityPressesMs`); the aura
-  // pairs with it as it does with a self cast.
+  // T566 fallback: pair a castless self marker with the guardian's
+  // immunity. Gift also shields the paladin without spending a charge.
   for (const [castId, immunityAuraId] of Object.entries(
     ENEMY_IMMUNITY_EXTERNAL_CASTS,
   )) {
-    for (const ms of castlessImmunityPressesMs(enemy, castId)) {
+    const gifts = new Set((enemy.auraEvents ?? [])
+      .filter(a => a.spellId === castId && isGiftQueenMarker(enemy, a))
+      .map(a => a.logLine.timestamp));
+    for (const ms of [...castlessImmunityPressesMs(enemy, castId), ...gifts]) {
       const atSeconds = (ms - combat.startTime) / 1000;
       const own = intervalsOf(enemy).find(
         (iv) =>
@@ -4195,6 +4196,7 @@ export function enemyDefensiveEventsUncached(
         casterName: enemy.name,
         casterId: enemy.id,
         kind: "immune",
+        ...(gifts.has(ms) ? { noPressLogged: true } : {}),
         observedSeconds: own.toS - own.fromS,
         pairedToS: own.toS,
         ...earlyEndOf(enemy, own, immunityAuraId),

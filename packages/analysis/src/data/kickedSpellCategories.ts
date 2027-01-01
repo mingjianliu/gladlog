@@ -83,3 +83,30 @@ export function classifyKickedSpell(spellId: string): KickedSpellCategory {
 
   return "unknown";
 }
+
+/**
+ * Whether a press is a heal for somebody else, from what is known of the
+ * ability alone — no heal row needed, so it also reads a press the game
+ * refused.
+ *  - "heal": DB2 heals an ally with it and it touches no enemy, or the signed
+ *    override says so;
+ *  - "no": a control, or damage aimed at an enemy, that heals no one;
+ *  - "unknown": anything else — a self heal, an absorb (DB2's flag also marks
+ *    Fortifying Brew), a spell of both kinds, damage DB2 aims at nobody
+ *    (Rushing Wind Kick heals), and every spell it gives a dummy effect
+ *    (Penance, Holy Shock, Chain Heal, a dispel, a trinket).
+ * Say nothing about heals over an "unknown". 61 logs of the 605 sample, 300
+ * healers, 14,946 presses of a spell that healed another player that round:
+ * "heal" 9,667, "unknown" the rest, "no" 0.
+ */
+export function healByProfile(spellId: string): "heal" | "no" | "unknown" {
+  if (KICKED_HEAL_OVERRIDE_IDS.has(spellId)) return "heal";
+  const { healsSelf, healsOthers, dealsDamage, hitsEnemy } =
+    abilityProfile(spellId);
+  if (healsSelf || healsOthers)
+    return healsOthers && !dealsDamage && !hitsEnemy ? "heal" : "unknown";
+  const kind = classifyKickedSpell(spellId);
+  return kind === "control" || (kind === "damage" && hitsEnemy)
+    ? "no"
+    : "unknown";
+}

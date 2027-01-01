@@ -80,8 +80,9 @@ export function buildMatchContext(
 | `trinketItemIds.json`                      | `scripts/datagen/genTrinketItemIds.ts`                                                |
 | `dispelObservedGenerated.ts`               | **不在** `scripts/datagen` —— `packages/eval/scripts/confidenceAudit.ts --emit-table` |
 | `observedSpellIdsGenerated.json`           | **不在** `scripts/datagen` —— `packages/eval/scripts/observedSpellIds.ts`             |
+| `observedDamageSpellIdsGenerated.json`     | **不在** `scripts/datagen` —— `packages/eval/scripts/observedDamageSpellIds.ts`       |
 
-动这张表之前有两点要知道:有些 JSON 旁文件完全没有文件头(JSON 没法写注释),只能靠文件名约定或者 body 内嵌的 `"generatedAt"` 字段辨认(比如 `trinketItemIds.json`);另外两个生成文件 —— `dispelObservedGenerated.ts`、`observedSpellIdsGenerated.json` —— 来自 `packages/eval` 的**语料挖矿**脚本,不是本包自己的 `scripts/datagen`,因为它们记录的是「真实日志里实际观测到解除/驱散过什么」,只有 eval 的语料工具才摸得到这份数据。
+动这张表之前有两点要知道:有些 JSON 旁文件完全没有文件头(JSON 没法写注释),只能靠文件名约定或者 body 内嵌的 `"generatedAt"` 字段辨认(比如 `trinketItemIds.json`);另外三个生成文件 —— `dispelObservedGenerated.ts`、`observedSpellIdsGenerated.json`、`observedDamageSpellIdsGenerated.json` —— 来自 `packages/eval` 的**语料挖矿**脚本,不是本包自己的 `scripts/datagen`,因为它们记录的是「真实日志里实际观测到解除/驱散过什么」,只有 eval 的语料工具才摸得到这份数据。
 
 **人工策展**(体现人的判断,不带生成标记):`classSpells.ts`、`spellCategories.ts`、`spellIdLists.ts`、`zoneMetadata.ts`(四个文件的文件头几乎一样,都注明是给「上游+自有混改」的旧文件做的最小化手写替代 —— 一次数据合规重写);`spellEffectOverrides.ts`(叠在 `spellEffectGenerated` 之上的手选修正);`talentBehaviors.ts`(刻意来自 tooltip,不是从日志推断);`spellNameStopwords.ts` / `spellNameZhLintStopwords.ts`(中文那份明确是一份*已证实*误报的黑名单,不是「候补名单」);`spellNameZhLintTable.ts`(来自一次具体的生产事故);`discoveryRules.ts`、`dispelFeatureFlags.ts`、`arenaGeometry.ts`、`spellTags.ts`、`spellTypes.ts`(明确注明是本仓库原创定义,不是从上游派生)、`talentNames.ts`、`talentStrings.ts`、`spellNameLookup.ts`、`spellEffectData.ts`、`ensure.ts`。
 

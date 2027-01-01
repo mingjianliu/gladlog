@@ -1,7 +1,7 @@
 import { type AtomicArenaCombat, LogEvent } from "@gladlog/parser-compat";
 
 import { allyCopyEvidence } from "./allyCopyWall";
-import { companionTriggerOf, isNoPressRow } from "./castPress";
+import { companionTriggerOf, noPressForUnit } from "./castPress";
 import {
   buildRescueState,
   isAutomaticRoundEffect,
@@ -67,6 +67,7 @@ export function roundEvidence(
         e.timestamp >= combat.startTime &&
         e.timestamp <= end,
     );
+    const noPress = noPressForUnit(actor, rows, end);
     for (const e of rows) {
       if (e.destUnitId === p.id || !friends.has(e.destUnitId)) continue;
       const dest = combat.units[e.destUnitId]!;
@@ -84,7 +85,7 @@ export function roundEvidence(
         ? "companion"
         : isAutomaticRoundEffect(e.spellId)
           ? "automatic"
-          : isNoPressRow(e, rows)
+          : noPress(e)
             ? "uncertain"
             : stasisCastKind(actor, e, "review");
       const copy = allyCopyEvidence(p.id, e, team);

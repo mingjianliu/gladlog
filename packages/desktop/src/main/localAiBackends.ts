@@ -1,4 +1,6 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import {
   mkdirSync,
   readdirSync,
@@ -14,6 +16,13 @@ import { agyCliModelName, type CliAiBackend } from "../shared/aiModels";
 import { type Language, translate } from "../shared/i18n/index";
 import type { AnthropicLike } from "./ai";
 import {
+  AiError,
+  type AiErrorCode,
+  classifyAiError,
+  CliExitError,
+} from "./aiErrors";
+import { __resetAiQuit, aiQuitting, beginAiQuit } from "./aiQuit";
+import {
   cliSpawnEnv,
   type CliVersionProbe,
   detectLocalCliCached,
@@ -21,6 +30,11 @@ import {
   type LocalCliTool,
   probeCliVersionCached,
 } from "./cliDetect";
+import {
+  killProcessTree,
+  leftWorkerBehind,
+  treeSpawnOptions,
+} from "./processTree";
 
 // `claude -p` carries agentic overhead and is slow on big prompts (minutes);
 // agy/Gemini is much faster. Generous ceiling so a real completion can land.
@@ -28,24 +42,21 @@ const TIMEOUT_MS = 300_000;
 // Leave the CLI time to print its diagnostic before the process watchdog kills it.
 const AGY_PRINT_SECONDS = TIMEOUT_MS / 1000 - 10;
 
-class BackendDiagnostic extends Error {}
+class BackendDiagnostic extends AiError {}
 
-class CliExitError extends Error {
-  constructor(
-    file: string,
-    code: number | null,
-    readonly stderr: string,
-  ) {
-    super(`${file} exited ${code}: ${stderr.slice(0, 300)}`);
-  }
-}
-// Auto-incrementing sequence for codex `-o` temp file names: one main process
+/** The canonical statuses of an AGY_ERROR line that say why the call failed.
+ * Any other one leaves it to the text. */
+const AGY_STATUS = new Map<unknown, AiErrorCode>([
+  ["RESOURCE_EXHAUSTED", "quota"],
+  ["UNAUTHENTICATED", "notLoggedIn"],
+  ["UNAVAILABLE", "busy"],
+]);
+
+// Auto-incrementing sequence for agy prompt spill files: one main process
 // can have two streams in flight at once (onRunAll firing analysis + compare
 // together is a real scenario), and plain Date.now()+pid collides within the
 // same millisecond — a counter guarantees uniqueness within the process, so
 // Date.now() can be dropped.
-let codexTmpSeq = 0;
-// Sequence for agy over-limit prompt spill files; same uniqueness reasoning.
 let agyTmpSeq = 0;
 
 // agy/codex spill files (full match prompt / model reply) each get their own
@@ -115,14 +126,23 @@ export function ensureSpillDirSwept(dir: string): void {
   }
 }
 
+/** Where codex writes one answer (`-o`): a path no other call ever had. With
+ * the pid and a counter it could be that of a run that crashed, whose answer
+ * then became another match's (codex t5r9 P1). */
+const codexOutFile = (): string => {
+  ensureSpillDirSwept(CODEX_OUT_SPILL_DIR);
+  return join(CODEX_OUT_SPILL_DIR, `gladlog-codex-${randomUUID()}.txt`);
+};
+
 /**
  * A CLI runner: spawn `file` with `args` (NO shell — args are an array, so
  * match data in the prompt can never be interpreted by a shell), write `stdin`,
  * resolve stdout. Non-zero exit / spawn error / timeout reject.
  *
  * `opts.signal` (optional 4th param): callers (coach chat follow-ups) can pass
- * an AbortSignal to cancel an in-flight call — defaultRun SIGKILLs the child
- * process and rejects with `new Error("aborted")`. Existing call sites / test
+ * an AbortSignal to cancel an in-flight call — defaultRun kills the child's
+ * whole process tree and rejects with `new Error("aborted")` once it is over,
+ * at the latest after `STOP_CONFIRM_MS`. Existing call sites / test
  * stubs that omit the 4th param keep working (optional param, signature is
  * backward compatible).
  *
@@ -140,6 +160,14 @@ export type Runner = (
   opts?: {
     signal?: AbortSignal;
     onStdoutLine?: (line: string) => void;
+    /** The answer is read from a file afterwards, so exit 0 and closed pipes
+     * do not say that it is whole: a worker with pipes of its own may still be
+     * writing it (codex t5r10 P1). Resolves only once no process of the call's
+     * group is left; rejects when one still is after `STOP_CONFIRM_MS`, or at
+     * the end of a quit's grace. Windows cannot be asked; there it rests on the
+     * launcher: codex's (0.180.0) is the program itself, or a node script that
+     * hands it its own pipes and exits after it, so no pipe closes earlier. */
+    answerInFile?: true;
     /** UI language for errors defaultRun itself throws (default zh). */
     lang?: Language;
   },
@@ -201,11 +229,15 @@ export function assertNoWindowsCmdMetacharacters(
 ): void {
   for (const arg of args) {
     if (WIN_CMD_METACHAR_RE.test(arg)) {
-      throw new Error(translate(lang, "errors.ai.cmdMetachar", { file }));
+      throw new AiError(
+        translate(lang, "errors.ai.cmdMetachar", { file }),
+        "unsafeArg",
+      );
     }
     if ((arg.match(/"/g) ?? []).length % 2 !== 0) {
-      throw new Error(
+      throw new AiError(
         translate(lang, "errors.ai.cmdUnbalancedQuote", { file }),
+        "unsafeArg",
       );
     }
   }
@@ -217,29 +249,143 @@ export function assertNoWindowsCmdMetacharacters(
 //
 // quitLifecycle #21 item9: on quit we must also reap in-flight CLI child
 // processes, rather than relying on them being orphaned once the host process
-// dies — for completeness, track the currently active children and have the
-// quit hook call killAllCliChildren() to SIGKILL them all at once.
-const activeChildren = new Set<ReturnType<typeof spawn>>();
-
-/** Called from the quitLifecycle quit hook: SIGKILL every CLI child process
- * still in flight. */
-export function killAllCliChildren(): void {
-  for (const c of activeChildren) {
-    try {
-      c.kill("SIGKILL");
-    } catch {
-      // best-effort: the quit flow must not stall on an error here.
-    }
-  }
+// dies — so every call in flight is listed here until it is over: the child
+// exited, nobody holds its pipes (its `close` event), and on macOS / Linux
+// its process group is empty. A worker with pipes of its own that also left
+// the group is not seen; on Windows, neither is one that stayed.
+interface ICliCall {
+  signal?: AbortSignal;
+  /** The work that asked for it, with what it saves (`asAiJob`). */
+  job?: { settled: Promise<unknown> };
+  /** Set once somebody stopped it, or it closed and left a worker behind. */
+  stopped: ICliStop | null;
+  /** The child's `close`: nothing is left that a kill could reach. */
+  closed: Promise<void>;
+  /** It exited and somebody holds its pipes: no kill reaches them. */
+  stuck(): boolean;
+  over: Promise<void>;
+  /** A quit has begun, or (`graceOver`) its grace is used up: once it closed,
+   * it waits for no worker it left. One whose answer is in a file does wait as
+   * long as the grace lasts. */
+  quit(graceOver?: true): void;
+  /** Kills it if it can still be killed; the first caller says why. Only the
+   * quit sends a second kill. */
+  stop(why: Error, quit?: true): void;
 }
+export interface ICliStop {
+  /** Resolves when it is over (true), or when its time is up (false). */
+  confirmed: Promise<boolean>;
+  /** Resolves when it is over; perhaps never. */
+  over: Promise<unknown>;
+}
+/** How long a stopped call may take to be over before the user is told that
+ * it could not be confirmed. A killed group is gone within milliseconds; the
+ * margin is for a cold taskkill.exe under a virus scanner (an estimate, not
+ * measured on Windows yet). */
+export const STOP_CONFIRM_MS = 10_000;
+/** The same for a call that ended by itself while a worker of its group was
+ * still there: most often one that is just exiting too. The answer waits. */
+export const LEFTOVER_CONFIRM_MS = 1_000;
+/** How long a quit lets the calls in flight end by themselves, all of them
+ * together: a CLI that has answered may need a moment to exit (a hook of the
+ * user's ran 0.5 s on the Windows machine). Well inside the quit's own limit,
+ * 4 s (`quitLifecycle`). */
+export const QUIT_GRACE_MS = 1_500;
+const cliCalls = new Set<ICliCall>();
+
+const currentJob = new AsyncLocalStorage<{ settled: Promise<unknown> }>();
+/** `work`, known to the CLI calls it makes: a quit waits until it has saved
+ * the answer it was given. */
+export const asAiJob =
+  <A extends unknown[], R>(work: (...args: A) => Promise<R>) =>
+  (...args: A): Promise<R> => {
+    const job: { settled: Promise<unknown> } = { settled: Promise.resolve() };
+    const result = currentJob.run(job, () => work(...args));
+    job.settled = result.catch(() => {});
+    return result;
+  };
+
+/** Called from the quitLifecycle quit hook: refuses new calls, gives those in
+ * flight `QUIT_GRACE_MS` to end, then kills what is left; one that was already
+ * stopped (a cancel still waits for it) at once.
+ *
+ * An answer counts only when its call ended as it always does, with exit code
+ * 0 and its pipes closed, and it is then read, checked and saved the usual
+ * way. Nothing is ever read out of a call that has not ended: its output does
+ * not say whether it is whole (codex t5r9: half an answer was saved as one).
+ *
+ * Resolves when the calls have closed and their work is done; of those left
+ * after the grace, only what a kill can end is waited for. The caller caps the
+ * wait: a kill can fail. */
+export async function stopAllCliCalls(): Promise<void> {
+  beginAiQuit();
+  const calls = [...cliCalls];
+  const done = (of: ICliCall[]) =>
+    Promise.all(of.flatMap((c) => [c.closed, c.job?.settled]));
+  const kill = (c: ICliCall) => c.stop(new Error("aborted"), true);
+  for (const c of calls) {
+    if (c.stopped) kill(c);
+    c.quit();
+  }
+  let limit: ReturnType<typeof setTimeout>;
+  await Promise.race([
+    done(calls),
+    new Promise<void>((res) => (limit = setTimeout(res, QUIT_GRACE_MS))),
+  ]);
+  clearTimeout(limit!);
+  for (const c of calls) {
+    if (cliCalls.has(c) && !c.stopped) kill(c);
+    c.quit(true);
+  }
+  await done(calls.filter((c) => !c.stuck()));
+}
+
+/** Test-only: calls can start again, and none is left of an earlier test. */
+export function __resetCliQuit(): void {
+  __resetAiQuit();
+  cliCalls.clear();
+}
+
+/** The calls of these signals that were stopped, or left a worker behind, and
+ * are not over yet, as one; null when there is none. */
+export function cliCallsEnding(
+  signals: Iterable<AbortSignal>,
+): ICliStop | null {
+  const of = new Set(signals);
+  const left = [...cliCalls].flatMap((c) =>
+    c.signal && of.has(c.signal) && c.stopped ? [c.stopped] : [],
+  );
+  return left.length === 0
+    ? null
+    : {
+        confirmed: Promise.all(left.map((s) => s.confirmed)).then((all) =>
+          all.every(Boolean),
+        ),
+        over: Promise.all(left.map((s) => s.over)),
+      };
+}
+
+const unfinished = new WeakSet<Error>();
+/** The call behind this error left a worker running, or timed out, by our
+ * clock or by the CLI's own: another call in its place (a fallback, a new
+ * session) could be paid for twice. */
+export const mayStillRun = (err: unknown): boolean =>
+  (err instanceof Error && unfinished.has(err)) ||
+  classifyAiError(err).code === "timeout";
 
 export const defaultRun: Runner = (file, args, stdin, opts) =>
   new Promise((resolve, reject) => {
     // Already aborted at call time: do not spawn, reject immediately — common
     // when the follow-up chat UI is switched/unmounted in quick succession,
     // and we should not leave a child in flight whose result nobody observes.
-    if (opts?.signal?.aborted) {
+    if (opts?.signal?.aborted || aiQuitting()) {
       reject(new Error("aborted"));
+      return;
+    }
+    // One signal is one piece of work, and it is paid for one call at a time:
+    // whatever asks again by itself (a repair, a fallback) stops here.
+    if (opts?.signal && cliCallsEnding([opts.signal])) {
+      reject(new Error("an earlier call of this work may still run"));
       return;
     }
     const isWinBatch = isWindowsBatchFile(file);
@@ -251,12 +397,67 @@ export const defaultRun: Runner = (file, args, stdin, opts) =>
       ? spawn("cmd.exe", ["/c", file, ...args], {
           stdio: ["pipe", "pipe", "pipe"],
           env: cliSpawnEnv(file),
+          ...treeSpawnOptions(),
         })
       : spawn(file, args, {
           stdio: ["pipe", "pipe", "pipe"],
           env: cliSpawnEnv(file),
+          ...treeSpawnOptions(),
         });
-    activeChildren.add(child);
+    let isClosed = false;
+    let markClosed = () => {};
+    let markOver = () => {};
+    let quitAsked = () => {};
+    const quit = new Promise<void>((res) => (quitAsked = res));
+    let waitsForWorkers = true;
+    let killed = false;
+    let groupPoll: ReturnType<typeof setTimeout> | undefined;
+    const call: ICliCall = {
+      ...(opts?.signal ? { signal: opts.signal } : {}),
+      job: currentJob.getStore(),
+      stopped: null,
+      closed: new Promise((res) => (markClosed = res)),
+      stuck: () =>
+        !isClosed && (child.exitCode !== null || child.signalCode !== null),
+      over: new Promise((res) => (markOver = res)),
+      quit: (graceOver) => {
+        if (opts?.answerInFile && !killed && !graceOver) {
+          if (groupPoll) overWithGroup(); // from now on it asks more often
+          return;
+        }
+        isOver();
+        waitsForWorkers = false;
+        clearTimeout(groupPoll);
+        quitAsked();
+      },
+      stop: (why, isQuit) => {
+        if (!call.stopped || isQuit) killProcessTree(child);
+        if (call.stopped) return;
+        killed = true;
+        void waitUntilOver(STOP_CONFIRM_MS).then(() => reject(why));
+      },
+    };
+    /** Asked at a deadline: the poll's last look may be seconds old. */
+    const isOver = (): boolean => {
+      if (isClosed && cliCalls.has(call) && !leftWorkerBehind(child)) over();
+      return !cliCalls.has(call);
+    };
+    /** From now on the call is one that ought to be over. */
+    const waitUntilOver = (ms: number): Promise<boolean> => {
+      let limit: ReturnType<typeof setTimeout>;
+      const confirmed = Promise.race([
+        call.over.then(() => true),
+        new Promise<boolean>((res) => {
+          limit = setTimeout(() => res(isOver()), ms);
+        }),
+        // a quit waits for nothing that comes after the close
+        Promise.all([quit, call.closed]).then(() => false),
+      ]);
+      call.stopped = { confirmed, over: call.over };
+      void confirmed.then(() => clearTimeout(limit));
+      return confirmed;
+    };
+    cliCalls.add(call);
     // Accumulate Buffers and decode once at the end — a per-chunk
     // `+= d.toString()` decodes each half into U+FFFD garbage when a
     // multi-byte UTF-8 character (Chinese and friends) is split across a chunk
@@ -287,18 +488,42 @@ export const defaultRun: Runner = (file, args, stdin, opts) =>
       }
     };
     const timer = setTimeout(() => {
-      child.kill("SIGKILL");
-      reject(new BackendDiagnostic(`${file} timed out after ${TIMEOUT_MS}ms`));
+      call.stop(
+        new BackendDiagnostic(
+          `${file} timed out after ${TIMEOUT_MS}ms`,
+          "timeout",
+        ),
+      );
     }, TIMEOUT_MS);
-    const onAbort = () => {
-      clearTimeout(timer);
-      child.kill("SIGKILL");
-      activeChildren.delete(child);
-      reject(new Error("aborted"));
+    const onAbort = () => call.stop(new Error("aborted"));
+    opts?.signal?.addEventListener("abort", onAbort, { once: true });
+    const over = () => {
+      clearTimeout(groupPoll);
+      cliCalls.delete(call);
+      markOver();
     };
-    if (opts?.signal) {
-      opts.signal.addEventListener("abort", onAbort, { once: true });
-    }
+    const closed = () => {
+      clearTimeout(timer);
+      opts?.signal?.removeEventListener("abort", onAbort);
+      isClosed = true;
+      markClosed();
+    };
+    /** Over once the group is empty. Only ever asks: the group's number stays
+     * its own while a member is left, and means nothing afterwards. */
+    const overWithGroup = (waitMs = 50) => {
+      clearTimeout(groupPoll);
+      if (!leftWorkerBehind(child)) return over();
+      if (!waitsForWorkers) return;
+      groupPoll = setTimeout(
+        overWithGroup,
+        waitMs,
+        Math.min(waitMs * 2, aiQuitting() ? 100 : 2_000),
+      ).unref();
+    };
+    // Asked at the exit itself: `close` may come much later, and a group that
+    // was empty then has no number of its own any more.
+    let workerLeft = false;
+    child.on("exit", () => (workerLeft = leftWorkerBehind(child)));
     child.stdout.on("data", (d) => {
       const buf = Buffer.from(d);
       outChunks.push(buf);
@@ -306,29 +531,41 @@ export const defaultRun: Runner = (file, args, stdin, opts) =>
     });
     child.stderr.on("data", (d) => errChunks.push(Buffer.from(d)));
     child.on("error", (e) => {
-      clearTimeout(timer);
-      activeChildren.delete(child);
-      opts?.signal?.removeEventListener("abort", onAbort);
-      reject(e);
+      // a failed kill reports here too; only a child that never started is over
+      if (child.pid !== undefined) return;
+      closed();
+      over();
+      if (!call.stopped) reject(e); // whoever stopped it settles it
     });
-    child.on("close", (code) => {
-      clearTimeout(timer);
-      activeChildren.delete(child);
-      opts?.signal?.removeEventListener("abort", onAbort);
+    child.on("close", async (code) => {
+      closed();
+      if (workerLeft) overWithGroup();
+      else over();
+      if (call.stopped) return; // whoever stopped it settles it
       // 冲刷最后一个没有换行结尾的残行(JSONL 的收尾行常无 \n)。
       if (onLine && linePending.length) {
         emitLine(linePending);
         linePending = Buffer.alloc(0);
       }
-      if (code === 0) resolve(Buffer.concat(outChunks).toString("utf8"));
-      else
-        reject(
-          new CliExitError(
-            file,
-            code,
-            Buffer.concat(errChunks).toString("utf8"),
-          ),
-        );
+      const inFile = code === 0 && opts?.answerInFile === true;
+      const left =
+        cliCalls.has(call) &&
+        !(await waitUntilOver(inFile ? STOP_CONFIRM_MS : LEFTOVER_CONFIRM_MS));
+      if (code === 0 && !(inFile && left))
+        resolve(Buffer.concat(outChunks).toString("utf8"));
+      else {
+        const failed = inFile
+          ? new BackendDiagnostic(
+              `${file} ended, but a process it started may still be writing the answer`,
+            )
+          : new CliExitError(
+              file,
+              code,
+              Buffer.concat(errChunks).toString("utf8"),
+            );
+        if (left) unfinished.add(failed);
+        reject(failed);
+      }
     });
     child.stdin.end(stdin);
   });
@@ -348,9 +585,16 @@ async function requireCli(tool: LocalCliTool, lang: Language): Promise<string> {
   // it be treated as a direct agy binary, so node gets launched with --print
   // and immediately errors on the argument (agy flash review #5).
   if (tool === "node") {
-    throw new Error(translate(lang, "errors.ai.nodeNotFound"));
+    throw new AiError(
+      translate(lang, "errors.ai.nodeNotFound"),
+      "nodeNotFound",
+    );
   }
-  throw new Error(translate(lang, "errors.ai.cliNotFound", { tool }));
+  throw new AiError(
+    translate(lang, "errors.ai.cliNotFound", { tool }),
+    "cliNotFound",
+    { tool },
+  );
 }
 
 /**
@@ -388,56 +632,83 @@ export async function withVersionHint<T>(
   versionProbe: Promise<CliVersionProbe> | null,
   lang: Language = "zh",
 ): Promise<T> {
+  let failed: unknown;
   try {
     return await fn();
   } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    // A user-initiated cancel (the bare Error("aborted") rejected by
-    // defaultRun's AbortSignal handling) is rethrown as-is, with no version
-    // hint — continueCliChat takes the production-default auto-detect path
-    // (input.cmd not hand-entered), so versionProbe is non-null; without this
-    // short circuit, "aborted" would be rewritten into
-    // "aborted(detected <tool> version <v>, possible version mismatch)" and
-    // every downstream check that exact-matches err.message === "aborted" to
-    // tell "user cancelled" apart from "the call really failed" would break
-    // (which would defeat the whole point of making coach chat abortable, via
-    // our own error-wrapping layer). Fixed in coach-chat task-5 review.
-    if (msg === "aborted") throw e instanceof Error ? e : new Error(msg);
-    if (e instanceof BackendDiagnostic) throw e;
-    if (tool === "agy") {
-      const stderr = e instanceof CliExitError ? e.stderr : msg;
-      const payload = /AGY_ERROR:[ \t]*(\{[^\r\n]*\})/.exec(stderr)?.[1];
-      if (payload) {
-        let diagnostic;
-        try {
-          diagnostic = JSON.parse(payload);
-        } catch {
-          // Older or truncated diagnostics fall through to the original stderr.
-        }
-        if (
-          typeof diagnostic?.status === "string" &&
-          diagnostic.status.startsWith("DEADLINE")
-        )
-          throw new BackendDiagnostic(translate(lang, "errors.ai.agyTimeout"));
-        if (
-          typeof diagnostic?.short_error === "string" &&
-          diagnostic.short_error.trim()
-        )
-          throw new BackendDiagnostic(diagnostic.short_error);
-      }
-    }
-    if (!versionProbe) throw e instanceof Error ? e : new Error(msg);
-    const probe = await versionProbe;
-    const hint = probe.ok
-      ? translate(lang, "errors.ai.versionDetected", {
-          tool,
-          version: probe.version,
-        })
-      : translate(lang, "errors.ai.versionProbeFailed");
-    throw new Error(
-      translate(lang, "errors.ai.versionHint", { message: msg, hint }),
-    );
+    failed = e;
   }
+  try {
+    return await rethrowWithHint(failed, tool, versionProbe, lang);
+  } catch (e) {
+    if (mayStillRun(failed) && e instanceof Error) unfinished.add(e);
+    throw e;
+  }
+}
+
+/** Always throws: `e`, or what `withVersionHint` makes of it. */
+async function rethrowWithHint(
+  e: unknown,
+  tool: LocalCliTool,
+  versionProbe: Promise<CliVersionProbe> | null,
+  lang: Language,
+): Promise<never> {
+  const msg = e instanceof Error ? e.message : String(e);
+  // A user-initiated cancel (the bare Error("aborted") rejected by
+  // defaultRun's AbortSignal handling) is rethrown as-is, with no version
+  // hint — continueCliChat takes the production-default auto-detect path
+  // (input.cmd not hand-entered), so versionProbe is non-null; without this
+  // short circuit, "aborted" would be rewritten into
+  // "aborted(detected <tool> version <v>, possible version mismatch)" and
+  // every downstream check that exact-matches err.message === "aborted" to
+  // tell "user cancelled" apart from "the call really failed" would break
+  // (which would defeat the whole point of making coach chat abortable, via
+  // our own error-wrapping layer). Fixed in coach-chat task-5 review.
+  if (msg === "aborted") throw e instanceof Error ? e : new Error(msg);
+  if (e instanceof BackendDiagnostic) throw e;
+  if (tool === "agy") {
+    const stderr = e instanceof CliExitError ? e.stderr : msg;
+    const payload = /AGY_ERROR:[ \t]*(\{[^\r\n]*\})/.exec(stderr)?.[1];
+    if (payload) {
+      let diagnostic;
+      try {
+        diagnostic = JSON.parse(payload);
+      } catch {
+        // Older or truncated diagnostics fall through to the original stderr.
+      }
+      if (
+        typeof diagnostic?.status === "string" &&
+        diagnostic.status.startsWith("DEADLINE")
+      )
+        throw new BackendDiagnostic(
+          translate(lang, "errors.ai.agyTimeout"),
+          "timeout",
+        );
+      const code = AGY_STATUS.get(diagnostic?.status);
+      const said =
+        typeof diagnostic?.short_error === "string" &&
+        diagnostic.short_error.trim()
+          ? diagnostic.short_error
+          : code && diagnostic.status;
+      if (said) throw new BackendDiagnostic(said, code);
+    }
+  }
+  if (!versionProbe) throw e instanceof Error ? e : new Error(msg);
+  const probe = await versionProbe;
+  const hint = probe.ok
+    ? translate(lang, "errors.ai.versionDetected", {
+        tool,
+        version: probe.version,
+      })
+    : translate(lang, "errors.ai.versionProbeFailed");
+  const { code, params } = classifyAiError(e);
+  // `--version` output without a version number is kept as its first line
+  const version = probe.ok && /^\d+(?:\.\d+)+/.exec(probe.version)?.[0];
+  throw new AiError(
+    translate(lang, "errors.ai.versionHint", { message: msg, hint }),
+    code,
+    version ? { ...params, version } : params,
+  );
 }
 
 // Local CLI backends have no separate system channel: the system text is
@@ -450,18 +721,39 @@ const joinPrompt = (params: {
     .filter((s): s is string => !!s)
     .join("\n");
 
+/** Is this output, none of whose lines is a stream-json record, one cut off
+ * (`{"typ`)? A record is one line that opens `{"`, so it is looked for where
+ * a cut leaves it, on the last line or as all there is; an answer that is
+ * itself JSON, over several lines, is whole. */
+function isCutRecord(out: string): boolean {
+  const lines = out.split("\n").filter((l) => l.trim());
+  const last = lines.at(-1) ?? "";
+  if (
+    ![lines[0] ?? "", last].some((l) => /^\s*\{\s*"/.test(l)) &&
+    last.trim() !== "{"
+  )
+    return false;
+  try {
+    JSON.parse(out);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
 /**
  * claude CLI 后端 —— 真流式(假流式修复,2026-08-21,本机 smoke 实证事件
  * 形状与时序):`claude -p --verbose --output-format stream-json
  * --include-partial-messages`,prompt 走 stdin,stdout 是 JSONL 事件流,
  * `content_block_delta`/`text_delta` 逐 token 到达 —— 经 Runner 的
- * onStdoutLine 逐行解析、实时 yield delta,analysis.ts 现成的
- * delta→renderer 预览管线(API 后端在用的那条)直接受益,渲染层零改动。
+ * onStdoutLine 逐行解析、实时 yield `preview`(只说明它还在写,不是答案)。
  * (stream-json 在 -p 下强制要求 --verbose,CLI 自身的约束。)
  *
- * 权威终文 = 收尾 `result` 事件的 `result` 字段:正常情况下等于 delta 拼接;
- * 若 delta 拼接是 result 的前缀(理论上多 message 场景)补发差尾,空拼接则
- * 整段补发 —— 消费方 `raw += delta` 的语义保持「拼起来就是完整回复」。
+ * 答案 = 最后一条顶层 `result` 记录的 `result` 字段,进程正常结束后整段
+ * yield 一次 `delta`。增量文字可能是正文之前的话,不能拼成答案;下属的
+ * result(`parent_tool_use_id` 非空)不算;它之后又来一条没印完的记录,就
+ * 不知道它是不是最终的,也不算。有 stream-json 却没有这样一条、或它说
+ * is_error,都是失败(第 5 单第 10 轮复审 #3)。
  *
  * 兜底两层(老版本/异构 CLI,与既有 Runner 测试桩兼容):
  *  1. 调用失败且**一行 stream-json 都没解析出来**(多半是老 CLI 不认新
@@ -469,8 +761,9 @@ const joinPrompt = (params: {
  *     用户主动 abort 不回退,原样抛。
  *  2. 调用成功但没解析出任何事件(测试桩直接 resolve 纯文本 / 异构输出)
  *     → 把 resolve 的 stdout 当整段回复 yield。
+ * 只有一条没印完的记录(`{"typ`,`isCutRecord`)不是这两种:算失败,不重试。
  *
- * `parent_tool_use_id` 非空的 delta 丢弃 —— 那是子代理/工具产出,不是给
+ * `parent_tool_use_id` 非空的记录一律丢弃 —— 那是子代理/工具产出,不是给
  * 用户的回复文本(-p 问答本不该出现,防御性守卫)。
  */
 export function claudeCliClientFactory(opts?: {
@@ -520,6 +813,7 @@ export function claudeCliClientFactory(opts?: {
         n?.();
       };
       let sawStreamJson = false;
+      const otherLines: string[] = [];
       // 对象属性而非裸 let:赋值只发生在 onStdoutLine 闭包里,TS 的控制流
       // 分析对裸 let 会按初值把它钉成 null(下方判空直接收窄成 never)。
       const parsed = { finalResult: null as string | null, isError: false };
@@ -528,17 +822,24 @@ export function claudeCliClientFactory(opts?: {
         try {
           obj = JSON.parse(line) as Record<string, unknown>;
         } catch {
+          // A record cut off: it may be the one that replaces the result so
+          // far, so that is no longer known to be the answer.
+          if (line.trimStart().startsWith("{")) parsed.finalResult = null;
+          if (/^\s*\{\s*"type"/.test(line)) sawStreamJson = true;
+          otherLines.push(line);
           return; // 非 JSON 行(异构输出)整体走兜底 2
         }
         if (typeof obj !== "object" || obj === null) return;
         sawStreamJson = true;
-        if (obj.type === "result" && typeof obj.result === "string") {
-          parsed.finalResult = obj.result;
+        // a subordinate's, whatever it is: not the answer, nor part of it
+        if (obj.parent_tool_use_id != null) return;
+        if (obj.type === "result") {
+          parsed.finalResult =
+            typeof obj.result === "string" ? obj.result : null;
           parsed.isError = obj.is_error === true;
           return;
         }
-        if (obj.type !== "stream_event" || obj.parent_tool_use_id != null)
-          return;
+        if (obj.type !== "stream_event") return;
         const event = obj.event as
           | { type?: string; delta?: { type?: string; text?: string } }
           | undefined;
@@ -550,6 +851,21 @@ export function claudeCliClientFactory(opts?: {
           queue.push(event.delta.text);
           wake();
         }
+      };
+
+      /** What the CLI itself says went wrong; null when it says nothing. */
+      const saidError = (): BackendDiagnostic | null => {
+        const reason = parsed.isError && parsed.finalResult?.trim();
+        if (!reason) return null;
+        const needsLogin =
+          /failed to authenticate|authentication failed|login (?:expired|reached its time limit)/i.test(
+            reason,
+          );
+        return new BackendDiagnostic(
+          needsLogin && !reason.includes("claude auth login")
+            ? translate(lang, "errors.ai.claudeLogin", { reason })
+            : reason,
+        );
       };
 
       let done = false;
@@ -578,19 +894,7 @@ export function claudeCliClientFactory(opts?: {
               (error instanceof Error && error.message === "aborted")
             )
               throw error;
-            if (parsed.isError && parsed.finalResult?.trim()) {
-              const reason = parsed.finalResult.trim();
-              const needsLogin =
-                /failed to authenticate|authentication failed|login (?:expired|reached its time limit)/i.test(
-                  reason,
-                );
-              throw new BackendDiagnostic(
-                needsLogin && !reason.includes("claude auth login")
-                  ? translate(lang, "errors.ai.claudeLogin", { reason })
-                  : reason,
-              );
-            }
-            throw error;
+            throw saidError() ?? error;
           }),
         "claude",
         versionProbe,
@@ -609,31 +913,21 @@ export function claudeCliClientFactory(opts?: {
         },
       );
 
-      let acc = "";
       for (;;) {
-        while (queue.length) {
-          const d = queue.shift()!;
-          acc += d;
-          yield { delta: d };
-        }
+        while (queue.length) yield { preview: queue.shift()! };
         if (done) break;
         await new Promise<void>((res) => {
           notify = res;
         });
-      }
-      // done 置位与最后几行的解析同属 close 处理的同步序列,理论上上面的
-      // 循环已排空;再排一次是防御(队列语义上 done 后不该再进新项)。
-      while (queue.length) {
-        const d = queue.shift()!;
-        acc += d;
-        yield { delta: d };
       }
 
       if (runErr) {
         const msg = runErr instanceof Error ? runErr.message : String(runErr);
         if (
           runErr instanceof BackendDiagnostic ||
+          mayStillRun(runErr) ||
           sawStreamJson ||
+          isCutRecord(otherLines.join("\n")) ||
           msg === "aborted" ||
           msg.startsWith("aborted(")
         )
@@ -649,13 +943,16 @@ export function claudeCliClientFactory(opts?: {
         if (params.sessionIdHint) yield { sessionId: params.sessionIdHint };
         return;
       }
-      const fin = parsed.finalResult;
-      if (fin !== null && fin !== acc) {
-        if (acc === "") yield { delta: fin };
-        else if (fin.startsWith(acc)) yield { delta: fin.slice(acc.length) };
-        // 其余错位(理论上不该发生):已流出的 delta 无法收回,保持 acc。
-      } else if (!sawStreamJson && acc === "" && stdout) {
-        yield { delta: stdout }; // 兜底 2
+      if (!sawStreamJson && !isCutRecord(stdout)) {
+        if (stdout) yield { delta: stdout }; // 兜底 2
+      } else {
+        const answer = parsed.finalResult;
+        if (answer === null || parsed.isError)
+          throw (
+            saidError() ??
+            new BackendDiagnostic("claude ended without a complete result")
+          );
+        if (answer) yield { delta: answer };
       }
       if (params.sessionIdHint) yield { sessionId: params.sessionIdHint };
     },
@@ -702,11 +999,7 @@ export function codexClientFactory(opts?: {
         opts?.cmd,
         lang,
       );
-      ensureSpillDirSwept(CODEX_OUT_SPILL_DIR);
-      const outFile = join(
-        CODEX_OUT_SPILL_DIR,
-        `gladlog-codex-${process.pid}-${++codexTmpSeq}.txt`,
-      );
+      const outFile = codexOutFile();
       const sessionArgs = params.captureSession ? ["--json"] : ["--ephemeral"];
       let stdout: string;
       try {
@@ -731,7 +1024,7 @@ export function codexClientFactory(opts?: {
               joinPrompt(params),
               // Final review F1: as in claudeCliClientFactory, forward the
               // seeding-phase signal.
-              { signal: params.signal, lang },
+              { signal: params.signal, lang, answerInFile: true },
             ),
           "codex",
           versionProbe,
@@ -762,6 +1055,18 @@ export function codexClientFactory(opts?: {
       }
     },
   };
+}
+
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** `id` when it has the shape of `backend`'s session ids, else null. It comes
+ * from a CLI's output and later goes back on a command line. claude, codex and
+ * agy use UUIDs; cbc's format is not documented, so for it any short token
+ * that cannot be read as an option. */
+function cliSessionId(backend: CliChatBackend, id: unknown): string | null {
+  const shape = backend === "codebuddy" ? /^[a-z0-9][\w-]{0,63}$/i : UUID_RE;
+  return typeof id === "string" && shape.test(id) ? id : null;
 }
 
 /**
@@ -797,9 +1102,7 @@ export function parseCodebuddyJsonEnvelope(stdout: string): {
         // (block.type is "output_text" in cbc 2.x, but we match on any
         //  block carrying a string `text` to be version-tolerant).
         if (e.type === "message" && e.role === "assistant") {
-          if (typeof e.sessionId === "string" && e.sessionId) {
-            sessionId = e.sessionId;
-          }
+          sessionId = cliSessionId("codebuddy", e.sessionId) ?? sessionId;
           if (Array.isArray(e.content)) {
             for (const block of e.content) {
               if (
@@ -817,9 +1120,7 @@ export function parseCodebuddyJsonEnvelope(stdout: string): {
           response = e.result;
         }
         // sessionId might appear on non-assistant events too
-        if (!sessionId && typeof e.sessionId === "string" && e.sessionId) {
-          sessionId = e.sessionId;
-        }
+        sessionId ??= cliSessionId("codebuddy", e.sessionId);
       }
       if (response) return { sessionId, response };
       return null;
@@ -852,10 +1153,7 @@ export function parseCodebuddyJsonEnvelope(stdout: string): {
         "thread_id",
         "id",
       ]) {
-        if (typeof obj[key] === "string" && obj[key]) {
-          sessionId = obj[key] as string;
-          break;
-        }
+        sessionId ??= cliSessionId("codebuddy", obj[key]);
       }
       return { sessionId, response };
     }
@@ -1019,14 +1317,12 @@ export function stripAgyHeader(s: string): string {
  * line and take the first `session_id` or `thread_id` value shaped like a
  * UUID; returns null if nothing parses out of the whole stream. */
 function parseCodexSessionId(stdoutJsonl: string): string | null {
-  const UUID_RE =
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   for (const line of stdoutJsonl.split("\n")) {
     try {
       const obj = JSON.parse(line) as Record<string, unknown>;
       for (const key of ["session_id", "thread_id"]) {
-        const v = obj[key];
-        if (typeof v === "string" && UUID_RE.test(v)) return v;
+        const id = cliSessionId("codex", obj[key]);
+        if (id) return id;
       }
     } catch {
       /* skip non-json lines */
@@ -1048,8 +1344,7 @@ function parseAgyJsonEnvelope(stdout: string): {
     const obj = JSON.parse(stdout.trim()) as Record<string, unknown>;
     if (typeof obj.response !== "string") return null;
     return {
-      conversationId:
-        typeof obj.conversation_id === "string" ? obj.conversation_id : null,
+      conversationId: cliSessionId("agy", obj.conversation_id),
       status: typeof obj.status === "string" ? obj.status : null,
       response: obj.response,
     };
@@ -1095,8 +1390,10 @@ function assertWinPromptFits(
 ): void {
   const limit = winPromptLimit(platform, file);
   if (limit !== null && prompt.length > limit) {
-    throw new Error(
+    throw new AiError(
       translate(lang, "errors.ai.agyPromptTooLong", { length: prompt.length }),
+      "promptTooLong",
+      { length: prompt.length },
     );
   }
 }
@@ -1228,8 +1525,9 @@ export function agyClientFactory(opts?: {
           const env = parseAgyJsonEnvelope(out);
           if (env) {
             if (env.status && env.status !== "SUCCESS") {
-              throw new Error(
+              throw new AiError(
                 translate(lang, "errors.ai.agyStatus", { status: env.status }),
+                AGY_STATUS.get(env.status),
               );
             }
             yield { delta: env.response };
@@ -1286,6 +1584,10 @@ export async function continueCliChat(input: {
   const run = input.run ?? defaultRun;
   const lang = input.lang ?? "zh";
   const opts = { signal: input.signal, lang };
+  // Older caches kept whatever the CLI printed. The caller starts a new
+  // session when a resume fails.
+  if (!cliSessionId(input.backend, input.sessionId))
+    throw new Error("stored session id is malformed");
   if (input.backend === "claudeCli") {
     const { cmd, versionProbe } = await resolveCliWithVersionProbe(
       "claude",
@@ -1409,11 +1711,7 @@ export async function continueCliChat(input: {
     input.cmd,
     lang,
   );
-  ensureSpillDirSwept(CODEX_OUT_SPILL_DIR);
-  const outFile = join(
-    CODEX_OUT_SPILL_DIR,
-    `gladlog-codex-chat-${process.pid}-${++codexTmpSeq}.txt`,
-  );
+  const outFile = codexOutFile();
   try {
     const stdout = await withVersionHint(
       () =>
@@ -1436,7 +1734,7 @@ export async function continueCliChat(input: {
             outFile,
           ],
           input.question,
-          opts,
+          { ...opts, answerInFile: true },
         ),
       "codex",
       versionProbe,

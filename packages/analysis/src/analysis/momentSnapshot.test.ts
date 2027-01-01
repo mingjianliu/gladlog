@@ -316,6 +316,26 @@ describe("aurasActiveAt", () => {
 });
 
 describe("buildCastFlowLines", () => {
+  it("T674 excludes the Overgrowth copy from cast flow", () => {
+    const d = mkUnit("d", "Druid-Area52", true, CombatUnitSpec.Druid_Restoration, {
+      spellCastEvents: [
+        { ...castEvent(28_172, "155777", "Rejuvenation (Germination)"), srcUnitId: "d" },
+        { ...castEvent(28_176, "33891", "Incarnation: Tree of Life"), srcUnitId: "d" },
+      ],
+      auraEvents: [
+        {
+          spellId: "1301989",
+          srcUnitId: "d",
+          destUnitId: "d",
+          logLine: { event: LogEvent.SPELL_AURA_REMOVED, timestamp: 28_173 },
+        },
+      ],
+    });
+    const combat = { startTime: 0, endTime: 100_000, units: { d } };
+    expect(buildCastFlowLines(combat, 28, 29)).toEqual([
+      "0:28 Druid(Restoration Druid) → Incarnation: Tree of Life",
+    ]);
+  });
   it("升序、上限 90、超限有 (+N more) 尾标", () => {
     const a = mkUnit("a", "Alpha-Area52", true, CombatUnitSpec.Warrior_Arms, {
       spellCastEvents: [

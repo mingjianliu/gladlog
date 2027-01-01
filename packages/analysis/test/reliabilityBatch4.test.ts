@@ -7,7 +7,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 import { ensureAnalysisData } from "../src/data/ensure";
 import roster from "../src/data/healerSaveCdGenerated.json";
-import { spellRangeForCaster, spellReachToAccuse } from "../src/utils/spellRange";
+import { spellRangeForCaster, spellReachToAccuse, ZONE_EXTERNAL_RADIUS_YD } from "../src/utils/spellRange";
 
 beforeAll(async () => {
   await ensureAnalysisData();
@@ -43,9 +43,8 @@ import {
   externalOutOfReachSpans,
   externalReachYd,
   externalUnusedEvents,
-  ZONE_EXTERNAL_RADIUS_YD,
 } from "../src/analysis/candidates/death";
-import { RANGE_HITBOX_SLACK_YD } from "../src/utils/spellRange";
+import { externalReachYards } from "../src/utils/deathOutcomeAnalysis";
 
 describe("external-unused needs the external to reach the victim (round 3 W1f, 4446)", () => {
   const base = {
@@ -87,8 +86,9 @@ describe("external-unused needs the external to reach the victim (round 3 W1f, 4
     // no positions: no reach claim, as before
     expect(externalOutOfReachSpans(91, 10, () => null)).toEqual([]);
   });
-  it("externalReachYd: a zone external's radius, a targeted one's cast reach, each with the hitbox slack", () => {
-    expect(externalReachYd(null, "196718")).toBe(8 + RANGE_HITBOX_SLACK_YD);
+  it("externalReachYd: a zone external's radius, a targeted one's cast reach, only targeted casts get hitbox slack", () => {
+    expect(externalReachYd(null, "196718")).toBe(8);
+    expect(externalReachYards("196718")).toBe(8);
   });
   // fact3 D12 (20e0f243 5:57): Guardian Spirit "free to cast 2.2 s" while
   // the priest could not pay for it, then pressed it into a refusal

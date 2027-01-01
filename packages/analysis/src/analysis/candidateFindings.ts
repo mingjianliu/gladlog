@@ -84,7 +84,7 @@ import {
   ownerCastCancels,
 } from "../utils/castCancels";
 import { isControlCast } from "../utils/castMissRows";
-import { pressIdsMatch } from "../utils/castPress";
+import { noPressForUnit, pressIdsMatch } from "../utils/castPress";
 import { AURA_BEFORE_CAST_ROW_MAX_MS } from "../utils/castRowLag";
 import { STOPPED_JUST_BEFORE_S } from "../utils/castStopEvidence";
 import {
@@ -196,11 +196,17 @@ import {
 import { foldSamePressRows } from "../utils/pressRow";
 import { isNoPlayerPressRow } from "../utils/pressRow";
 import { MEDALLION_SPELL_ID } from "../utils/pvpTrinketUses";
+import { recordProductionFailure } from "../utils/productionDiagnostics";
 import {
   type CastFailedEvent,
   castFailedInWindow,
   type RawStreams,
 } from "../utils/rawStreams";
+import {
+  provenNotPressed,
+  refusedPressesVisible,
+  type RefusedPressVisibility,
+} from "../utils/refusedPressVisibility";
 import { toRenderSecond } from "../utils/renderGrid";
 import { affordableWithin, unaffordableIntervals } from "../utils/resourceAt";
 import {
@@ -576,7 +582,17 @@ export function cdWasteEvents(
         )
       : undefined;
     const sharedPart = cdWasteSpellPart(group.map((m) => m.spellName));
+    const notPressed =
+      attempts !== undefined &&
+      provenNotPressed(
+        attempts.rawStreams,
+        healer.id,
+        group,
+        0,
+        attempts.untilS,
+      );
     out.push({
+      ...(notPressed ? { provenNotPressed: true as const } : {}),
       id: `cd-waste:${healer.id}:${cd.spellId}`,
       type: "cd-waste",
       t: 0, // whole-round observation, not time-specific
@@ -660,6 +676,7 @@ function majorWallsOnFor(
         defensiveState,
       );
     } catch {
+      recordProductionFailure("candidateFindings.majorWalls");
       return [];
     }
   };
@@ -800,6 +817,7 @@ function candidatesOf(
       ),
     );
   } catch {
+    recordProductionFailure("candidateFindings.deathSetups");
     /* no analysis throw may take down the rest of the menu */
   }
 
@@ -819,6 +837,7 @@ function candidatesOf(
       });
       ownerCds = ownerCdsWithBaseline.filter((cd) => !cd.baselineOnly);
     } catch {
+      recordProductionFailure("candidateFindings.ownerCooldowns");
       ownerCds = [];
     }
     out.push(
@@ -868,6 +887,7 @@ function candidatesOf(
     try {
       out.push(...dpsOwnerEvents(combat, owner, units, defensiveState));
     } catch {
+      recordProductionFailure("candidateFindings.dpsOwner");
       /* no analysis throw may take down the rest of the menu */
     }
   }
@@ -895,6 +915,7 @@ function candidatesOf(
         ),
       );
     } catch {
+      recordProductionFailure("candidateFindings.teamPlay");
       /* no analysis throw may take down the rest of the menu */
     }
   }
@@ -1432,6 +1453,7 @@ function rootReachFor(combat: any): IRootInstance[] {
       all,
     );
   } catch {
+    recordProductionFailure("candidateFindings.rootReach");
     return [];
   }
 }
@@ -1448,6 +1470,7 @@ export function missedCleanseEvents(
     | "postCcDamage"
     | "postCcAbsorbed"
     | "cleanseWasOnCD"
+    | "spentOrdinary"
     | "dispellersLockedOut"
     | "dispellersBlockedS"
     | "losReachable"
@@ -1884,11 +1907,13 @@ export function dispellerPressedFact(
   const successRows = ((f.spellCastEvents ?? []) as any[]).filter(
     (c) => c.logLine?.event === LogEvent.SPELL_CAST_SUCCESS,
   );
+  const noPress = noPressForUnit(f, successRows, Infinity, isNoPlayerPressRow);
   const presses = successRows
     // a passive proc logged as a cast is not a press (codex 40-FT-83:
     // Reclamation read as something the paladin pressed), nor a copy of
     // another press (pipeline T12: 1d26a991 Twin Flame beside Disintegrate)
-    .filter((c) => !isNoPlayerPressRow(c, successRows))
+    // …nor an Overgrowth bundle's Rejuvenation row (T674, ruling R204)
+    .filter((c) => !noPress(c))
     .map((c) => ({
       t: (c.logLine.timestamp - matchStartMs) / 1000,
       name: getEnglishSpellName(String(c.spellId), c.spellName),
@@ -2280,14 +2305,24 @@ export function kickEatenEvents(
    * owner is not the player who recorded the log (no SPELL_CAST_FAILED). */
   cancels?: OwnerCastCancels | null,
 ): CandidateEvent[] {
+  // hand-built fixtures pass no `intent`: they keep the visible reading
+  const refusals = intent
+    ? refusedPressesVisible(intent.rawStreams, owner.id)
+    : "yes";
   const withPresses = instances
     .map((k) => ({
+      id: `kick-eaten:${owner.id}:${Math.round(k.atSeconds)}`,
+      t: k.atSeconds,
       k,
       rejected: rejectedPressesAfterKick(k, owner.id, intent),
       pressed: allRejectedPressesAfterKick(k, owner.id, intent),
       p: pressure?.(k),
     }))
     .filter(({ p }) => !p || !kickIsHarmless(p));
+  // before the ranking and the cap: which kicks they keep depends on whether
+  // the refused presses can be read, and an id must not (review 2026-12-31:
+  // 51.1 took the id of the 50.8 that the cap had dropped)
+  suffixCollidingIds(withPresses);
   // Ruling A34 (2026-09-30, triage F-K12a): inside a coachability tier the
   // kicks are ordered by what was at stake (`kickPressureTier`: death, then
   // crisis HP, then a burst running, then only a burst ready), then by time —
@@ -2336,8 +2371,8 @@ export function kickEatenEvents(
         // Shared rank (ccTrinketAnalysis.ts) — never a second severity table
         // here: the cap decides which kicks the model ever sees, so the
         // ordering and the field it reads must not be able to drift apart.
-        postKickSeverityRank(a.k, a.rejected.length) -
-          postKickSeverityRank(b.k, b.rejected.length) ||
+        postKickSeverityRank(a.k, a.rejected.length, refusals) -
+          postKickSeverityRank(b.k, b.rejected.length, refusals) ||
         tierOf(a.p) - tierOf(b.p) ||
         a.k.atSeconds - b.k.atSeconds,
     )
@@ -2351,14 +2386,21 @@ export function kickEatenEvents(
       }
       return capped++ < roomFor(KICK_EATEN_CAP);
     })
-    .map(({ k, pressed, p }) => ({
+    .map(({ id, k, pressed, p }) => ({
+      id,
       k,
       p,
-      followUp: postKickObservation(k, pressed, intent?.ownerCasts, instances),
+      followUp: postKickObservation(
+        k,
+        pressed,
+        intent?.ownerCasts,
+        instances,
+        refusals,
+      ),
     }))
-    .map(({ k, p, followUp }) => withEnemyHands(k, reach?.(k), {
+    .map(({ id, k, p, followUp }) => withEnemyHands(k, reach?.(k), {
       postKickTiming: followUp.hasTiming,
-      id: `kick-eaten:${owner.id}:${Math.round(k.atSeconds)}`,
+      id,
       type: "kick-eaten",
       // both sides calm: the kick is listed for these alone (`kickIsHarmless`)
       ...(p?.burstReady.length
@@ -2559,7 +2601,7 @@ export function kickEatenEvents(
         ...sameKickerFact(k.sourceName, k.sourceLabel ?? k.sourceName),
       },
     }));
-  return suffixCollidingIds(rows);
+  return rows;
 }
 
 /**
@@ -2570,6 +2612,8 @@ export function kickEatenEvents(
  * comment on either to one of them (605 capture: 2 prompts). The earlier
  * kick keeps the id it always had; each later one in the same second gets
  * `#2`, `#3`, … — every id that never collided is byte-for-byte unchanged.
+ * Among every kick that could be listed, before the cap picks: a dropped
+ * kick keeps its id to itself.
  */
 export function suffixCollidingIds<T extends { id: string; t: number }>(
   rows: T[],
@@ -3227,6 +3271,8 @@ export function rejectedPressesAfterKick(
  *    e9ea8a0c @363 — a first cast that early is an unknown- or multi-school
  *    spell, not a wait). The gate `checkKickWaitedOutConsistency` pins the
  *    second half on the rendered text.
+ *  - a log that cannot show the owner's refused presses (`refusals`) → neither
+ *    "waited out" nor "no cast" (gate `checkKickClaimNeedsRefusedPresses`).
  * Spell names are English (`getEnglishSpellName`) and joined by
  * `joinSpellCounts`, never with ", " (`checkFactsBlockIntegrity`); the
  * localized reject reasons stay out of the line (`checkCjkLeak`).
@@ -3298,6 +3344,8 @@ function postKickObservation(
     kickSpellId?: string;
     kickSpellName: string;
   }>,
+  /** whether this log can show the owner's refused presses; absent ⇒ "yes" */
+  refusals?: RefusedPressVisibility,
 ): { text: string; hasTiming: boolean } {
   const pressed = (list: CastFailedEvent[]) =>
     `pressed ${list.length}x but rejected (${joinPressesWithOffsets(list, k.atSeconds)})`;
@@ -3527,6 +3575,7 @@ function postKickObservation(
       triedInLockout,
       // a kicked bar is a press too: "no successful cast", never "no cast"
       otherShown.length > 0 || kickedAgain.length > 0,
+      refusals,
     ) +
     refusedForAnotherReasonText(otherShown, k.atSeconds) +
     kickedAgainStr +
@@ -3594,6 +3643,9 @@ function postKickCore(
   /** a press refused for another logged reason follows in its own clause:
    * the player did press, so the idle form says "no successful cast" */
   otherReasonFollows = false,
+  /** not "yes": an empty `rejected` says nothing about presses (someone else
+   * recorded the log), so the line speaks of successful casts only */
+  refusals: RefusedPressVisibility = "yes",
 ): string {
   const lockEndMs = textLockEndMs(k);
   const inLockout = rejected.filter(
@@ -3623,7 +3675,7 @@ function postKickCore(
             ? `; ${pressed(inLockout)} inside the lockout`
             : ""
         }${afterLockout.length > 0 ? `; after the lockout ${pressed(afterLockout)}` : ""}`
-      : otherReasonFollows
+      : otherReasonFollows || refusals !== "yes"
         ? `no successful cast ${span}`
         : `no cast ${span}`;
   }
@@ -3670,7 +3722,8 @@ function postKickCore(
     k.firstActionDelayS < k.lockoutDurationSeconds
   )
     return `first cast ${first}s later`;
-  if (triedInLockout) return `first successful cast ${first}s later`;
+  if (triedInLockout || refusals !== "yes")
+    return `first successful cast ${first}s later`;
   return `waited out the lockout (first cast ${first}s later)`;
 }
 
@@ -4431,6 +4484,24 @@ export function natureSwiftnessSpentOnCyclone(
   return !end.takenBy && !end.takeUnclear && !end.holderDied;
 }
 
+/** Payment callback passed to cdHoardedEvents. Inputs are seconds into the round. */
+export function hoardedManaGate(
+  owner: ICombatUnit,
+  combat: { startTime: number; endTime: number },
+  rawStreams: RawStreams | undefined,
+) {
+  return (spellId: string, fromS: number, toS: number) =>
+    affordableWithin(
+      owner,
+      spellId,
+      combat.startTime + fromS * 1000,
+      combat.startTime + toS * 1000,
+      { rawStreams, matchStartMs: combat.startTime },
+      combat,
+      "accusation",
+    );
+}
+
 /** Team-play event integration: missed cleanse / missed purge (whole-team
  * scope) plus the owner being CC'd / interrupted. */
 function teamPlayEvents(
@@ -4492,6 +4563,7 @@ function teamPlayEvents(
         computeOffensiveWindows(enemies, friends, combat, defensiveState),
       );
     } catch {
+      recordProductionFailure("candidateFindings.purgeKillWindow");
       /* kill-window annotation failed → duringKillWindow absent; the priority
          filter still applies */
     }
@@ -4563,6 +4635,7 @@ function teamPlayEvents(
       );
     }
   } catch {
+    recordProductionFailure("candidateFindings.dispelSummary");
     /* dispel summary not computable → both types absent */
   }
 
@@ -4610,6 +4683,7 @@ function teamPlayEvents(
       );
       out.push(...kickPriorityTeamEvents(points, owner, probes));
     } catch {
+      recordProductionFailure("candidateFindings.kickPriority");
       /* kick-priority not computable → types absent */
     }
   }
@@ -4634,6 +4708,7 @@ function teamPlayEvents(
         }),
       );
     } catch {
+      recordProductionFailure("candidateFindings.backlashDispel");
       /* backlash-dispel not computable → types absent */
     }
   }
@@ -4692,6 +4767,7 @@ function teamPlayEvents(
               );
             }
           } catch {
+            recordProductionFailure("candidateFindings.syncCooldowns");
             /* this friend's CD ledger not computable → their CDs absent */
           }
         }
@@ -4744,6 +4820,18 @@ function teamPlayEvents(
                           tS: f.tSeconds,
                           why: refusalReasonWords(f.reason, f.obscuredBy),
                         })),
+                    ownerProvenNotPressed: (
+                      spells: readonly { spellId: string; spellName: string }[],
+                      fromS: number,
+                      toS: number,
+                    ) =>
+                      provenNotPressed(
+                        rawStreams,
+                        owner.id,
+                        spells,
+                        fromS,
+                        toS,
+                      ),
                   }
                 : {}),
               playableEndS: (() => {
@@ -4763,6 +4851,7 @@ function teamPlayEvents(
         }
       }
     } catch {
+      recordProductionFailure("candidateFindings.syncWindow");
       /* sync-lens analysis not computable → type absent */
     }
   }
@@ -4923,6 +5012,7 @@ function teamPlayEvents(
                   withBaselineOnly: true,
                 });
               } catch {
+                recordProductionFailure("candidateFindings.baselineCooldowns");
                 cds = [];
               }
             return {
@@ -4989,15 +5079,7 @@ function teamPlayEvents(
           }),
           // F-H6: the shared affordability predicate, with the timeline's
           // raw mana fallback
-          (spellId: string, fromS: number, toS: number) =>
-            affordableWithin(
-              owner,
-              spellId,
-              combat.startTime + fromS * 1000,
-              combat.startTime + toS * 1000,
-              { rawStreams, matchStartMs: combat.startTime },
-              combat,
-            ),
+          hoardedManaGate(owner, combat, rawStreams),
           // F-MC1: owner ↔ crisis unit within the positional wall's reach at
           // the crisis second; a missing sample is "no" (fails closed)
           (spellId: string, crisisUnitId: string, tSec: number) => {
@@ -5053,6 +5135,7 @@ function teamPlayEvents(
         ),
       );
     } catch {
+      recordProductionFailure("candidateFindings.hoarded");
       /* cd-hoarded not computable → type absent */
     }
   }
@@ -5198,6 +5281,7 @@ function teamPlayEvents(
         }),
       );
     } catch {
+      recordProductionFailure("candidateFindings.cycloneWindow");
       /* md-cyclone-window not computable → type absent */
     }
   }
@@ -5356,6 +5440,7 @@ function teamPlayEvents(
                 to: (b.to - combat.startTime) / 1000,
               }));
           } catch {
+            recordProductionFailure("candidateFindings.blockedIntervals");
             blocked = [];
           }
           ownerBlockedCache.set(key, blocked);
@@ -5419,6 +5504,7 @@ function teamPlayEvents(
       );
     }
   } catch {
+    recordProductionFailure("candidateFindings.ownerControl");
     /* owner CC summary not computable → all three types (kick-eaten /
        position-mistake / cc-avoidable) absent */
   }
@@ -5440,6 +5526,7 @@ function teamPlayEvents(
         ),
       );
     } catch {
+      recordProductionFailure("candidateFindings.healingGap");
       /* healing-gap analysis not computable → type absent */
     }
   }
@@ -5472,6 +5559,7 @@ function teamPlayEvents(
         ),
       );
     } catch {
+      recordProductionFailure("candidateFindings.healerCrisis");
       /* decision points not computable → type absent */
     }
   } else {
@@ -5501,6 +5589,7 @@ function teamPlayEvents(
         ),
       );
     } catch {
+      recordProductionFailure("candidateFindings.dpsCrisis");
       /* decision points not computable → type absent */
     }
   }
@@ -5569,6 +5658,7 @@ function teamPlayEvents(
         ),
       );
     } catch {
+      recordProductionFailure("candidateFindings.slowDefensive");
       /* slow-defensive-response not computable → type absent */
     }
   }
@@ -5663,6 +5753,7 @@ export function externalUnusedInputOf(p: {
           durationSeconds: (iv.to - iv.from) / 1000,
         }));
       } catch {
+        recordProductionFailure("candidateFindings.externalBlocks");
         return p.ownerCcInstances();
       }
     })(),
@@ -5701,6 +5792,7 @@ export function externalUnusedInputOf(p: {
         start + deathT * 1000,
         rawStreams?.available ? { rawStreams, matchStartMs: start } : undefined,
         combat,
+        "accusation",
       ).map((iv) => ({
         atSeconds: (iv.from - start) / 1000,
         durationSeconds: (iv.to - iv.from) / 1000,
@@ -6033,6 +6125,7 @@ function extractDeathSetups(
             healerCasts: deathSetupHealerCasts(healer),
           };
         } catch {
+          recordProductionFailure("candidateFindings.healerControl");
           /* same as above */
         }
       }
@@ -6071,6 +6164,7 @@ function extractDeathSetups(
                   try {
                     wide = externalPressWindowOf(asked, stretch.spellId);
                   } catch {
+                    recordProductionFailure("candidateFindings.externalWide");
                     wide = undefined;
                   }
                   onExternalStretch(wide ? { ...stretch, wide } : stretch);
@@ -6078,6 +6172,7 @@ function extractDeathSetups(
             ),
           );
         } catch {
+          recordProductionFailure("candidateFindings.externalUnused");
           /* owner summary not computable → this type is absent */
         }
       }
@@ -6099,6 +6194,7 @@ function extractDeathSetups(
         ...questionableExternalEvents(cdsOf(u), u, combat, defensiveState),
       );
     } catch {
+      recordProductionFailure("candidateFindings.questionableExternal");
       /* same as above */
     }
   }

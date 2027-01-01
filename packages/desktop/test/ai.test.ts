@@ -1,6 +1,7 @@
-import { describe, expect, it,vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { realClientFactory } from "../src/main/ai";
+import { __resetAiQuit, beginAiQuit } from "../src/main/aiQuit";
 
 const sdkAbortSpy = vi.fn();
 const sdkStreamOptions: unknown[] = [];
@@ -58,6 +59,34 @@ describe("ai client factory", () => {
       messages: [{ role: "user", content: "c" }],
     }))
       break;
-    expect(sdkStreamOptions).toEqual([{ signal: ac.signal }, undefined]);
+    const [own, none] = sdkStreamOptions as { signal: AbortSignal }[];
+    expect([own!.signal.aborted, none!.signal.aborted]).toEqual([false, false]);
+    ac.abort();
+    expect([own!.signal.aborted, none!.signal.aborted]).toEqual([true, false]);
+  });
+
+  // 第 5 单第 10 轮复审 #1
+  it("退出开始后:正在路上的请求中止(SDK 自己会重试),新的不再发", async () => {
+    sdkStreamOptions.length = 0;
+    const ask = async (signal?: AbortSignal) => {
+      for await (const _ of realClientFactory("sk-test").stream({
+        model: "m",
+        max_tokens: 16,
+        messages: [{ role: "user", content: "c" }],
+        signal,
+      }))
+        break;
+    };
+    await ask();
+    await ask(new AbortController().signal);
+    beginAiQuit();
+    expect(
+      sdkStreamOptions.map(
+        (o) => (o as { signal: AbortSignal }).signal.aborted,
+      ),
+    ).toEqual([true, true]);
+    await expect(ask()).rejects.toThrow(/^aborted$/);
+    expect(sdkStreamOptions).toHaveLength(2);
+    __resetAiQuit();
   });
 });

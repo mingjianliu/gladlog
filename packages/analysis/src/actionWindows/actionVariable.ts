@@ -66,6 +66,16 @@ import { swiftmendWait } from "./actionSwiftmendCharges";
 import { devastationTimeStopWait } from "./actionTimeStopCooldown";
 import { prefixUnit } from "./actionUnitPrefix";
 
+export const allyButtons = ["2050", "33206", "357170"];
+
+export const selfButtons = ["190784", "358267", "363916", "11426"];
+
+export const rateAuras = ["328622", "404977", "390148", "431698"];
+
+export const openingAuras = ["328622", "404977", "375253", "390148", "431698"];
+
+export const rateCarriers = ["381748", "390148", "431698"];
+
 type Reading = ReturnType<ReturnType<typeof makeReplayCooldown>>[number];
 type Entry = NonNullable<ReturnType<typeof unitCooldownEntry>>;
 type Result = {
@@ -215,7 +225,7 @@ export function variableLowerBound(
 // before a real recast". These are empirical tolerances for the offline
 // experiment, not game rules. Key on spec AND stock. Never extrapolate to
 // another talent bank or a possible external movement charge.
-const tolerances = new Map<string, number>([
+export const tolerances = new Map<string, number>([
   ["256/33206/2", 3],
   ["1468/357170/2", 2],
   ["257/2050/2", 6],
@@ -470,7 +480,7 @@ function hoverPair(
   for (const r of rates) {
     if (r.kind !== "rate" || !Number.isFinite(r.mult) || r.mult <= 1) return;
     if (r.carrier === "404977") continue;
-    if (!["381748", "390148", "431698"].includes(r.carrier)) return;
+    if (!rateCarriers.includes(r.carrier)) return;
     const scale = r.carrier === "431698" ? 1 + burst.appliedStacks * burst.pctPerStack / 100 : r.mult;
     mult *= scale;
     refs.push("max-rate:" + r.carrier + "/" + scale);
@@ -612,9 +622,9 @@ function singleSteedRefs(
     allies++;
     if (u.id === actor.id || u.id === source.id) {
       const raw = verifiedOpeningTalents(roster, u, ms)?.info;
-      if (!raw || raw.interestingAuras.some(a => ["328622", "404977", "375253", "390148", "431698"].includes(String(a.spellId))) ||
+      if (!raw || raw.interestingAuras.some(a => openingAuras.includes(String(a.spellId))) ||
           u.auraEvents.some(a => a.destUnitId === u.id && a.timestamp <= ms &&
-            (["328622", "404977", "390148", "431698"].includes(a.spellId) ||
+            (rateAuras.includes(a.spellId) ||
              (a.timestamp === ms && a.spellId === "381752"))) ||
           u.spellCastEvents.some(c => c.srcUnitId === u.id && c.timestamp <= ms &&
             (c.spellId === "404977" || (c.timestamp === ms && c.spellId === "190784")))) return;
@@ -758,8 +768,8 @@ function pairedCharge(
   at: number,
   before: number,
 ) {
-  const self = ["190784", "358267", "363916", "11426"].includes(id);
-  if (!self && !["2050", "33206", "357170"].includes(id)) return;
+  const self = selfButtons.includes(id);
+  if (!self && !allyButtons.includes(id)) return;
   // Serenity and Ice Barrier share recovery category 133. Discard
   // unusually close pairs as ambiguous, without pricing anyone's GCD.
   // The upper edge mirrors castPress's private CHANNEL_TICK_MAX_GAP_S.

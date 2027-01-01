@@ -9,6 +9,7 @@ export * from "./types";
 // implementation instead of the byte-for-byte mirrors it kept until 2026-09-26.
 export {
   decodeAdvanced,
+  decodeCastCosts,
   logLineInstantMs,
   parseLine,
   parseTimestamp,

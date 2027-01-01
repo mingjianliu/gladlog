@@ -91,7 +91,7 @@ export const ENEMY_HEAL_CD_IDS: ReadonlySet<string> = new Set<string>([
 
 /** Ids that are a healing major only for one spec — the press of another
  * spec is not an [ENEMY HEAL CD] (Convoke: Restoration, not Feral/Balance). */
-const ENEMY_HEAL_CD_SPEC: Readonly<Record<string, string>> = {
+export const ENEMY_HEAL_CD_SPEC: Readonly<Record<string, string>> = {
   "391528": CombatUnitSpec.Druid_Restoration,
   "472433": CombatUnitSpec.Priest_Discipline,
   "370553": CombatUnitSpec.Evoker_Preservation,

@@ -94,21 +94,23 @@ describe("createAnalysisService", () => {
       emitted.find((e) => e.ch === "gladlog:analysis:error"),
     ).toBeUndefined();
   });
-  it("bad-json 自动重试要发 retry 事件(2026-08-05:CLI 后端单发分钟级,静默重试=总时长翻倍无解释);好 JSON 不发", async () => {
+  it("bad-json 自动重试要发第 2 次的步骤事件(2026-08-05:CLI 后端单发分钟级,静默重试=总时长翻倍无解释);好 JSON 不发", async () => {
     const { s, emitted } = svc("not json at all");
     await s.run(input);
-    const retries = emitted.filter((e) => e.ch === "gladlog:analysis:retry");
-    expect(retries).toEqual([
-      { ch: "gladlog:analysis:retry", p: { matchId: "m1" } },
+    const second = (e: { ch: string; p: { attempt?: number } }) =>
+      e.ch === "gladlog:analysis:stage" && e.p.attempt === 2;
+    expect(emitted.filter(second)).toEqual([
+      {
+        ch: "gladlog:analysis:stage",
+        p: { matchId: "m1", stage: "writing", attempt: 2 },
+      },
     ]);
 
     const ok = svc(JSON.stringify([]));
     await ok.s.run(input);
-    expect(
-      ok.emitted.find((e) => e.ch === "gladlog:analysis:retry"),
-    ).toBeUndefined();
+    expect(ok.emitted.find(second)).toBeUndefined();
   });
-  it("重试轮进行中 getState 的 runningMeta.retrying=true(agy review #1:重挂载不丢翻倍解释)", async () => {
+  it("重试轮进行中 getState 的步骤是第 2 次(agy review #1:重挂载不丢翻倍解释)", async () => {
     let attempt = 0;
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
@@ -129,10 +131,10 @@ describe("createAnalysisService", () => {
       emit: () => {},
     });
     const p = s.run(input);
-    // 等 attempt 2 真正开始(attempt 1 结束、retrying 已置位)
+    // 等 attempt 2 真正开始(attempt 1 结束、步骤已更新)
     await vi.waitFor(() => expect(attempt).toBe(2));
     const mid = await s.getState("m1");
-    expect(mid.runningMeta?.retrying).toBe(true);
+    expect(mid.runningMeta?.steps).toEqual([{ stage: "writing", attempt: 2 }]);
     release();
     await p;
     expect((await s.getState("m1")).runningMeta).toBeNull(); // 跑完清干净
@@ -207,8 +209,14 @@ describe("sessionId 捕获(coach chat Task 4)", () => {
         emit: () => {},
       });
       await s.run(input);
-      const cached = (await s.getCached("m1")) as { sessionId?: string };
-      expect(cached?.sessionId).toBe(hints[1]);
+      const file = readFileSync(
+        join(dir, "m1", "analysis-v2.zh.json"),
+        "utf-8",
+      );
+      const doc = JSON.parse(file);
+      expect(doc.slots[doc.lastSlotKey].result.sessionId).toBe(hints[1]);
+      // the page has no use for it (codex T5R2 #8)
+      expect(await s.getCached("m1")).not.toHaveProperty("sessionId");
       expect(hints[0]).not.toBe(hints[1]);
     } finally {
       vi.doUnmock("./ai");
@@ -405,12 +413,12 @@ describe("finding 标记(phase3 #3a)", () => {
     await s.setFlag("m1", "survival|e1,e2", "done");
     expect(await s.getFlags("m1")).toEqual({ "survival|e1,e2": "done" });
     await s.setFlag("m1", "survival|e1,e2", "recurring");
-    await s.setFlag("m1", "cd|e3", "done");
+    await s.setFlag("m1", "cooldowns|e3", "done");
     expect(await s.getFlags("m1")).toEqual({
       "survival|e1,e2": "recurring",
-      "cd|e3": "done",
+      "cooldowns|e3": "done",
     });
-    await s.setFlag("m1", "cd|e3", null);
+    await s.setFlag("m1", "cooldowns|e3", null);
     expect(await s.getFlags("m1")).toEqual({ "survival|e1,e2": "recurring" });
   });
 });
@@ -625,9 +633,7 @@ describe("fallbackReason(0 finding 可解释)", () => {
         hadNarration: false,
         fallbackReason: "empty-reply",
       });
-      expect(emitted.some((e) => e.ch === "gladlog:analysis:retry")).toBe(
-        false,
-      );
+      expect(emitted.some((e) => e.p.attempt === 2)).toBe(false);
       expect(emitted.some((e) => e.ch === "gladlog:analysis:error")).toBe(
         false,
       );
@@ -784,7 +790,7 @@ describe("onFindings(学习台账写入点)", () => {
         throw new Error("ledger write boom");
       },
     });
-    await expect(s.run({ ...input, candidates: [] })).resolves.toBeUndefined();
+    await expect(s.run({ ...input, candidates: [] })).resolves.toBe(true);
     const done = emitted.find((e) => e.ch === "gladlog:analysis:done");
     expect(done).toBeDefined();
     expect(done!.p.result.fallbackReason).toBe("no-candidates");
@@ -863,7 +869,7 @@ describe("notebook(错题本跨场分组)", () => {
       emit: () => {},
     });
     const nb = await s2.notebook();
-    expect(nb.map((g) => g.category)).toEqual(["生存", "打断"]); // count descending
+    expect(nb.map((g) => g.category)).toEqual(["survival", "interrupts"]); // count descending
     const surv = nb[0]!;
     expect(surv.count).toBe(2);
     expect(surv.recurring).toBe(1);
@@ -1980,8 +1986,7 @@ describe("getState 原子查询(周度复核 P2#5)", () => {
         since: expect.any(Number),
         backend: "anthropic",
         model: "claude-opus-5-5",
-        retrying: false,
-        reviewing: false,
+        steps: [{ stage: "writing", attempt: 1 }],
       },
       slots: [],
       activeKey: null,
@@ -2047,7 +2052,7 @@ describe("代际条目回收(周度复核 P3#9)", () => {
     // (observed through the getState side channel: everything back to initial state)
     for (const id of ["m1", "m2", "m3"])
       expect((await s.getState(id)).running).toBe(false);
-    expect(s.__generationCount()).toBe(0);
+    expect(s.__ownedCount()).toBe(0);
   });
 
   it("deepen 收尾时不得回收同场在飞的 run —— 否则 run 把自己判成过期,分析凭空丢", async () => {
@@ -2122,10 +2127,10 @@ describe("代际条目回收(周度复核 P3#9)", () => {
       yield { delta: "[]" };
     });
     const p = s.run(input("m1"));
-    expect(s.__generationCount()).toBe(1); // in flight, must be kept
+    expect(s.__ownedCount()).toBe(1); // in flight, must be kept
     release();
     await p;
-    expect(s.__generationCount()).toBe(0); // reaped once it lands
+    expect(s.__ownedCount()).toBe(0); // reaped once it lands
     expect((await s.getState("m1")).cached).not.toBeNull(); // not wrongly aborted
   });
 
@@ -2142,15 +2147,12 @@ describe("代际条目回收(周度复核 P3#9)", () => {
     await s.cancel();
     for (const r of rejects) r(new Error("stream aborted"));
     await Promise.all([a, b]);
-    expect(s.__generationCount()).toBe(0);
+    expect(s.__ownedCount()).toBe(0);
   });
 
-  // GH #230 enabler: generation values used to be a per-match count starting
-  // at 1. Run A (stalled backend) is superseded by run B; B lands and the
-  // match's entry is reaped while A still waits; run C then got 1 again --
-  // A's own value -- and A, released, judged itself current and emitted its
-  // stale done (and cleared C's running entry).
-  it("回收后新一轮不复用旧世代号:被取代的旧轮放行后不发 done(GH #230)", async () => {
+  // GH #230: a cancelled round whose backend answers late, after the next
+  // round took the match, must neither emit its result nor release the match.
+  it("取消后开新一轮:旧轮的后端晚到,不发 done,也不放掉新一轮(GH #230)", async () => {
     const { mkdtempSync } = await import("fs");
     const { tmpdir } = await import("os");
     const { join } = await import("path");
@@ -2175,20 +2177,18 @@ describe("代际条目回收(周度复核 P3#9)", () => {
     });
     const a = s.run(input("m1"));
     await vi.waitFor(() => expect(gates.length).toBe(1));
+    await s.cancel("m1");
+    await a; // settles while its backend still waits
+    expect(s.__ownedCount()).toBe(0);
     const b = s.run(input("m1"));
     await vi.waitFor(() => expect(gates.length).toBe(2));
-    gates[1]();
-    await b;
-    expect(s.__generationCount()).toBe(0); // reaped while A still waits
-    const c = s.run(input("m1"));
-    await vi.waitFor(() => expect(gates.length).toBe(3));
     emitted.length = 0;
     gates[0]();
-    await a;
+    await new Promise((r) => setTimeout(r, 5));
     expect(emitted.filter((e) => e.ch === "gladlog:analysis:done")).toEqual([]);
-    expect(await s.isRunning("m1")).toBe(true); // C still owns the match
-    gates[2]();
-    await c;
+    expect(await s.isRunning("m1")).toBe(true); // B still owns the match
+    gates[1]();
+    await b;
     expect(
       emitted.filter((e) => e.ch === "gladlog:analysis:done"),
     ).toHaveLength(1);
@@ -3353,7 +3353,7 @@ describe("另一种语言的 AI 内容(§6.13)", () => {
       zhBefore,
     );
     // refused before the generation bump: nothing for this match was touched
-    expect(s.__generationCount()).toBe(0);
+    expect(s.__ownedCount()).toBe(0);
     // matching language still deep-dives
     await s.deepen({
       matchId: "m1",
@@ -3425,7 +3425,7 @@ describe("另一种语言的 AI 内容(§6.13)", () => {
       legacyBefore,
     );
     expect(emitted.filter((e) => e.ch === "gladlog:analysis:done")).toEqual([]);
-    expect(s.__generationCount()).toBe(0);
+    expect(s.__ownedCount()).toBe(0);
     // the next read still serves the legacy result, not a re-stamped codex slot
     expect((await s.getCached("m1"))?.findings[0]!.title).toBe("Death agy");
   });
@@ -3662,16 +3662,17 @@ describe("single-sentence repair", () => {
         "At {{t}}s you were low. You died because you lost the trade. Check your positioning.",
     },
   ]);
-  function harness(mode: "success" | "stall" | "failure") {
+  function harness(mode: "success" | "stall" | "failure" | "runaway") {
     const calls: string[] = [];
     const emitted: Array<{ ch: string; p: any }> = [];
     let started!: (signal: AbortSignal) => void;
     const active = new Promise<AbortSignal>((resolve) => {
       started = resolve;
     });
+    const dir = mkdtempSync(join(tmpdir(), "gl-edit-"));
     const s = createAnalysisService({
       getSettings: () => ({ anthropicApiKey: "k", wowDirectory: null }),
-      matchesDir: mkdtempSync(join(tmpdir(), "gl-edit-")),
+      matchesDir: dir,
       clientFactory: () => ({
         async *stream(params) {
           calls.push(JSON.stringify(params.messages));
@@ -3682,6 +3683,7 @@ describe("single-sentence repair", () => {
           started(params.signal!);
           if (mode === "stall") await new Promise<void>(() => {});
           if (mode === "failure") throw new Error("no quota");
+          if (mode === "runaway") yield { delta: " ".repeat(4_097) };
           yield {
             delta: '{"sentence":"Review the trade."}',
             sessionId: "partial",
@@ -3692,6 +3694,7 @@ describe("single-sentence repair", () => {
     });
     return {
       s,
+      dir,
       active,
       calls,
       emitted,
@@ -3709,8 +3712,14 @@ describe("single-sentence repair", () => {
       "At 30s you were low. Review the trade. Check your positioning.",
     );
     expect(h.done().dropped).toBe(0);
-    expect(h.done().repairSentence).toBe("Review the trade.");
-    expect(h.done().sessionId).toBeUndefined();
+    // the accepted edit is stored for replay, not handed to the page
+    const doc = JSON.parse(
+      readFileSync(join(h.dir, "m1", "analysis-v2.zh.json"), "utf-8"),
+    );
+    expect(doc.slots[doc.lastSlotKey].result.repairSentence).toBe(
+      "Review the trade.",
+    );
+    expect(doc.slots[doc.lastSlotKey].result.sessionId).toBeUndefined();
     const state = await h.s.getState("m1");
     expect(state.cached?.findings).toEqual(h.done().findings);
   });
@@ -3720,11 +3729,20 @@ describe("single-sentence repair", () => {
     expect(h.done().dropped).toBe(1);
     expect(h.calls).toHaveLength(2);
   });
+  it("stops an edit that runs past 4096 characters", async () => {
+    const h = harness("runaway");
+    await h.s.run(input);
+    expect((await h.active).aborted).toBe(true);
+    expect(h.done().dropped).toBe(1);
+  });
   it("does not publish or cache cancelled edits even for a stalled provider", async () => {
     const h = harness("stall");
     const work = h.s.run(input);
     const signal = await h.active;
-    expect((await h.s.getState("m1")).runningMeta?.retrying).toBe(true);
+    expect((await h.s.getState("m1")).runningMeta?.steps.at(-1)).toEqual({
+      stage: "fixing",
+      attempt: 1,
+    });
     await h.s.cancel("m1");
     await work;
     expect(signal.aborted).toBe(true);

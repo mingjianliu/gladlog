@@ -116,7 +116,7 @@ describe("每场记录的页首(#262)", () => {
     h.state.text = reply("Second");
     await h.s.run({
       ...input,
-      backendOverride: { backend: "deepseek" as AiBackend, model: "other" },
+      backendOverride: { backend: "deepseek" as AiBackend, model: "deepseek-chat" },
     });
     const rec = readMatchRecord(h.dir, "m1")!;
     // deepseek has no key here -> no client -> a fallback, not a report
@@ -124,12 +124,12 @@ describe("每场记录的页首(#262)", () => {
     h.state.text = reply("Third");
     await h.s.run({
       ...input,
-      backendOverride: { backend: "anthropic", model: "other-model" },
+      backendOverride: { backend: "anthropic", model: "claude-opus-4-8" },
     });
     const rec2 = readMatchRecord(h.dir, "m1")!;
     expect(rec2.audit).toMatchObject({
       backend: "anthropic",
-      model: "other-model",
+      model: "claude-opus-4-8",
     });
     expect(rec2.audit!.findings[0]!.title).toBe("Third");
     expect(rec2.turns).toEqual(turns);

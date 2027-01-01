@@ -1695,6 +1695,21 @@ describe("freeToPressBelowLog", () => {
       "freeToPressBelowLog",
     );
 
+  it("keeps the death exemption when only discounted Time Dilation fits", () => {
+    const check = (current: number) => of(scan(runCastThroughStun, team({
+      spec: "1468",
+      info: { talents: [{ id1: 93263, id2: 115568, count: 1 }], pvpTalents: [] },
+      spellCastEvents: [cast(61_000, "Priest", "357170", "Time Dilation")],
+      advancedActions: [{
+        advancedActorId: "Priest",
+        logLine: { timestamp: at(69_000) },
+        advancedActorPowers: [{ type: 0, current, max: 250000 }],
+      }],
+    }), [line("0.0").replace("Guardian Spirit", "Time Dilation")]), "freeToPressBelowLog");
+    expect(check(5500)).toHaveLength(1);
+    expect(check(4700)).toEqual([]);
+  });
+
   it("a school lockout is no free time (3035741a r2, Wind Shear)", () => {
     const kick = {
       timestamp: at(72_192),

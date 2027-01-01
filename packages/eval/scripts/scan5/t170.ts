@@ -11,7 +11,7 @@
  *    healer line: the ally it names; a melee / ranged line: any enemy
  *    player). The root, its swept seconds and the casts are the producer's
  *    own (`rootIntervalsInRound`, `rootSweptSeconds`,
- *    `rootedCastsOnOthers`); the claim is the rendered line's. Kind = the
+ *    `rootedLandingsOnOthers`); the claim is the rendered line's. Kind = the
  *    line's role. Checked = every `[ROOT]` line whose root is found.
  *    3c8cd2a3 r0 1:25: `3(AWarrior) (taking damage) out of range/LoS for 4s
  *    — could not be healed`, a 4-second sweep with Prayer of Mending landing
@@ -33,7 +33,7 @@
 import {
   computeRootReachability,
   ROOT_REACH_COUNT_ANY_WORDING_RE_SRC,
-  rootedCastsOnOthers,
+  rootedLandingsOnOthers,
   rootIntervalsInRound,
   rootSweptSeconds,
 } from "@gladlog/analysis/src/utils/rootReachability";
@@ -133,7 +133,7 @@ export function run(ctx: IRoundCtx): void {
     ctx.bump("rootReachVsLandedCast");
     const swept = rootSweptSeconds(iv);
     const fromMs = ctx.start + iv.fromS * 1000;
-    const casts = rootedCastsOnOthers(
+    const casts = rootedLandingsOnOthers(
       X,
       ctx.players,
       fromMs,

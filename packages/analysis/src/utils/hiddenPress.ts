@@ -172,11 +172,40 @@ export function isCastBorneAuraAt(
   );
 }
 
+export const GIFT_QUEEN_PAIR_MS = 50;
+export const GIFT_QUEEN_AURA_ID = "393879";
+
+/** Gift of the Golden Val'kyr (393108, SpellEffect 1031832) puts
+ * 393879 on the paladin. Its simultaneous self marker is evidence of the
+ * proc, not a lost Queen press. A logged cast still wins. A REFRESH
+ * of Gift cannot veto a press, and a REFRESH of 228049 never supplies one. */
+export function isGiftQueenMarker(
+  unit: Pick<ICombatUnit, "id" | "auraEvents" | "spellCastEvents">,
+  marker: ICombatUnit["auraEvents"][number],
+  throughMs = Infinity,
+): boolean {
+  if (
+    marker.spellId !== "228049" ||
+    marker.logLine.event !== LogEvent.SPELL_AURA_APPLIED ||
+    marker.srcUnitId !== unit.id || marker.destUnitId !== unit.id
+  ) return false;
+  const ms = marker.logLine.timestamp;
+  return ms <= throughMs && (unit.auraEvents ?? []).some(a =>
+    a.spellId === GIFT_QUEEN_AURA_ID && a.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
+    a.srcUnitId === unit.id && a.destUnitId === unit.id &&
+    a.logLine.timestamp <= throughMs && Math.abs(a.logLine.timestamp - ms) <= GIFT_QUEEN_PAIR_MS,
+  ) && !(unit.spellCastEvents ?? []).some(c =>
+    c.spellId === marker.spellId && c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+    c.logLine.timestamp <= throughMs &&
+    Math.abs(c.logLine.timestamp - ms) <= SAVE_CAST_AURA_PAIR_S * 1000,
+  );
+}
+
 /**
  * Pipeline T566: the presses (ms) of a summon-applied immunity
  * (`ENEMY_IMMUNITY_EXTERNAL_CASTS`, cast id ≠ aura id) that the log wrote
  * no cast row for — the unit's own marker aura under the CAST's id going up
- * on itself (Guardian of the Forgotten Queen 228049, beside its
+ * on itself (Guardian of the Forgotten Queen 228049 without Gift, beside its
  * SPELL_SUMMON), with no SPELL_CAST_SUCCESS of that id from the unit within
  * `SAVE_CAST_AURA_PAIR_S`. A press with a cast row is read off that row —
  * it names the unit the guardian goes to. One reading for the `[ENEMY DEF]`
@@ -233,6 +262,7 @@ export function castlessImmunityPressesMs(
           a.srcUnitId === unit.id &&
           a.destUnitId === unit.id &&
           !castMs.some((ms) => Math.abs(ms - a.logLine.timestamp) <= pairMs) &&
+          !isGiftQueenMarker(unit, a) &&
           !castShieldMs.some(
             (ms) => Math.abs(ms - a.logLine.timestamp) <= pairMs,
           ),
@@ -1319,6 +1349,7 @@ function batchAuraReadings(
         !pressMs.some((p) => Math.abs(p - ms) <= PRESS_ROW_PAIR_MS) &&
         !restated(i) &&
         !heraldProc(a.spellId!, ms) &&
+        !isGiftQueenMarker(unit, a, toMs) &&
         // a low-HP proc's own activation, its marker beside it (Well-Honed
         // Instincts' Frenzied Regeneration, T134): no press made unseen —
         // the proc spends no charge

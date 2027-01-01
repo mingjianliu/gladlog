@@ -33,7 +33,7 @@ Each row shows the win/loss, the arena name, the duration, the average team rati
 
 - **Meter card**: four modes — damage / healing / damage taken / **stats**. The stats table is one row of hard numbers per player (interrupts cast and interrupts suffered, seconds under crowd control and the percentage of the match that represents, dispels, buffs stolen). Click a row to expand the individual events; each one has a "▶" that jumps the replay to that moment.
 - **HP curves**: the whole team's health over time. Shaded bands mark **kill attempts** (gold) and windows where **the enemy had no major defensive up and nobody pressured them** (grey-red); click a band to jump straight into the replay.
-- **Death recap**: click a death triangle on the curve → the stream of damage taken, healing received, crowd control, and self-cast defensives from the 10 seconds before the death, plus "defensives you had available at the time of death and never pressed" and "externals your teammates could have given you and didn't". "Replay this moment" lands 8 seconds before the death.
+- **Death recap**: click a death triangle on the curve → the stream of damage taken, healing received, crowd control, and self-cast defensives from the 10 seconds before the death, plus "defensives you had available at the time of death and did not use" and "externals your teammates could have given you and didn't". "Replay this moment" lands 8 seconds before the death.
 - Clicking a name in the meter hides or shows that player's curve.
 
 **Round review → Action windows**. Choose a crisis or death window, then a player and ability. Inspect the sample time, cooldown, resource, control and range checks, and any round-relative log lines. Use replay to jump to the relevant moment. The app reads the original log on demand. In Solo Shuffle it uses only the selected round and never substitutes a different round for a missing one.
@@ -52,7 +52,7 @@ The arena is on the left (real minimap, movement trails, obstacles), the GCD swi
 ## AI analysis view (optional)
 
 1. Pick a backend on the settings page: an API key (Anthropic or DeepSeek), or a local CLI you already have (Claude Code, agy, or Codex) which needs no key.
-2. Click **Structured analysis** — you get a live preview while it generates, and the result is a set of findings graded by severity.
+2. Click **Structured analysis** — while it runs you see the current step and the elapsed time; the text appears only after it has been checked. The result is a set of findings graded by severity.
 
 **Every finding is verifiable**: "Evidence" highlights the events it cites on the timeline, and "▶ replay this moment" jumps straight to that second in the replay. The AI is only allowed to cite events that actually occurred in the match; findings with citations that don't check out are discarded automatically.
 

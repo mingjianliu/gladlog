@@ -1,4 +1,9 @@
-import { metricLabel, metricScore, verdictLabel } from "@gladlog/analysis";
+import {
+  fmtCohortValue,
+  metricLabel,
+  metricScore,
+  verdictLabel,
+} from "@gladlog/analysis";
 
 import { type Language, translate } from "../../../../shared/i18n";
 
@@ -40,7 +45,7 @@ export function cohortDims(
   lang: Language = "en",
 ): CohortDimRow[] {
   return dims.map((d) => {
-    const valueLabel = d.value !== null ? String(d.value) : "N/A";
+    const valueLabel = d.value !== null ? fmtCohortValue(d.value) : "N/A";
     const percentileLabel = translate(lang, "report.cohort.percentile", {
       n: d.percentile,
     });

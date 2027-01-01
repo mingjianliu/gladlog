@@ -382,6 +382,12 @@ export async function main(): Promise<void> {
         entries: readJson("observedSpellIdsGenerated.json").length,
         producer: "packages/eval/scripts/observedSpellIds.ts",
       },
+      "observedDamageSpellIdsGenerated.json": {
+        entries: readJson("observedDamageSpellIdsGenerated.json").length,
+        producer: "packages/eval/scripts/observedDamageSpellIds.ts",
+        consumer:
+          "genSpellDamageClass.ts (with observedSpellIdsGenerated.json) and data/spellDamageClass.ts damageClassAsked",
+      },
       "behaviorPriorGenerated.json": {
         entries: Object.keys(readJson("behaviorPriorGenerated.json").cells)
           .length,
@@ -447,6 +453,10 @@ export async function main(): Promise<void> {
           confused: count("confused"),
         };
       })(),
+      "uncertainManaDebitsGenerated.json": {
+        entries: readJson("uncertainManaDebitsGenerated.json").length,
+        bytes: statSync(dataDir + "uncertainManaDebitsGenerated.json").size,
+      },
       // BACKLOG #26 Task 4 (raw-streams plan): per-spell mana cost table
       // (genSpellManaCost.ts), scoped to observedSpellIdsGenerated's
       // mana-type (PowerType=0) spells. Entries with spec-conditional rows

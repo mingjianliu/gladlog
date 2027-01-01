@@ -12,6 +12,10 @@ export interface PerDim {
 export interface VerifiedComparison {
   dims: PerDim[];
   facts: Record<string, string>;
+  /** metrics left out because the corpus counts them another way, each with
+   * the number of `dims` before its place — the panel says so there. Never in
+   * `facts`: the commentary does not mention them. */
+  pending: Array<{ key: string; at: number }>;
 }
 
 /**
@@ -46,7 +50,15 @@ function verdictFor(percentile: number): string {
   return "around the cohort median";
 }
 
-const fmt = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(2));
+/** A cohort metric as the player reads it: in the comparison's prose (its facts)
+ * and in the panel's rows and hover texts. Two decimals; a number they would
+ * turn into 0.00 keeps two significant digits instead. */
+export function fmtCohortValue(n: number): string {
+  if (Number.isInteger(n)) return String(n);
+  const two = n.toFixed(2);
+  return Number(two) === 0 ? n.toPrecision(2) : two;
+}
+
 function ordinal(n: number): string {
   const s = ["th", "st", "nd", "rd"];
   const v = n % 100;
@@ -56,15 +68,22 @@ function ordinal(n: number): string {
 export function verifiedComparison(
   metrics: Record<string, number | null>,
   cell: ReferenceCell,
+  /** metrics the cell's corpus counts another way (`incomparableMetrics`) */
+  skip: ReadonlySet<string> = new Set(),
 ): VerifiedComparison {
   const dims: PerDim[] = [];
   const facts: Record<string, string> = {};
+  const pending: VerifiedComparison["pending"] = [];
   for (const [key, dist] of Object.entries(cell.metrics)) {
     const value = metrics[key];
     if (typeof value !== "number" || Number.isNaN(value)) continue;
     // No cohort samples for this dim → the p10/p50/p90 are all 0 (empty pool),
     // so any comparison is bogus. Skip it rather than show a fake percentile.
     if (!dist || dist.n === 0) continue;
+    if (skip.has(key)) {
+      pending.push({ key, at: dims.length });
+      continue;
+    }
     const percentile = Math.round(percentileRank(value, dist));
     const verdict = verdictFor(percentile);
     dims.push({
@@ -76,12 +95,12 @@ export function verifiedComparison(
       percentile,
       verdict,
     });
-    facts[key] = fmt(value);
-    facts[`${key}.cohortMedian`] = fmt(dist.p50);
-    facts[`${key}.p10`] = fmt(dist.p10);
-    facts[`${key}.p90`] = fmt(dist.p90);
+    facts[key] = fmtCohortValue(value);
+    facts[`${key}.cohortMedian`] = fmtCohortValue(dist.p50);
+    facts[`${key}.p10`] = fmtCohortValue(dist.p10);
+    facts[`${key}.p90`] = fmtCohortValue(dist.p90);
     facts[`${key}.percentile`] = ordinal(percentile); // "10th" — the LLM adds "percentile"
     facts[`${key}.verdict`] = verdict;
   }
-  return { dims, facts };
+  return { dims, facts, pending };
 }

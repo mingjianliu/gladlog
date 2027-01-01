@@ -28,6 +28,7 @@ import {
   enemyHealerCcWindows,
   enemyHealerFactOnlyLocks,
 } from "../analysis/candidates/cooldownTiming";
+import { CARRIER_TAGS } from "../context/promptCarrierGrammar";
 import { isHasteScaledCooldown } from "../data/hasteScaledCooldowns";
 import {   castSpellName,
   cdAvailableAt,
@@ -41,6 +42,7 @@ cdReadiness,
 import { getUnitPositionAtTime } from "./losAnalysis";
 import { CLOSE_RANGE_YARDS } from "./positionAnalysis";
 import { LOS_SWEEP_GAP_MS } from "./positionSampling";
+import { recordProductionFailure } from "./productionDiagnostics";
 import { fmtTime, toRenderSecond } from "./renderGrid";
 import { canReachTargetAt } from "./rootReachability";
 import { isOffensiveCdFor } from "./spellDanger";
@@ -285,6 +287,7 @@ export function createKillWindowFactsComputer(
         .filter((cd) => isOffensiveCdFor(String(cd.spellId), f.spec))
         .map((cd) => ({ cd, holder: f }));
     } catch {
+      recordProductionFailure("killWindowFacts.cooldowns");
       return [];
     }
   });
@@ -312,6 +315,7 @@ export function createKillWindowFactsComputer(
       ...enemyHealerFactOnlyLocks(friends, enemies, combat),
     ];
   } catch {
+    recordProductionFailure("killWindowFacts.healerWindows");
     healerWindows = [];
   }
   return {
@@ -656,7 +660,7 @@ export function buildDpsKillWindowLines(
       const f = computer.facts(target, w.fromSeconds, w.toSeconds);
       const verdict = unpunishedVerdict(f);
       lines.push(
-        `  [VULNERABLE] ${fmtTime(w.fromSeconds)}–${fmtTime(w.toSeconds)} on ${w.targetSpec} (${w.targetName}): no major defensives${verdict} (${teamDamageTotalClause(w.friendlyDamageInWindow, w.friendlyAbsorbedInWindow)}); ${killWindowFactsSuffix(f)}.`,
+        `  ${CARRIER_TAGS.vulnerable} ${fmtTime(w.fromSeconds)}–${fmtTime(w.toSeconds)} on ${w.targetSpec} (${w.targetName}): no major defensives${verdict} (${teamDamageTotalClause(w.friendlyDamageInWindow, w.friendlyAbsorbedInWindow)}); ${killWindowFactsSuffix(f)}.`,
       );
     }
   }

@@ -21,6 +21,7 @@ export const zhReportDerive = {
   "report.category.interrupts": "打断",
   "report.category.dispels": "驱散",
   "report.category.offense": "进攻",
+  "report.category.other": "其他",
   "report.findingType.death": "死亡",
   "report.findingType.death-setup": "死亡铺垫",
   "report.findingType.cd-waste": "整场未用",
@@ -250,6 +251,8 @@ export const zhReportDerive = {
   "report.mistakes.mitDefers": "延后 {amount} 伤害",
   "report.mistakes.mitPct": "减伤 {pct}%",
   "report.mistakes.cdWaste": "{spell} 整场未按",
+  "report.mistakes.cdWasteUnseen": "{spell} 整场未见成功施放",
+  "report.mistakes.cdWasteRefused": "{spell} 整场未见成功施放，按过但被拒",
   "report.mistakes.crisisOutcomeTeam":
     "此状态下无应对者 {noResp}% 十五秒内我方有人阵亡,有应对者 {resp}%",
   "report.mistakes.crisisOutcomeOwn":
@@ -265,6 +268,11 @@ export const zhReportDerive = {
   "report.mistakes.diedInWindow": "、窗口内阵亡",
   "report.mistakes.missedSyncWindow":
     "{healer} 被 {cc} 控 {durationS}s,{readyCds} 均 ready 未按",
+  "report.mistakes.missedSyncWindowUnseen":
+    "{healer} 被 {cc} 控 {durationS}s,{readyCds} 均 ready，未见成功施放",
+  "report.mistakes.syncRefused": "。按过但被拒：{presses}",
+  "report.mistakes.syncRefusedLater": "{at} 那次控制里 {presses}",
+  "report.mistakes.clauseSep": "；",
   "report.mistakes.cdHoarded":
     "{crisisUnit} 在 {t}s 掉到 {hpPct}%{own}。按冷却记录，{readyCds} 已就绪，{seconds} 秒内未见用于该目标",
   "report.mistakes.saveRejected": "。有施放尝试被拒 {when}",
@@ -286,21 +294,26 @@ export const zhReportDerive = {
   "report.mistakes.saveRedirected": "，记录到 {count} 次伤害转移",
   "report.mistakes.saveGap": "，此前最长可尝试窗口为 {seconds} 秒",
   "report.mistakes.ownSelf": "(自己)",
+  "report.mistakes.ownSelfMate": "(自己)",
+  "report.mistakes.whoYou": "你",
+  "report.mistakes.whoMate": "{name} ",
+  "report.mistakes.kickYours": "你的 {kick}",
+  "report.mistakes.kickMates": "{name} 的 {kick}",
   "report.mistakes.backlashDispel":
     "{t}s 给 {targetHpPct}% 血的 {target} 解掉 {debuff}{stacks},自己吃 {backlash},4 秒内承伤 {selfDmgTrend}、治疗 {healTrend}{cdCc}",
   "report.mistakes.backlashCdCc":
     ";驱散 CD 里 {target} 吃了 {durationS}s {spell} 无人能解",
   "report.mistakes.kickPriorityMissed":
-    "{t}s {healer} 读 {castS}s {heal} 奶 {targetHpPct}% 血的击杀目标 {target}(+{healK}k{healCasts}),你的 {kick} 空着、{reach},没踢{others}",
+    "{t}s {healer} 读 {castS}s {heal} 奶 {targetHpPct}% 血的击杀目标 {target}(+{healK}k{healCasts}),{kick} 空着、{reach},没踢{others}",
   "report.mistakes.reachPet": "{kicker} {yd} 码内",
   "report.mistakes.reachMelee":
     "距离 {yd} 码(近战踢 {range} 码,读条期间跑得到)",
   "report.mistakes.reachInRange": "{yd} 码内",
   "report.mistakes.othersFeasible": ";{others} 也能踢",
   "report.mistakes.kickPriorityTeam":
-    "{t}s {healer} 读 {castS}s {heal} 奶 {targetHpPct}% 血的击杀目标 {target}(+{healK}k{healCasts}),你踢不了({ownerWhy}),{teammates} 能踢,没人踢",
+    "{t}s {healer} 读 {castS}s {heal} 奶 {targetHpPct}% 血的击杀目标 {target}(+{healK}k{healCasts}),{who}踢不了({ownerWhy}),{teammates} 能踢,没人踢",
   "report.mistakes.backlashWindowImmune":
-    "{t}s {target}({targetHpPct}%)身上的 {debuff} 可解:你当时有 {immuneBuff},反噬控制无效",
+    "{t}s {target}({targetHpPct}%)身上的 {debuff} 可解:{who}当时有 {immuneBuff},反噬控制无效",
   "report.mistakes.backlashWindowWorth":
     "{t}s {target}({targetHpPct}%,{dots} 个 DoT)身上的 {debuff} 值得解,之后 15 秒又吃了 {k}k",
   "report.mistakes.kickRefused": "{kick} 打在 {castSpell} 读条上",

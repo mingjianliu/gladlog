@@ -8286,9 +8286,13 @@ td.radar-matrix-spec {
   padding: 0;
   list-style: none;
   display: flex;
-  gap: 18px;
+  flex-wrap: wrap;
+  gap: 2px 18px;
   font-size: 13px;
   color: var(--mute);
+}
+.rpt-ai-wait-steps li {
+  white-space: nowrap;
 }
 .rpt-ai-wait-steps li::before {
   content: "";
@@ -8300,7 +8304,10 @@ td.radar-matrix-spec {
   border: 1px solid var(--mute);
 }
 .rpt-ai-wait-steps li.done::before {
-  background: var(--mute);
+  content: "✓";
+  width: auto;
+  height: auto;
+  border: 0;
 }
 .rpt-ai-wait-steps li.now {
   color: var(--ink);

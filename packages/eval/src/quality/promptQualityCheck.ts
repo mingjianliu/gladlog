@@ -83,6 +83,7 @@ import {
   findingsPromptHead,
   menuEventIdsOfPrompt,
 } from "@gladlog/analysis/src/analysis/findingsCount";
+import { kickPressureTierOfFacts } from "@gladlog/analysis/src/analysis/kickPressure";
 import {
   ownReflectSpellNames,
   parseOwnReflectNote,
@@ -122,7 +123,9 @@ import {
 } from "@gladlog/analysis/src/context/forcedTrinket";
 import {
   KIT_REFUSED_WHY_WORDS,
+  KIT_UNUSED_LEGEND,
   KIT_UNUSED_NOTE_RE_SRC,
+  kitUnusedNeedsLegend,
 } from "@gladlog/analysis/src/context/kitUnusedNote";
 import {
   dmgSpikeListLegend,
@@ -138,6 +141,26 @@ import {
   PEEL_LOOKBACK_S,
   PEEL_MIN_USABLE_S,
 } from "@gladlog/analysis/src/context/peelOptions";
+import {
+  BURST_HEADER, BURST_LEDGER_LINE,  BURST_ROW_START,
+  BURST_SPELL,
+  CC_NOTE_ROW,
+  COLUMN_SEPARATOR,
+  CONTROL_NOTE_TAG,
+  DAMAGE_ON_TARGET,
+  HEALING_BUCKET,
+  KARMA_FEED_LABELS,
+  KARMA_FEED_LEAD,
+  KARMA_PART_SEPARATOR,
+  KARMA_TOTAL,
+MENU_LINE_TYPE,
+  NO_HEALING,
+OFFENSIVE_WINDOW_HEADER,  OVERHEAL_FIELD,
+  SINGLE_SPELL,
+  SPELL_SEPARATOR,
+  SPIKE_PLACEMENT,
+  VULNERABLE_SPAN,
+} from "@gladlog/analysis/src/context/promptCarrierGrammar";
 import {
   isResRowLine,
   parseResRow,
@@ -169,6 +192,11 @@ import {
   CC_NOT_LANDED_TAG,
   POSSIBLE_EXPLANATIONS_RE_SRC,
 } from "@gladlog/analysis/src/context/timelineSections/setup";
+import {
+  isShieldOnEnemyLine,
+  SHIELD_ON_ENEMY_LEGEND,
+  SHIELD_ON_ENEMY_TAG,
+} from "@gladlog/analysis/src/context/timelineSections/shieldOnEnemy";
 import {
   BACKLASH_AURA_CC_TYPE,
   backlashCcTag,
@@ -315,6 +343,12 @@ import {
   spanHoldsOwnWallSecond,
 } from "@gladlog/analysis/src/utils/enemyDefensives";
 import {
+  EVASION_RANGED_MIN_CASTS,
+  RANGED_INTO_EVASION_LEGEND,
+  RANGED_INTO_EVASION_WORDS,
+  readRangedIntoEvasionClauses,
+} from "@gladlog/analysis/src/utils/evasionRangedShots";
+import {
   DURING_ABSORBED_TAG_RE_SRC,
   DURING_ATTACK_ACTIVITY,
   DURING_LONGEST_ATTACK_GAP,
@@ -334,6 +368,10 @@ import {
   parseKillWindowCastBarsBegun,
   VULNERABLE_OWNER_DAMAGE_RE_SRC,
 } from "@gladlog/analysis/src/utils/healerOffenseAnalysis";
+import {
+  KARMA_FED_UNDER_1K,
+  KARMA_NOT_FED_HEAD,
+} from "@gladlog/analysis/src/utils/karmaFeed";
 import {
   JUKE_LOOKBACK_MS,
   JUKED_BY_FAKE_HEAD,
@@ -355,9 +393,14 @@ import { CJK_LEAK } from "@gladlog/analysis/src/utils/localizedText";
 import { NO_PRESS_SUFFIX } from "@gladlog/analysis/src/utils/offensiveAuraOccurrences";
 import { STAYED_IN_NEAR_DEATH_PCT } from "@gladlog/analysis/src/utils/positionAnalysis";
 import { INTERP_MAX_GAP_MS } from "@gladlog/analysis/src/utils/positionSampling";
+import {
+  refusedPressesOnRosterLine,
+  type RefusedPressVisibility,
+} from "@gladlog/analysis/src/utils/refusedPressVisibility";
 import { toRenderSecond } from "@gladlog/analysis/src/utils/renderGrid";
 import {
   fmtTime,
+  NO_HEAL_CAST_LINE_TAG,
   parseWholeSeconds,
   RAW_LENGTH_LINE_TAGS,
 } from "@gladlog/analysis/src/utils/renderGrid";
@@ -370,6 +413,7 @@ import {
   ROUND_ENDED_WORDS,
   roundEndLegend,
   SOLO_SHUFFLE_BRACKET,
+  statesRoundEnd,
 } from "@gladlog/analysis/src/utils/roundEnd";
 import {
   carriesDodgeAllDamageLabel,
@@ -403,6 +447,18 @@ import path from "path";
 import type { IndexEntry } from "../corpus/buildCorpus";
 import { CoverageManifest } from "./coverageManifest";
 import type { DemonFormRefusal } from "./demonFormRefusals";
+import {
+  type CarrierObserver,
+  discover,
+  irrelevant,
+  malformed,
+  menuItem,
+  read,
+  readNumber,
+  tagged,
+  unknownTimelineTags,
+  withCarriers,
+} from "./promptCarriers";
 
 /** The single predicate for "a death-related line". The calibration's
  * removed-deaths perturbation and the sufficiency coverage gate here must use
@@ -461,6 +517,7 @@ export interface MatchQuality {
     hits: { term: string; count: number; sampleLines: number[] }[];
     totalHits: number;
   };
+  carrierCounts: Record<string, Omit<Parameters<CarrierObserver>[0], "gate">>;
   hardFailures: string[];
 }
 
@@ -1545,7 +1602,7 @@ function checkLegacyBurstSoloHealerHeldNote(lines: string[]): string[] {
   let rosterUnit: { id: string; spec: string; role: string } | null = null;
   for (const line of lines) {
     const u = line.match(
-      /^\s*<unit id="(\d+)" name="[^"]*" spec="([^"]*)" role="([^"]*)">/,
+      /^\s*<unit id="(\d+)" name="[^"]*" spec="([^"]*)" role="([^"]*)"[^>]*>/,
     );
     if (u) {
       rosterUnit = { id: u[1]!, spec: u[2]!, role: u[3]! };
@@ -1639,19 +1696,46 @@ const VULNERABLE_OWNER_DAMAGE = new RegExp(VULNERABLE_OWNER_DAMAGE_RE_SRC);
  * included — 78 lines of the 605 capture read `team damage 0k total` beside
  * a `your damage` above 0.
  */
-export function checkVulnerableOwnerDamage(lines: string[]): string[] {
-  const failures: string[] = [];
-  lines.forEach((line, i) => {
-    const m = line.match(VULNERABLE_OWNER_DAMAGE);
-    if (!m) return;
-    if (Number(m[2]) > Number(m[1]))
-      failures.push(
-        `line ${i + 1}: [VULNERABLE] your damage on it ${m[2]}k 大于同一目标的 team damage ${m[1]}k total`,
-      );
-  });
-  return failures;
-}
+export function checkVulnerableOwnerDamage(
+  lines: string[],
+  observe?: CarrierObserver,
+): string[] {
+  return withCarriers(
+    lines,
+    "checkVulnerableOwnerDamage",
+    tagged("vulnerable", "section", (line, body) => {
+      // Only the DPS template places "on" immediately after the span.
+      const normalized = discover(body);
+      const span = normalized.match(VULNERABLE_SPAN);
+      if (
+        span &&
+        normalized.slice(span[0].length).startsWith("on ") &&
+        !/your\s+(?:damage|dmg)|damage\s+by\s+you|you\s+cast\s+|free\s+<?\d+s\s+of\b/i.test(
+          normalized,
+        )
+      )
+        return irrelevant("DPS window without owner damage");
+      if (body.split(DAMAGE_ON_TARGET).length > 2)
+        return malformed("duplicate owner damage");
+      const amounts = line.match(VULNERABLE_OWNER_DAMAGE);
+      return amounts && VULNERABLE_SPAN.test(body)
+        ? read(amounts)
+        : malformed("VULNERABLE span or damage fields");
+    }),
+    observe,
+    (parsed) => {
+      const failures: string[] = [];
 
+      parsed.forEach(({ value: m, index: i }) => {
+        if (Number(m[2]) > Number(m[1]))
+          failures.push(
+            `line ${i + 1}: [VULNERABLE] your damage on it ${m[2]}k 大于同一目标的 team damage ${m[1]}k total`,
+          );
+      });
+      return failures;
+    },
+  );
+}
 const CONTESTED_LINE = new RegExp(CONTESTED_LINE_RE_SRC);
 
 /**
@@ -1853,30 +1937,47 @@ function statedRoundEnd(
  * duration (`… for Ns — position-based reach estimate`), and the legend of
  * the phrase is printed exactly when such a line is.
  */
-export function checkRootSampledSeconds(lines: string[]): string[] {
-  const failures: string[] = [];
+export function checkRootSampledSeconds(
+  lines: string[],
+  observe?: CarrierObserver,
+): string[] {
   const phrase = new RegExp(` ${ROOT_SAMPLED_SECONDS_RE_SRC} — `);
-  let rendered = 0;
-  for (const line of lines) {
-    if (!/^\d+:\d\d\s+\[ROOT\]\s/.test(line)) continue;
-    rendered++;
-    if (!phrase.test(line))
-      failures.push(
-        `[ROOT] 行没有用采样格数表达(in N sampled seconds):${line.slice(0, 160)}`,
-      );
-    if (/ for \d+s — (?:position-based reach estimate|could not )/.test(line))
-      failures.push(
-        `[ROOT] 行把采样格数写成了时长(for Ns):${line.slice(0, 160)}`,
-      );
-  }
-  const legend = lines.includes(ROOT_SAMPLED_SECONDS_LEGEND);
-  if (rendered > 0 && !legend)
-    failures.push("有 [ROOT] 行,但没有印 in N sampled seconds 的图例");
-  if (rendered === 0 && legend)
-    failures.push("没有 [ROOT] 行,却印了 in N sampled seconds 的图例");
-  return failures;
-}
+  return withCarriers(
+    lines,
+    "checkRootSampledSeconds",
+    tagged("root", "timeline", (line) =>
+      phrase.test(line)
+        ? read(line)
+        : malformed(
+            "[ROOT] 行没有用采样格数表达(in N sampled seconds)", ...
+              (/ for \d+s — (?:position-based reach estimate|could not )/.test(
+                line,
+              )
+                ? ["[ROOT] 行把采样格数写成了时长"]
+                : []),
+          ),
+    ),
+    observe,
+    (parsed, recognized) => {
+      const failures: string[] = [];
 
+      for (const { line } of parsed) {
+        if (
+          / for \d+s — (?:position-based reach estimate|could not )/.test(line)
+        )
+          failures.push(
+            `[ROOT] 行把采样格数写成了时长(for Ns):${line.slice(0, 160)}`,
+          );
+      }
+      const legend = lines.includes(ROOT_SAMPLED_SECONDS_LEGEND);
+      if (recognized > 0 && !legend)
+        failures.push("有 [ROOT] 行,但没有印 in N sampled seconds 的图例");
+      if (recognized === 0 && legend)
+        failures.push("没有 [ROOT] 行,却印了 in N sampled seconds 的图例");
+      return failures;
+    },
+  );
+}
 /**
  * Hard invariant (advice repair 02, C3): the `; read for Xs of the Ns lockout
  * — …` note at the end of a kicked `[CONSEQ]` line, read back through the
@@ -1974,70 +2075,82 @@ export function checkKillWindowCastBarBegun(lines: string[]): string[] {
  * same printed grid — with every cast it names inside those two printed
  * instants (`lockChainFacts`).
  */
-export function checkDeathSetupGaps(lines: string[]): string[] {
-  const failures: string[] = [];
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]!;
-    if (!line.includes("type=death-setup ")) continue;
-    const m = line.match(DEATH_SETUP_FACTS);
-    if (!m) continue;
-    const f = parseFactsBlock(m[1]!);
-    const last = f["lastRunS"];
-    const gaps = f["gaps"];
-    if (last === undefined && gaps === undefined) continue;
-    const fail = (why: string) =>
-      failures.push(`line ${i + 1}: death-setup ${why}`);
-    if (last === undefined) {
-      fail("prints gaps without lastRunS");
-      continue;
-    }
-    if (f["lockedS"] === undefined || !(Number(last) <= Number(f["lockedS"])))
-      fail(
-        `lastRunS=${last} is not inside lockedS=${f["lockedS"] ?? "(absent)"}`,
-      );
-    if (gaps === undefined) continue;
-    const spans = (f["chain"] ?? "")
-      .split("; ")
-      .filter((e) => !e.includes(" (root) "))
-      .map((e) => /(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)$/.exec(e))
-      .filter((x): x is RegExpExecArray => x !== null);
-    for (const g of gaps.split("; ")) {
-      const gm = /^(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?): (.+)$/.exec(g);
-      if (!gm) {
-        fail(`gaps entry "${g}" cannot be read`);
-        continue;
-      }
-      // forwards, and with no chain entry strictly inside it (codex round 7
-      // P3: endpoints matched one by one let a gap span a whole CC)
-      const gFrom = Number(gm[1]);
-      const gTo = Number(gm[2]);
-      if (
-        !spans.some((s) => s[2] === gm[1]) ||
-        !spans.some((s) => s[1] === gm[2])
-      )
-        fail(
-          `gaps entry ${gm[1]}-${gm[2]} does not run from one chain entry's end to another's start`,
-        );
-      else if (
-        gFrom > gTo ||
-        spans.some((s) => Number(s[1]) < gTo && Number(s[2]) > gFrom)
-      )
-        fail(
-          `gaps entry ${gm[1]}-${gm[2]} runs backwards or holds a chain entry`,
-        );
-      if (gm[3] === DEATH_SETUP_GAP_NO_CAST) continue;
-      for (const c of gm[3]!.split("、")) {
-        if (/^\+\d+ more$/.test(c)) continue;
-        const at = /(\d+(?:\.\d+)?)$/.exec(c);
-        if (!at || Number(at[1]) < Number(gm[1]) || Number(at[1]) > Number(gm[2]))
-          fail(`gaps entry ${gm[1]}-${gm[2]} names "${c}", outside it`);
-      }
-    }
-  }
-  return failures;
-}
-const DEATH_SETUP_FACTS = /facts=\{(.*)\}\s*$/;
+export function checkDeathSetupGaps(
+  lines: string[],
+  observe?: CarrierObserver,
+): string[] {
+  return withCarriers(
+    lines,
+    "checkDeathSetupGaps",
+    menuItem("death"),
+    observe,
+    (parsed) => {
+      const failures: string[] = [];
 
+      for (const { index: i, value: f } of parsed) {
+        const last = f["lastRunS"];
+        const gaps = f["gaps"];
+        if (last === undefined && gaps === undefined) continue;
+        const fail = (why: string) =>
+          failures.push(`line ${i + 1}: death-setup ${why}`);
+        if (last === undefined) {
+          fail("prints gaps without lastRunS");
+          continue;
+        }
+        if (
+          f["lockedS"] === undefined ||
+          !(Number(last) <= Number(f["lockedS"]))
+        )
+          fail(
+            `lastRunS=${last} is not inside lockedS=${f["lockedS"] ?? "(absent)"}`,
+          );
+        if (gaps === undefined) continue;
+        const spans = (f["chain"] ?? "")
+          .split("; ")
+          .filter((e) => !e.includes(" (root) "))
+          .map((e) => /(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)$/.exec(e))
+          .filter((x): x is RegExpExecArray => x !== null);
+        for (const g of gaps.split("; ")) {
+          const gm = /^(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?): (.+)$/.exec(g);
+          if (!gm) {
+            fail(`gaps entry "${g}" cannot be read`);
+            continue;
+          }
+          // forwards, and with no chain entry strictly inside it (codex round 7
+          // P3: endpoints matched one by one let a gap span a whole CC)
+          const gFrom = Number(gm[1]);
+          const gTo = Number(gm[2]);
+          if (
+            !spans.some((s) => s[2] === gm[1]) ||
+            !spans.some((s) => s[1] === gm[2])
+          )
+            fail(
+              `gaps entry ${gm[1]}-${gm[2]} does not run from one chain entry's end to another's start`,
+            );
+          else if (
+            gFrom > gTo ||
+            spans.some((s) => Number(s[1]) < gTo && Number(s[2]) > gFrom)
+          )
+            fail(
+              `gaps entry ${gm[1]}-${gm[2]} runs backwards or holds a chain entry`,
+            );
+          if (gm[3] === DEATH_SETUP_GAP_NO_CAST) continue;
+          for (const c of gm[3]!.split("、")) {
+            if (/^\+\d+ more$/.test(c)) continue;
+            const at = /(\d+(?:\.\d+)?)$/.exec(c);
+            if (
+              !at ||
+              Number(at[1]) < Number(gm[1]) ||
+              Number(at[1]) > Number(gm[2])
+            )
+              fail(`gaps entry ${gm[1]}-${gm[2]} names "${c}", outside it`);
+          }
+        }
+      }
+      return failures;
+    },
+  );
+}
 /** The roster's log-owner row with its name: the one unit an own-reflect
  * note is about. */
 const OWN_REFLECT_OWNER_ROSTER_LINE = /<unit\s+id="(\d+)"\s+name="([^"]+)"[^>]*\brole="log owner"/;
@@ -2675,22 +2788,44 @@ const CC_OTHER_END_STATEMENT = new RegExp(
  * claim the producer refuses to make (a control shorter than its table
  * length is not thereby "ended early").
  */
-export function checkCcEndCauseNotLogged(lines: string[]): string[] {
-  const failures: string[] = [];
-  lines.forEach((line, i) => {
-    if (!line.includes(CC_END_CAUSE_NOT_LOGGED)) return;
-    const fail = (why: string) =>
-      failures.push(
-        `line ${i + 1}: 「${CC_END_CAUSE_NOT_LOGGED}」${why} —— ${line.trim().slice(0, 180)}`,
-      );
-    if (!/^\s*\d+:\d{2}\s+\[CC ON (?:TEAM|ENEMY)\]/.test(line))
-      return fail("不在 [CC ON TEAM] / [CC ON ENEMY] 行上");
-    if (!/\) \| <1s|\) \(<1s\)/.test(line)) fail("所在的行没有印 <1s");
-    if (CC_OTHER_END_STATEMENT.test(line)) fail("与该行另一处结束说明并存");
-  });
-  return failures;
-}
+export function checkCcEndCauseNotLogged(
+  lines: string[],
+  observe?: CarrierObserver,
+): string[] {
+  return withCarriers(
+    lines,
+    "checkCcEndCauseNotLogged",
+    {
+      recognizes: (line) =>
+        discover(line)
+          .toLowerCase()
+          .replace(/\s+/g, " ")
+          .replace(" - ", " — ")
+          .replace("no cause logged", "cause not logged")
+          .includes(CC_END_CAUSE_NOT_LOGGED),
+      parse: (line) =>
+        CC_NOTE_ROW.test(line) && line.includes(CC_END_CAUSE_NOT_LOGGED)
+          ? read(line)
+          : malformed("expected stamped control end note"),
+    },
+    observe,
+    (parsed) => {
+      const failures: string[] = [];
 
+      parsed.forEach(({ line, index: i }) => {
+        const fail = (why: string) =>
+          failures.push(
+            `line ${i + 1}: 「${CC_END_CAUSE_NOT_LOGGED}」${why} —— ${line.trim().slice(0, 180)}`,
+          );
+        if (!CONTROL_NOTE_TAG.test(line))
+          return fail("不在 [CC ON TEAM] / [CC ON ENEMY] 行上");
+        if (!/\) \| <1s|\) \(<1s\)/.test(line)) fail("所在的行没有印 <1s");
+        if (CC_OTHER_END_STATEMENT.test(line)) fail("与该行另一处结束说明并存");
+      });
+      return failures;
+    },
+  );
+}
 /** `formatCcRefreshed`'s clause, whole. */
 const CC_REFRESHED_NOTE = new RegExp(CC_REFRESHED_NOTE_RE_SRC.slice(0, -1));
 /** A control's length where a break took the `| Ns` slot: `after 2s (cut
@@ -2857,9 +2992,10 @@ export function checkNoEventAfterRoundEnd(lines: string[]): string[] {
  *     `[DEATH]` at 2:28 — on 360 of the 432 such lines of the 605-file
  *     capture's Solo Shuffle contexts.
  *  4. The legend states which instant that is (`roundEndLegend`, the
- *     producer's own lines for the header's bracket) whenever a timeline line
- *     says the round ended (`ROUND_ENDED_WORDS`) — checked on a prompt that
- *     carries the timeline's legend at all.
+ *     producer's own lines for the header's bracket) whenever an event line
+ *     or a `[RES]` row says the round ended (`statesRoundEnd`, the producer's
+ *     own test) — checked on a prompt that carries the timeline's legend at
+ *     all.
  *
  * The one second is the grid: the start is floored (`fmtTime`), the length
  * rounded to the nearest second (`renderedCcSeconds`), so start + N lands on
@@ -2888,9 +3024,7 @@ export function checkAuraEndWithinRound(lines: string[]): string[] {
   const where = `${end.says}在 ${fmtTime(end.second)}`;
   // 4. one definition in the legend, when a line of the timeline needs it
   if (lines.some((l) => TIMELINE_LEGEND_HEAD.test(l))) {
-    const stated = lines.findIndex(
-      (l) => LEADING_TIME.test(l) && l.includes(ROUND_ENDED_WORDS),
-    );
+    const stated = lines.findIndex(statesRoundEnd);
     const bracket = lines
       .map((l) => l.match(BRACKET_HEADER)?.[1])
       .find((b) => b !== undefined);
@@ -3057,22 +3191,45 @@ export function checkUnpurgedWithinRound(lines: string[]): string[] {
  * uncut ones, e.g. `10–15s: 95.9k HPS | 15–15.015s: 1385.8k HPS`, counted
  * in T650.
  */
-const HEALING_BUCKET_RE = /(\d+(?:\.\d+)?)–(\d+(?:\.\d+)?)s: -?[\d.]+k HPS/g;
-export function checkHealingShortTail(lines: string[]): string[] {
-  const failures: string[] = [];
-  lines.forEach((line, i) => {
-    if (!line.includes("[HEALING]")) return;
-    const buckets = [...line.matchAll(HEALING_BUCKET_RE)];
-    if (buckets.length < 2) return;
-    const tail = buckets[buckets.length - 1]!;
-    if (isFoldedHealingTail(Number(tail[1]), Number(tail[2])))
-      failures.push(
-        `line ${i + 1}: [HEALING] 的末桶 ${tail[1]}–${tail[2]}s 不足 1 秒却没有并入前一桶(R166/R206)—— ${line.trim().slice(0, 200)}`,
-      );
-  });
-  return failures;
-}
+export function checkHealingShortTail(
+  lines: string[],
+  observe?: CarrierObserver,
+): string[] {
+  return withCarriers(
+    lines,
+    "checkHealingShortTail",
+    tagged("healing", "section", (_, body) => {
+      const block = body.trim();
+      if (block === NO_HEALING) return read([]);
+      const fields = block.split(COLUMN_SEPARATOR);
+      if (!OVERHEAL_FIELD.test(fields.pop() ?? "") || !fields.length)
+        return malformed("HEALING buckets or Overheal");
+      const buckets: RegExpMatchArray[] = [];
+      for (const field of fields) {
+        const bucket = field.match(HEALING_BUCKET);
+        if (!bucket) return malformed("HEALING bucket span / HPS");
+        if (Number(bucket[1]) > Number(bucket[2]))
+          return malformed("reversed healing bucket");
+        buckets.push(bucket);
+      }
+      return read(buckets);
+    }),
+    observe,
+    (parsed) => {
+      const failures: string[] = [];
 
+      parsed.forEach(({ line, index: i, value: buckets }) => {
+        if (buckets.length < 2) return;
+        const tail = buckets[buckets.length - 1]!;
+        if (isFoldedHealingTail(Number(tail[1]), Number(tail[2])))
+          failures.push(
+            `line ${i + 1}: [HEALING] 的末桶 ${tail[1]}–${tail[2]}s 不足 1 秒却没有并入前一桶(R166/R206)—— ${line.trim().slice(0, 200)}`,
+          );
+      });
+      return failures;
+    },
+  );
+}
 /**
  * Untranslated (client-locale) spell / unit names. The prompt is English by
  * contract, so a CJK run is a renderer printing a logged name instead of
@@ -3401,10 +3558,10 @@ export function checkCcAvoidedLandedConsistency(lines: string[]): string[] {
       : Number(m[1]) * 60 + Number(m[2]);
     // …and so is a Grounding Totem credit: its stamp is the instant the
     // spell went into the totem, and the producer leaves a later landing
-    // to a later cast of that caster (`landedOnPlayer(…, ownTrigger)`),
-    // which this text cannot see — the next trap landing on the shaman
-    // inside the first trap's 60 s (pipeline T512). Certain here: the same
-    // caster's landing at that instant.
+    // to a later cast of that caster (`castAgainAfterGrounded`), which this
+    // text cannot see — the next trap landing on the shaman inside the
+    // first trap's 60 s (pipeline T512). Certain here: the same caster's
+    // landing at that instant that the line does not call a recast's.
     const intoTotem = /; Grounding Totem\b/.test(line);
     const { beforeMs, afterMs } = ccLandedMatchWindowMs(
       m[4]!,
@@ -3426,7 +3583,10 @@ export function checkCcAvoidedLandedConsistency(lines: string[]): string[] {
       // user ruling 2026-10-27) is answered by one landing in the second(s)
       // that recast can render in: [line second + N, line second + 1 + N)
       .filter((t, k, all) => {
-        const r = logged ? CC_AVOIDED_RECAST_RE.exec(line.trimEnd()) : null;
+        const r =
+          logged || intoTotem
+            ? CC_AVOIDED_RECAST_RE.exec(line.trimEnd())
+            : null;
         if (!r) return true;
         const lineS = Number(m[1]) * 60 + Number(m[2]);
         // N is rounded to 0.1 s (codex 20-G1: a 0.96 s recast prints +1.0s
@@ -3521,7 +3681,6 @@ export function checkWarlockPurgeFollowsPet(lines: string[]): string[] {
   return failures;
 }
 
-const CC_AVOIDED_DATA_LINE = /^\s*\d+:\d{2}\s+\[CC AVOIDED\?\]/;
 // the second half: `; <avoidance> active`, or — a failed-control row (IMMUNE;
 // since T120 MISS, DODGE …) the sweep could credit to nothing
 // (corpusFactScan2 immunityTableForward, 2026-10-22)
@@ -3529,7 +3688,7 @@ const CC_AVOIDED_DATA_LINE = /^\s*\d+:\d{2}\s+\[CC AVOIDED\?\]/;
 // (`(DR: … Immune)` / `(a Cyclone was on them)`), or the list of those that
 // stand (`possibleExplanations`)
 const CC_AVOIDED_OUTCOME = new RegExp(
-  String.raw`\) (?:(?:did not land|logged (\S+)); (?!either )|logged (?:IMMUNE(?: \((?:DR: [^)]+ Immune|a Cyclone was on them)\)|${POSSIBLE_EXPLANATIONS_RE_SRC})?|([A-Z]+))(?: — recast landed \+\d+\.\ds)?$)`,
+  String.raw`\) (?:(?:did not land|logged (\S+)); (?!either )|logged (?:IMMUNE(?: \((?:DR: [^)]+ Immune|a Cyclone was on them)\)|${POSSIBLE_EXPLANATIONS_RE_SRC})?|([A-Z]+))(?:${CC_AVOIDED_RECAST_RE.source})?$)`,
 );
 
 /**
@@ -3544,30 +3703,41 @@ const CC_AVOIDED_OUTCOME = new RegExp(
  * `logged <TYPE>` whose type is outside that set. Both forms are still read
  * by `checkCcAvoidedLandedConsistency` (its pattern stops at `(by`).
  */
-export function checkCcAvoidedMissType(lines: string[]): string[] {
-  const failures: string[] = [];
-  lines.forEach((line, i) => {
-    if (!CC_AVOIDED_DATA_LINE.test(line)) return;
-    // without the demon form, which `checkDemonFormStartNote` reads
-    const m = withoutDemonFormNote(line).match(CC_AVOIDED_OUTCOME);
-    if (!m)
-      failures.push(
-        `line ${i + 1}: [CC AVOIDED?] 前半句既不是 did not land 也不是 logged <TYPE> —— ${line.trim().slice(0, 140)}`,
-      );
-    else if (m[1] !== undefined && !CONTROL_FAILED_MISS_TYPES.has(m[1]))
-      failures.push(
-        `line ${i + 1}: [CC AVOIDED?] 写 logged ${m[1]},但 ${m[1]} 不是能断定控制没落地的 miss 类型 —— ${line.trim().slice(0, 140)}`,
-      );
-    // m[2]: the uncredited form of another failed-control type (T120) —
-    // printed bare; a cause only ever follows IMMUNE
-    else if (m[2] !== undefined && !CONTROL_FAILED_MISS_TYPES.has(m[2]))
-      failures.push(
-        `line ${i + 1}: [CC AVOIDED?] 写 logged ${m[2]},但 ${m[2]} 不是能断定控制没落地的 miss 类型 —— ${line.trim().slice(0, 140)}`,
-      );
-  });
-  return failures;
-}
+export function checkCcAvoidedMissType(
+  lines: string[],
+  observe?: CarrierObserver,
+): string[] {
+  return withCarriers(
+    lines,
+    "checkCcAvoidedMissType",
+    tagged("avoided", "timeline", (line) => {
+      const outcome = withoutDemonFormNote(line).match(CC_AVOIDED_OUTCOME);
+      return outcome
+        ? read(outcome)
+        : malformed(
+            "[CC AVOIDED?] 前半句既不是 did not land 也不是 logged <TYPE>",
+          );
+    }),
+    observe,
+    (parsed) => {
+      const failures: string[] = [];
 
+      parsed.forEach(({ line, index: i, value: m }) => {
+        if (m[1] !== undefined && !CONTROL_FAILED_MISS_TYPES.has(m[1]))
+          failures.push(
+            `line ${i + 1}: [CC AVOIDED?] 写 logged ${m[1]},但 ${m[1]} 不是能断定控制没落地的 miss 类型 —— ${line.trim().slice(0, 140)}`,
+          );
+        // m[2]: the uncredited form of another failed-control type (T120) —
+        // printed bare; a cause only ever follows IMMUNE
+        else if (m[2] !== undefined && !CONTROL_FAILED_MISS_TYPES.has(m[2]))
+          failures.push(
+            `line ${i + 1}: [CC AVOIDED?] 写 logged ${m[2]},但 ${m[2]} 不是能断定控制没落地的 miss 类型 —— ${line.trim().slice(0, 140)}`,
+          );
+      });
+      return failures;
+    },
+  );
+}
 /**
  * `[DEATH] … (PvP Trinket available)` vs the `[CC ON TEAM]` lines (triage
  * 2026-09-29 enemy-def F-E28, user ruling A28 2026-09-30). The bare tag
@@ -4155,7 +4325,6 @@ export function checkPeelOptionConsistency(lines: string[]): string[] {
 const CC_BOOKMARK_DATA_LINE = /^\s*\d+:\d{2}–\d+:\d{2}\s+\[CC BOOKMARK\]/;
 const CC_BOOKMARK_LINE =
   /^\s*(\d+):(\d{2})–(\d+):(\d{2})\s+\[CC BOOKMARK\]\s+(.+?) → (\S+): (?:during your Burst #(\d+) \((\d+):(\d{2})–(\d+):(\d{2})\) on \S+, their healer was not CC'd|(\S+) did (\d+)% of (\S+)'s damage taken in the \[DMG SPIKE\] (\d+):(\d{2})–(\d+):(\d{2})) \| at (\d+):(\d{2}): [\d.]+yd, DR Full(?:, (\S+) PvP trinket (?:ready|on cooldown))?$/;
-const BURST_LEDGER_LINE = /^\s*Burst #(\d+) — (\d+):(\d{2})–(\d+):(\d{2}) \|/;
 const DMG_SPIKE_BOUNDS_LINE =
   /^\s*(\d+):(\d{2})–(\d+):(\d{2})\s+\[DMG SPIKE\]\s+(\S+) \(/;
 const YOU_CC_LINE = /^\s*(\d+):(\d{2})\s+\[YOU\] \[CC\]\s+(.+?) →/;
@@ -5748,73 +5917,119 @@ export function checkGuardianSpiritSaveClause(lines: string[]): string[] {
  * `absorbed Nk in all` (each figure is rounded to 1k on its own, so the sum
  * may differ by one per figure — and a part under 0.5k is not printed at
  * all: KARMA_UNPRINTED_PARTS_K covers those), the clause sits on a Touch of
- * Karma line, no player is listed twice, and `nobody pressed into it` names
- * no player.
+ * Karma line, no player is listed twice, and a head without a
+ * player's share (`KARMA_NOT_FED_HEAD`, `KARMA_FED_UNDER_1K`) has none after it.
  */
 /** Parts the clause leaves out because they round to 0k: up to three
  * players and the three unnamed parts, each under 0.5k. */
 const KARMA_UNPRINTED_PARTS_K = 3;
 
-export function checkKarmaFedClause(lines: string[]): string[] {
-  const failures: string[] = [];
-  lines.forEach((line, i) => {
-    const at = line.indexOf(" | fed by");
-    if (at < 0 || !line.includes("[ENEMY DEF]")) return;
-    const fail = (why: string) =>
-      failures.push(
-        `line ${i + 1}: Touch of Karma fed-by clause (${why}) —— ${line.trim().slice(0, 220)}`,
-      );
-    if (!line.slice(0, at).includes("Touch of Karma"))
-      return fail("not a Touch of Karma line");
-    const parts = line.slice(at + 3).split(" · ");
-    const head = parts[0]!;
-    const total = parts
-      .map((p) => p.match(/^absorbed (\d+)k in all by \d+:\d\d$/))
-      .find(Boolean);
-    const sent = parts.find((p) => p.startsWith("sent back: "));
-    if (!sent) return fail("no `sent back`");
-    let figures: number[] = [];
-    const players: string[] = [];
-    const nobody = head.startsWith("fed by: nobody pressed into it");
-    if (nobody) {
-      // no per-player figure
-    } else {
-      const first = head.match(
-        /^fed by \(pressed \d+ s or more after it went up\): (\S+) (\d+)k$/,
-      );
-      if (!first) return fail("unreadable head");
-      players.push(first[1]!);
-      figures.push(Number(first[2]));
-    }
-    for (const p of parts.slice(1)) {
-      if (p === sent || /^absorbed \d+k in all by /.test(p)) continue;
-      const dots = p.match(/^DoTs already ticking: (\d+)k$/);
-      const before = p.match(/^pressed before that: (\d+)k$/);
-      const rest = p.match(/^procs \/ auto-attacks \/ pets: (\d+)k$/);
-      const player = p.match(/^(\S+) (\d+)k$/);
-      const m = dots ?? before ?? rest ?? player;
-      if (!m) return fail(`unreadable part "${p}"`);
-      if (player && !dots && !before && !rest) players.push(player[1]!);
-      figures = figures.concat(Number(m[m.length - 1]));
-    }
-    if (new Set(players).size !== players.length) fail("a player listed twice");
-    if (nobody && players.length > 0)
-      fail("`nobody pressed into it` beside a player's figure");
-    if (figures.some((n) => n === 0)) fail("a 0k figure");
-    if (!total) {
-      if (figures.length) fail("figures without `absorbed Nk in all`");
-      return;
-    }
-    const sum = figures.reduce((a, b) => a + b, 0);
-    if (
-      Math.abs(sum - Number(total[1])) >
-      figures.length + KARMA_UNPRINTED_PARTS_K
+const karmaLabels = [
+  ...Object.values(KARMA_FEED_LABELS),
+  "nobody pressed into it", // Recognize legacy evidence only. Never render it.
+].map((s) => s.toLowerCase());
+function hasKarmaEvidence(line: string) {
+  if (
+    /\b(?:fed[ -]+(?:by|from)|absorbed\s+from|absorbed\s+\d+k\s+in\s+all|in\s+all\s+by|sent\s+back\s*:)/i.test(
+      line,
     )
-      fail(`parts sum to ${sum}k, total says ${total[1]}k`);
-  });
-  return failures;
+  )
+    return true;
+  const words = line.toLowerCase().replace(/\s+/g, " ");
+  return karmaLabels.some((label) => words.includes(label));
 }
 
+export function checkKarmaFedClause(
+  lines: string[],
+  observe?: CarrierObserver,
+): string[] {
+  const defense = tagged("defense", "timeline", (line) => {
+    if (!hasKarmaEvidence(discover(line)))
+      return irrelevant("defense without feed evidence");
+    if (line.split("k in all by ").length > 2)
+      return malformed("duplicate absorbed total");
+    const at = line.indexOf(KARMA_FEED_LEAD);
+    return at < 0 ? malformed("ENEMY DEF fed by clause") : read(at);
+  });
+  return withCarriers(
+    lines,
+    "checkKarmaFedClause",
+    {
+      ...defense,
+      recognizes(line) {
+        if (defense.recognizes(line)) return true;
+        const normalized = discover(line);
+        return (
+          /Touch\s+of Karma/i.test(normalized) && hasKarmaEvidence(normalized)
+        );
+      },
+    },
+    observe,
+    (parsed) => {
+      const failures: string[] = [];
+
+      parsed.forEach(({ line, index: i, value: at }) => {
+        const fail = (why: string) =>
+          failures.push(
+            `line ${i + 1}: Touch of Karma fed-by clause (${why}) —— ${line.trim().slice(0, 220)}`,
+          );
+        if (!line.slice(0, at).includes("Touch of Karma"))
+          return fail("not a Touch of Karma line");
+        const parts = line
+          .slice(at + COLUMN_SEPARATOR.length)
+          .split(KARMA_PART_SEPARATOR);
+        const head = parts[0]!;
+        const total = parts.map((p) => p.match(KARMA_TOTAL)).find(Boolean);
+        const sent = parts.find((p) => p.startsWith("sent back: "));
+        if (!sent) return fail("no `sent back`");
+        let figures: number[] = [];
+        const players: string[] = [];
+        const nobody = head.startsWith(KARMA_NOT_FED_HEAD);
+        const under1k = head.endsWith(` it went up): ${KARMA_FED_UNDER_1K}`);
+        if (nobody || under1k) {
+          // no per-player figure
+        } else {
+          const first = head.match(
+            /^fed by \(pressed \d+ s or more after it went up\): (\S+) (\d+)k$/,
+          );
+          if (!first) return fail("unreadable head");
+          players.push(first[1]!);
+          figures.push(Number(first[2]));
+        }
+        for (const p of parts.slice(1)) {
+          if (p === sent || KARMA_TOTAL.test(p)) continue;
+          const label = [
+            KARMA_FEED_LABELS.dots,
+            KARMA_FEED_LABELS.before,
+            KARMA_FEED_LABELS.rest,
+          ].find((name) => p.startsWith(name + ": "));
+          const m = label
+            ? p.slice(label.length + 2).match(/^(\d+)k$/)
+            : p.match(/^(\S+) (\d+)k$/);
+          if (!m) return fail(`unreadable part "${p}"`);
+          if (!label) players.push(m[1]!);
+          figures = figures.concat(Number(m[m.length - 1]));
+        }
+        if (new Set(players).size !== players.length)
+          fail("a player listed twice");
+        if ((nobody || under1k) && players.length > 0)
+          fail("no player's share is stated, beside a player's figure");
+        if (figures.some((n) => n === 0)) fail("a 0k figure");
+        if (!total) {
+          if (figures.length) fail("figures without `absorbed Nk in all`");
+          return;
+        }
+        const sum = figures.reduce((a, b) => a + b, 0);
+        if (
+          Math.abs(sum - Number(total[1])) >
+          figures.length + KARMA_UNPRINTED_PARTS_K
+        )
+          fail(`parts sum to ${sum}k, total says ${total[1]}k`);
+      });
+      return failures;
+    },
+  );
+}
 /** A `cd:` entry whose return is exact: `Name(Ns)` — no `a–b` range, no `≤`,
  * no charge suffix. */
 const RES_CD_EXACT = /^(.*)\((\d+)s\)$/;
@@ -7200,22 +7415,42 @@ export function checkEnemyDefSaveEffect(lines: string[]): string[] {
  * `[HEALER EXPOSURE]` line does (`HEALER_EXPOSURE_LINE_RE`) — never without
  * one, never missing beside one.
  */
-export function checkHealerExposureLegendCarrier(lines: string[]): string[] {
+export function checkHealerExposureLegendCarrier(
+  lines: string[],
+  observe?: CarrierObserver,
+): string[] {
   const legendAt = lines.findIndex(
     (l) => l === HEALER_EXPOSURE_DANGER_LEGEND[0],
   );
-  const carried = lines.some((l) => HEALER_EXPOSURE_LINE_RE.test(l));
-  if (legendAt >= 0 && !carried)
-    return ["[HEALER EXPOSURE] legend explains a burst label no line carries"];
-  if (legendAt < 0 && carried)
-    return [
-      "[HEALER EXPOSURE] line's burst label printed without its legend entry (relative to the whole round)",
-    ];
-  if (legendAt >= 0 && lines[legendAt + 1] !== HEALER_EXPOSURE_DANGER_LEGEND[1])
-    return ["[HEALER EXPOSURE] legend entry printed incomplete"];
-  return [];
-}
+  return withCarriers(
+    lines,
+    "checkHealerExposureLegendCarrier",
+    tagged("exposure", "timeline", (line) =>
+      HEALER_EXPOSURE_LINE_RE.test(line)
+        ? read(line)
+        : malformed("HEALER EXPOSURE burst label"),
+    ),
+    observe,
+    (parsed, carried) => {
+      const failures: string[] = [];
 
+      if (legendAt >= 0 && !carried)
+        failures.push(
+          "[HEALER EXPOSURE] legend explains a burst label no line carries",
+        );
+      if (legendAt < 0 && carried)
+        failures.push(
+          "[HEALER EXPOSURE] line's burst label printed without its legend entry (relative to the whole round)",
+        );
+      if (
+        legendAt >= 0 &&
+        lines[legendAt + 1] !== HEALER_EXPOSURE_DANGER_LEGEND[1]
+      )
+        failures.push("[HEALER EXPOSURE] legend entry printed incomplete");
+      return failures;
+    },
+  );
+}
 /**
  * User rulings R58 + R61 (2026-11-18): Greater Invisibility
  * (`INVISIBLE_FACT_LINE_IDS`) is no damage reduction and no immunity — its
@@ -7426,6 +7661,48 @@ export function checkSchoolLimitedImmuneLabel(lines: string[]): string[] {
   if (lines.includes(schoolImmunityLegend(false)))
     failures.push(
       "`immune to magic` 的图例仍把 Cloak of Shadows 列为整段魔法免疫",
+    );
+  return failures;
+}
+
+/**
+ * HardFailure class (FIX-EVASION-RANGED, user ruling C, 2026-12-26): what
+ * became of our ranged attacks fired into an Evasion is a clause of that
+ * Evasion's `[ENEMY DEF]` line and of no other. Its outcomes add up to its
+ * total, which is never under the fewest that make one, and its legend is
+ * printed with it and only with it.
+ */
+const EVASION_ENEMY_DEF_LINE =
+  /^\s*\d+:\d{2}\s+\[ENEMY DEF\] {3}.*?: Evasion \(/;
+export function checkRangedIntoEvasion(lines: string[]): string[] {
+  const legend = new Set(RANGED_INTO_EVASION_LEGEND);
+  const failures: string[] = [];
+  let carried = false;
+  lines.forEach((line, i) => {
+    if (legend.has(line) || !line.includes(RANGED_INTO_EVASION_WORDS)) return;
+    carried = true;
+    const at = `line ${i + 1}`;
+    const text = line.trim().slice(0, 200);
+    if (!EVASION_ENEMY_DEF_LINE.test(line))
+      failures.push(`${at}: 远程攻击进闪避的结果写在了别的行上 —— ${text}`);
+    const clauses = readRangedIntoEvasionClauses(line);
+    if (clauses.length !== line.split(RANGED_INTO_EVASION_WORDS).length - 1)
+      failures.push(`${at}: 远程攻击进闪避的结果读不回来 —— ${text}`);
+    for (const c of clauses) {
+      if (c.total !== c.listed)
+        failures.push(
+          `${at}: 远程攻击进闪避 ${c.total} 发,列出的结果加起来是 ${c.listed} —— ${text}`,
+        );
+      if (c.total < EVASION_RANGED_MIN_CASTS)
+        failures.push(
+          `${at}: 远程攻击进闪避只有 ${c.total} 发,不足 ${EVASION_RANGED_MIN_CASTS} 发 —— ${text}`,
+        );
+    }
+  });
+  const printed = RANGED_INTO_EVASION_LEGEND.filter((l) => lines.includes(l));
+  if (printed.length !== (carried ? RANGED_INTO_EVASION_LEGEND.length : 0))
+    failures.push(
+      `远程攻击进闪避:正文${carried ? "有" : "没有"}这一段,图例印了 ${printed.length}/${RANGED_INTO_EVASION_LEGEND.length} 行`,
     );
   return failures;
 }
@@ -7711,9 +7988,6 @@ export function checkBurstWindowRefConsistency(lines: string[]): string[] {
   return failures;
 }
 
-const OFFENSIVE_WINDOW_LINE =
-  /\[OFFENSIVE WINDOW\]\s+(\d+):(\d+)–(\d+):(\d+)\s+\|\s+peak spike\s+.*?over\s+(\d+):(\d+)–(\d+):(\d+)(.*?)\s+\|\s+CDs:/;
-
 /**
  * HardFailure class (GH #99 item 4): verifies that each [OFFENSIVE WINDOW] line's
  * peak spike placement marker matches the spike's placement relative to the window
@@ -7721,64 +7995,69 @@ const OFFENSIVE_WINDOW_LINE =
  *
  * Imports `peakSpikePlacement` and `PEAK_SPIKE_MARKERS` from `@gladlog/analysis`.
  */
-export function checkOffensiveWindowSpikeMarker(lines: string[]): string[] {
-  const failures: string[] = [];
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]!;
-    if (
-      !line.includes("[OFFENSIVE WINDOW]") ||
-      !line.includes("| peak spike")
-    ) {
-      continue;
-    }
-    const m = line.match(OFFENSIVE_WINDOW_LINE);
-    if (!m) {
-      failures.push(
-        `line ${i + 1}: [OFFENSIVE WINDOW] 无法解析 window / peak spike 区间`,
-      );
-      continue;
-    }
-    const windowToSeconds = Number(m[3]) * 60 + Number(m[4]);
-    const spikeFromSeconds = Number(m[5]) * 60 + Number(m[6]);
-    const spikeToSeconds = Number(m[7]) * 60 + Number(m[8]);
+export function checkOffensiveWindowSpikeMarker(
+  lines: string[],
+  observe?: CarrierObserver,
+): string[] {
+  return withCarriers(
+    lines,
+    "checkOffensiveWindowSpikeMarker",
+    tagged("offensive", "timeline", (line, body) => {
+      const header = line.match(OFFENSIVE_WINDOW_HEADER);
+      if (header?.[5] === NO_CREDITED_SPIKE_CLAUSE)
+        return irrelevant("no credited spike");
+      const spike = body.match(SPIKE_PLACEMENT);
+      return spike
+        ? read(spike)
+        : malformed("[OFFENSIVE WINDOW] 无法解析 window / peak spike 区间");
+    }),
+    observe,
+    (parsed) => {
+      const failures: string[] = [];
 
-    const placement = peakSpikePlacement(
-      windowToSeconds,
-      spikeFromSeconds,
-      spikeToSeconds,
-    );
-    const requiredMarker = PEAK_SPIKE_MARKERS[placement].trim();
-    const rawMarker = m[9] ?? "";
-    const presentMarker = rawMarker.trim();
+      for (const { index: i, value: m } of parsed) {
+        const windowToSeconds = Number(m[3]) * 60 + Number(m[4]);
+        const spikeFromSeconds = Number(m[5]) * 60 + Number(m[6]);
+        const spikeToSeconds = Number(m[7]) * 60 + Number(m[8]);
 
-    if (presentMarker !== requiredMarker) {
-      if (requiredMarker === "") {
-        failures.push(
-          `line ${i + 1}: [OFFENSIVE WINDOW] peak spike 区间 ${m[5]}:${m[6]}–${m[7]}:${m[8]} 位于窗口 ${m[1]}:${m[2]}–${m[3]}:${m[4]} 内,不应有标注 ${presentMarker}`,
+        if (spikeFromSeconds > spikeToSeconds)
+          failures.push(`line ${i + 1}: reversed spike`);
+        const placement = peakSpikePlacement(
+          windowToSeconds,
+          spikeFromSeconds,
+          spikeToSeconds,
         );
-      } else if (presentMarker === "") {
-        failures.push(
-          `line ${i + 1}: [OFFENSIVE WINDOW] peak spike 区间 ${m[5]}:${m[6]}–${m[7]}:${m[8]} 相对窗口 ${m[1]}:${m[2]}–${m[3]}:${m[4]} 为 ${placement},缺少标注 ${requiredMarker}`,
-        );
-      } else {
-        failures.push(
-          `line ${i + 1}: [OFFENSIVE WINDOW] peak spike 区间 ${m[5]}:${m[6]}–${m[7]}:${m[8]} 相对窗口 ${m[1]}:${m[2]}–${m[3]}:${m[4]} 为 ${placement},标注应为 ${requiredMarker},实为 ${presentMarker}`,
-        );
+        const requiredMarker = PEAK_SPIKE_MARKERS[placement].trim();
+        const rawMarker = m[9] ?? "";
+        const presentMarker = rawMarker.trim();
+
+        if (presentMarker !== requiredMarker) {
+          if (requiredMarker === "") {
+            failures.push(
+              `line ${i + 1}: [OFFENSIVE WINDOW] peak spike 区间 ${m[5]}:${m[6]}–${m[7]}:${m[8]} 位于窗口 ${m[1]}:${m[2]}–${m[3]}:${m[4]} 内,不应有标注 ${presentMarker}`,
+            );
+          } else if (presentMarker === "") {
+            failures.push(
+              `line ${i + 1}: [OFFENSIVE WINDOW] peak spike 区间 ${m[5]}:${m[6]}–${m[7]}:${m[8]} 相对窗口 ${m[1]}:${m[2]}–${m[3]}:${m[4]} 为 ${placement},缺少标注 ${requiredMarker}`,
+            );
+          } else {
+            failures.push(
+              `line ${i + 1}: [OFFENSIVE WINDOW] peak spike 区间 ${m[5]}:${m[6]}–${m[7]}:${m[8]} 相对窗口 ${m[1]}:${m[2]}–${m[3]}:${m[4]} 为 ${placement},标注应为 ${requiredMarker},实为 ${presentMarker}`,
+            );
+          }
+        } else if (requiredMarker !== "" && !rawMarker.startsWith(" ")) {
+          failures.push(
+            `line ${i + 1}: [OFFENSIVE WINDOW] 标注 ${presentMarker} 前缺少空格`,
+          );
+        }
       }
-    } else if (requiredMarker !== "" && !rawMarker.startsWith(" ")) {
-      failures.push(
-        `line ${i + 1}: [OFFENSIVE WINDOW] 标注 ${presentMarker} 前缺少空格`,
-      );
-    }
-  }
-  return failures;
+      return failures;
+    },
+  );
 }
-
 /** A timeline `[OFFENSIVE WINDOW]` header: its own span and the clause
  * between the span and `CDs:` (the legend's mention of the tag has no
  * timestamp column and does not match). */
-const OFFENSIVE_WINDOW_HEADER =
-  /^\s*\d+:\d{2}\s+\[OFFENSIVE WINDOW\]\s+(\d+):(\d{2})–(\d+):(\d{2}) \| (.*) \| CDs: /;
 const OFFENSIVE_WINDOW_PEAK_CLAUSE =
   /^peak spike (\d+\.\d{2})M on (\S+) \(.*\) over (\d+):(\d{2})–(\d+):(\d{2})(?: \([^)]*\))?$/;
 const DMG_SPIKE_AMOUNT_LINE =
@@ -8037,31 +8316,60 @@ export function checkOffensiveWindowHeaderSpan(lines: string[]): string[] {
  * (`analyzeBurstLedger` drops it before grouping now). No tolerance: both
  * sides print the same seconds.
  */
-export function checkBurstLedgerSpellSpans(lines: string[]): string[] {
-  const failures: string[] = [];
-  const toS = (m: string, ss: string) => Number(m) * 60 + Number(ss);
-  lines.forEach((line, i) => {
-    const h = line.match(BURST_LEDGER_LINE);
-    if (!h) return;
-    const headerFrom = toS(h[2]!, h[3]!);
-    const headerTo = toS(h[4]!, h[5]!);
-    const spells = line.slice(line.indexOf("|") + 1).split(" + ");
-    for (const sp of spells) {
-      const m = sp.match(/ (\d+):(\d{2})–(\d+):(\d{2})\s*$/);
-      if (!m) continue;
-      const from = toS(m[1]!, m[2]!);
-      const to = toS(m[3]!, m[4]!);
-      const at = `line ${i + 1}: Burst #${h[1]} 的 ${sp.trim()}`;
-      if (to < from) failures.push(`${at} 结束早于开始`);
-      // inside the header's span (codex 20-F15-20: `0:05–0:20` under a
-      // `0:10–0:20` header passed)
-      if (from < headerFrom || from > headerTo || to > headerTo)
-        failures.push(`${at} 不在整段 ${h[2]}:${h[3]}–${h[4]}:${h[5]} 之内`);
-    }
-  });
-  return failures;
-}
+export function checkBurstLedgerSpellSpans(
+  lines: string[],
+  observe?: CarrierObserver,
+): string[] {
+  return withCarriers(
+    lines,
+    "checkBurstLedgerSpellSpans",
+    {
+      recognizes: (line) =>
+        BURST_ROW_START.test(discover(line)) ||
+        /^\s*(?:your\s+)?burst\s+#?\d+\s+—/i.test(discover(line)),
+      parse: (line) => {
+        const h = line.match(BURST_HEADER);
+        if (!h) return malformed("Burst # header span");
+        const spans: RegExpMatchArray[] = [];
+        if (/\d+:\d+.*\d+:\d+ & /.test(h[6]))
+          return malformed("spell separator");
+        const spells = h[6].split(SPELL_SEPARATOR);
+        for (const sp of spells) {
+          if (spells.length === 1 && SINGLE_SPELL.test(sp)) break;
+          const span = sp.match(BURST_SPELL);
+          if (!span) return malformed(`Burst #${h[1]} spell span`);
+          spans.push(span);
+        }
+        return read({ h, spans });
+      },
+    },
+    observe,
+    (parsed) => {
+      const failures: string[] = [];
 
+      const toS = (m: string, ss: string) => Number(m) * 60 + Number(ss);
+      parsed.forEach(({ index: i, value: { h, spans } }) => {
+        const headerFrom = toS(h[2]!, h[3]!);
+        const headerTo = toS(h[4]!, h[5]!);
+        if (headerFrom > headerTo)
+          failures.push(`line ${i + 1}: reversed burst`);
+        for (const m of spans) {
+          const from = toS(m[1]!, m[2]!);
+          const to = toS(m[3]!, m[4]!);
+          const at = `line ${i + 1}: Burst #${h[1]} 的 ${m[0].trim()}`;
+          if (to < from) failures.push(`${at} 结束早于开始`);
+          // inside the header's span (codex 20-F15-20: `0:05–0:20` under a
+          // `0:10–0:20` header passed)
+          if (from < headerFrom || from > headerTo || to > headerTo)
+            failures.push(
+              `${at} 不在整段 ${h[2]}:${h[3]}–${h[4]}:${h[5]} 之内`,
+            );
+        }
+      });
+      return failures;
+    },
+  );
+}
 /**
  * `[CD PRIOR]`'s crossing reads ONE unit: "<unit> fell below that at m:ss
  * (N%)" is that unit's `[STATE]` reading at that second (the producer's
@@ -8203,6 +8511,170 @@ export function checkKickWaitedOutConsistency(lines: string[]): string[] {
         `line ${i + 1}: kick-eaten 说「等满锁定」但首次施法 ${w[1]}s < lockout ${f["lockout"] ?? "(缺)"}s`,
       );
   }
+  return failures;
+}
+
+/**
+ * A kick-eaten line may say the player waited, or cast nothing, only when the
+ * log could show their refused presses. The client writes SPELL_CAST_FAILED
+ * for its own player alone; read from another player's log the same round said
+ * "waited out the lockout" over eight refused presses. The roster line states
+ * when they cannot be read (`refusedPressesRosterAttr`), and then `postKick`
+ * may speak of successful casts only: never "waited out the lockout", never
+ * "no cast …".
+ */
+const POST_KICK_NEEDS_REFUSALS = /^(?:waited out the lockout|no cast )/;
+
+/**
+ * What the prompt itself says of the log owner's refused presses. No log
+ * owner line, or more than one, establishes nothing: "unknown", so a claim
+ * that needs them fails rather than passing unread.
+ */
+function ownerRefusalsStated(lines: string[]): RefusedPressVisibility {
+  const owners = lines.filter((l) => LOG_OWNER_UNIT.test(l));
+  return owners.length === 1
+    ? refusedPressesOnRosterLine(owners[0]!)
+    : "unknown";
+}
+
+export function checkKickClaimNeedsRefusedPresses(lines: string[]): string[] {
+  const visible = ownerRefusalsStated(lines);
+  if (visible === "yes") return [];
+  const failures: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (!line.includes("type=kick-eaten ")) continue;
+    const m = line.match(MENU_LINE_FACTS);
+    if (!m) continue;
+    const postKick = parseFactsBlock(m[1]!)["postKick"] ?? "";
+    if (POST_KICK_NEEDS_REFUSALS.test(postKick))
+      failures.push(
+        `line ${i + 1}: 名单行没有确立读得到本人的被拒按键(${visible}),kick-eaten 却断言「${postKick}」`,
+      );
+  }
+  return failures;
+}
+
+/**
+ * No line may say a player did not press something (user ruling 2026-12-31):
+ * every prompt has teammates and enemies, and the game writes refused presses
+ * for the player who recorded the log alone (`refusedPressesVisible`). What
+ * the log can say is "no successful cast logged". Two parts:
+ *  - an `[UNUSED…]` that needs `KIT_UNUSED_LEGEND` (`kitUnusedNeedsLegend`:
+ *    anyone's but a log owner's whose refused presses can be read) without it;
+ *  - the literal claim (`pressDenialsIn`) anywhere, but on the
+ *    `[NO HEAL CAST]` line of a log owner whose refused presses can be read.
+ */
+/** Between a negative subject and its verb: words of one clause. */
+const SAME_CLAUSE = String.raw`(?:,? (?!(?:and|or|but|that|which|who|when|while|after|before|if|whether|because|as|so|where|than|until|from|with|is|the log)\b)[\w'’-]+){0,8}?`;
+const PRESSED = String.raw`(?:pressed|tried|attempted|(?:bothered|managed|chose|cared) to (?:press|try))`;
+/** The ways a sentence denies a press or a try, English and Chinese. */
+const PRESS_DENIAL = new RegExp(
+  [
+    // did not press, never even tried, has not yet been pressed, didn't press
+    String.raw`\b(?:never|not|\w+n['’]t)(?: (?:\w+ly|else|ever|even|once|yet|just|then|be|been|being|was|were|had|has|have|having)){0,3} (?:press(?:e[ds]|ing)?|tr(?:y|ied|ying)|attempt(?:ed|ing)?)\b`,
+    // nobody on the team has pressed, none of them pressed, neither pressed
+    String.raw`\b(?:nobody|no[ -]one|none|nothing|neither|not (?:one|a single))\b${SAME_CLAUSE},? ${PRESSED}\b`,
+    // no friendly pressed, no heal pressed, no teammate of yours had pressed
+    String.raw`\bno (?!(?:row|cast|successful)\b)[\w'’-]+${SAME_CLAUSE},? ${PRESSED}\b`,
+    String.raw`\bnor (?:did|has|had|have) (?:[\w'’-]+ ){1,4}?(?:press|try|pressed|tried)\b`,
+    // pressed nothing, pressed no wall
+    String.raw`\b(?:press(?:e[ds]|ing)?|tried) (?:nothing|none|neither|no \w+)\b`,
+    // without pressing, failed to press, not one press, made no press
+    String.raw`\b(?:without|instead of|avoided)(?: (?:ever|even|once))? (?:pressing|trying|attempting)\b`,
+    String.raw`\b(?:refused|failed|declined|neglected|forgot|omitted) to (?:(?:ever|even) )?(?:press|try|attempt)\b`,
+    String.raw`\b(?:(?:zero|not one|not a single) (?:press(?:es)?|attempts?)|(?:made|with|there (?:was|were)) no (?:press(?:es)?|attempts?)(?= (?:at|by|from|on)\b))\b`,
+    String.raw`\bunpressed\b`,
+    // 未按 / 没按 / 没有按下 / 从未按过 / 没有人按 / 没有及时按 / 无人尝试;
+    // not 无法按, 没能按 (an inability), 未见按键 (no row of it)
+    String.raw`(?:未|没|不曾|无)[^,.;:!?()，。；：、！？（）「」|见录法能可受须需]{0,8}?(?:按(?!不|时|照|键位|钮)|尝试)`,
+  ].join("|"),
+  "gi",
+);
+/** Left out: an instruction not to say it; an effect no key stands behind (a
+ * passive); "could not press", "cannot press" (controlled or locked out — the
+ * log shows that of anyone). */
+const PRESS_DENIAL_ALLOWED_AFTER =
+  /(?:\b(?:never|do not|don['’]t) (?:phrase|say|write|claim|infer|that)\b[^.;]*|\bpassives |\[no press logged\]`\) — |\b(?:could|can) )$/i;
+const PRESS_INABILITY = /^(?:can|could|couldn|won|wouldn)['’]?t\b/i;
+export function pressDenialsIn(
+  text: string,
+): { index: number; text: string }[] {
+  return [...text.matchAll(PRESS_DENIAL)]
+    .filter(
+      (m) =>
+        !PRESS_INABILITY.test(m[0]) &&
+        !PRESS_DENIAL_ALLOWED_AFTER.test(text.slice(0, m.index)),
+    )
+    .map((m) => ({ index: m.index, text: m[0] }));
+}
+
+export function checkPressClaimNeedsRefusedPresses(lines: string[]): string[] {
+  const failures: string[] = [];
+  const visible = ownerRefusalsStated(lines);
+  let ofOwner = false;
+  const unseen = lines.findIndex((l) => {
+    if (l.trimStart().startsWith("<unit id=")) ofOwner = LOG_OWNER_UNIT.test(l);
+    return (
+      /^\s*<(?:cooldowns|pvp_toolkit)>/.test(l) &&
+      l.includes("[UNUSED") &&
+      kitUnusedNeedsLegend(ofOwner, visible)
+    );
+  });
+  if (unseen >= 0 && !lines.includes(KIT_UNUSED_LEGEND))
+    failures.push(
+      `line ${unseen + 1}: [UNUSED] 标在读不到被拒按键的单位上,却没有印说明它不等于「没按」的图例`,
+    );
+  lines.forEach((l, i) => {
+    if (visible === "yes" && l.includes(NO_HEAL_CAST_LINE_TAG)) return;
+    for (const m of pressDenialsIn(l))
+      failures.push(
+        `line ${i + 1}: 写了「${l.slice(Math.max(0, m.index - 30), m.index + m.text.length)}」—— 日志只看得见录制者本人的被拒按键,别人只能说没有成功施放记录`,
+      );
+  });
+  return failures;
+}
+
+/**
+ * The same log, the ORDER of the kick-eaten rows (user ruling 2026-12-31):
+ * when the roster line says the player's refused presses cannot be read, "no
+ * successful cast …" may not lead as if they had pressed nothing
+ * (`postKickSeverityRank`, tier 0). It then shares the middle tier, where the
+ * rows go by pressure (`kickPressureTierOfFacts`, the ranking's own tiers)
+ * and then by time. Only a row whose text puts it in the middle tier is
+ * compared: a switch by a hard cast, an empower or a channel may rank lower.
+ */
+const POST_KICK_IDLE = /^no (?:successful )?cast /;
+const POST_KICK_MAY_RANK_LAST =
+  /^acted on another school (?!.*; not a hard cast\))/;
+export function checkKickOrderNeedsRefusedPresses(lines: string[]): string[] {
+  const visible = ownerRefusalsStated(lines);
+  if (visible === "yes") return [];
+  const rows = lines.flatMap((line, i) => {
+    if (!line.includes("type=kick-eaten ")) return [];
+    const m = line.match(MENU_LINE_FACTS);
+    if (!m) return [];
+    const facts = parseFactsBlock(m[1]!);
+    return [
+      {
+        line: i + 1,
+        postKick: facts["postKick"] ?? "",
+        tier: kickPressureTierOfFacts(facts),
+        t: Number(facts["t"]),
+      },
+    ];
+  });
+  const failures: string[] = [];
+  rows.forEach((a, i) => {
+    if (!POST_KICK_IDLE.test(a.postKick)) return;
+    for (const b of rows.slice(i + 1)) {
+      if (POST_KICK_MAY_RANK_LAST.test(b.postKick)) continue;
+      if (b.tier < a.tier || (b.tier === a.tier && b.t < a.t))
+        failures.push(
+          `line ${a.line}: 名单行没有确立读得到本人的被拒按键(${visible}),「${a.postKick}」(t=${a.t}) 却排在压力更高或更早的 kick-eaten(line ${b.line}, t=${b.t})前面`,
+        );
+    }
+  });
   return failures;
 }
 
@@ -8747,6 +9219,89 @@ export function checkBareRosterPossessive(lines: string[]): string[] {
 }
 
 /**
+ * `[SHIELD ON ENEMY]` states what the log shows and judges nothing (user
+ * ruling 2026-12-31: a group shield picks nobody, and the log does not say
+ * who the player meant). Every line that carries the tag is the head of the
+ * renderer's own legend, word for word to its end, or one of the renderer's
+ * own forms with a spell name it can print; the legend is printed once, with
+ * the lines and only with them, as the last of the prompt's legend, and the
+ * phrases only these lines and their legend use appear nowhere else. A judgement
+ * in other words, elsewhere in the prompt, is beyond this check.
+ */
+const JUDGING_WORD =
+  /\b(?:mistak\w*|should\w*|wast\w*|wrong\w*|error\w*|misplay\w*|misus\w*|accident\w*|careless\w*|bad|badly|poor\w*|unnecessar\w*|instead|avoid\w*|better|unfortunate\w*|cost)\b/i;
+const SHIELD_ON_ENEMY_TERMS = new RegExp(
+  [
+    "SHIELD ON ENEMY",
+    "group shield",
+    "no target chosen",
+    "no press of its own",
+    "it came when an earlier",
+    "pressed on (?:them|another unit)\\b",
+    "it also landed on",
+    "(?:Mind Control|Dominant Mind) was on them",
+    "was on them when (?:it landed|the shield)",
+    "the shield was pressed",
+    "ate of your team's",
+    "absorbed (?:\\S+|under 1k) of your team's",
+    "used up after",
+    "no end in the log",
+    "(?:dispelled|stolen) after \\d",
+  ].join("|"),
+  "i",
+);
+export function checkShieldOnEnemyLines(lines: string[]): string[] {
+  const failures: string[] = [];
+  let legends = 0;
+  let facts = 0;
+  lines.forEach((line, i) => {
+    const quoted = line.trim().slice(0, 200);
+    if (!line.includes(SHIELD_ON_ENEMY_TAG)) {
+      // its words, anywhere but in its lines and their legend
+      if (
+        SHIELD_ON_ENEMY_TERMS.test(line) &&
+        !SHIELD_ON_ENEMY_LEGEND.includes(line)
+      )
+        failures.push(
+          `line ${i + 1}: words of the [SHIELD ON ENEMY] lines outside them — ${quoted}`,
+        );
+      return;
+    }
+    if (line === SHIELD_ON_ENEMY_LEGEND[0]) {
+      legends++;
+      SHIELD_ON_ENEMY_LEGEND.forEach((l, k) => {
+        if (lines[i + k] !== l)
+          failures.push(
+            `line ${i + k + 1}: the [SHIELD ON ENEMY] legend is not the renderer's — ${(lines[i + k] ?? "").trim().slice(0, 200)}`,
+          );
+      });
+      // it is the last of the prompt's legend: a blank line, the perspective
+      const end = i + SHIELD_ON_ENEMY_LEGEND.length;
+      if (lines[end] !== "" || !lines[end + 1]?.startsWith("[PERSPECTIVE: "))
+        failures.push(
+          `line ${end + 1}: more of the [SHIELD ON ENEMY] legend than the renderer's — ${`${lines[end] ?? ""}${lines[end + 1] ?? ""}`.trim().slice(0, 200)}`,
+        );
+      return;
+    }
+    facts++;
+    const word = JUDGING_WORD.exec(line)?.[0];
+    if (word)
+      failures.push(
+        `line ${i + 1}: [SHIELD ON ENEMY] judges ("${word}") — ${quoted}`,
+      );
+    if (!isShieldOnEnemyLine(line))
+      failures.push(
+        `line ${i + 1}: [SHIELD ON ENEMY] is none of the forms the log supports — ${quoted}`,
+      );
+  });
+  if (legends !== (facts > 0 ? 1 : 0))
+    failures.push(
+      `[SHIELD ON ENEMY]: ${facts} lines and ${legends} legends — the legend goes with the lines, once`,
+    );
+  return failures;
+}
+
+/**
  * A STAYED IN line's "you moved N yd" calls the yards the owner's own only
  * when no forced move lies between the span's two ends
  * (`forcedDisplacement.ts` `forcedMovesInRenderedSpan` — the reading the
@@ -9090,62 +9645,65 @@ export function checkSyncWindowLockLength(lines: string[]): string[] {
  * quoted contrast must clear the same min-contrast door the producer used —
  * a line citing numbers that argue against its own accusation is a
  * hardFailure, not a style problem. */
-export function checkSyncWindowRefConsistency(lines: string[]): string[] {
-  const failures: string[] = [];
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]!;
-    if (!line.includes("type=missed-sync-window ")) continue;
-    const m = line.match(/facts=\{(.*)\}\s*$/);
-    if (!m) {
-      failures.push(`line ${i + 1}: missed-sync-window 行无 facts`);
-      continue;
-    }
-    const f = parseFactsBlock(m[1]!);
-    const cellKey = f.cellKey ?? "";
-    if (!cellKey) {
-      failures.push(
-        `line ${i + 1}: missed-sync-window 缺 cellKey,无法核对语料参照`,
-      );
-      continue;
-    }
-    const ref = lookupSyncWindowPrior(cellKey);
-    if (!ref) {
-      failures.push(
-        `line ${i + 1}: missed-sync-window 引用了表里查不到/不够样本的单元格 ${cellKey}`,
-      );
-      continue;
-    }
-    const expect: Record<string, string> = {
-      cellKey: ref.cellKey,
-      refN: String(ref.nEntered + ref.nUnentered),
-      refKillEntered: String(ref.killEnteredPct),
-      refKillUnentered: String(ref.killUnenteredPct),
-    };
-    for (const [k, v] of Object.entries(expect))
-      if (f[k] !== v)
-        failures.push(
-          `line ${i + 1}: missed-sync-window ${k}=${f[k]} 与参照表 ${v} 不一致(${ref.cellKey})`,
-        );
-    const rendered = {
-      killEnteredPct: Number(f.refKillEntered),
-      killUnenteredPct: Number(f.refKillUnentered),
-    };
-    if (
-      !Number.isFinite(rendered.killEnteredPct) ||
-      !Number.isFinite(rendered.killUnenteredPct)
-    ) {
-      failures.push(
-        `line ${i + 1}: missed-sync-window 的 refKillEntered/refKillUnentered 不是数字,无法核对最小对比度门槛`,
-      );
-    } else if (!syncRefClearsMinContrast(rendered)) {
-      failures.push(
-        `line ${i + 1}: missed-sync-window 引用的对比度只有 ${syncRefContrastPp(rendered)} pp(${f.refKillEntered}% vs ${f.refKillUnentered}%),低于门槛 ${SYNC_REF_MIN_CONTRAST_PP} pp —— 被引用的数字在反驳这条指控(${ref.cellKey})`,
-      );
-    }
-  }
-  return failures;
-}
+export function checkSyncWindowRefConsistency(
+  lines: string[],
+  observe?: CarrierObserver,
+): string[] {
+  return withCarriers(
+    lines,
+    "checkSyncWindowRefConsistency",
+    menuItem("sync"),
+    observe,
+    (parsed) => {
+      const failures: string[] = [];
 
+      for (const { index: i, value: f } of parsed) {
+        const cellKey = f.cellKey ?? "";
+        if (!cellKey) {
+          failures.push(
+            `line ${i + 1}: missed-sync-window 缺 cellKey,无法核对语料参照`,
+          );
+          continue;
+        }
+        const ref = lookupSyncWindowPrior(cellKey);
+        if (!ref) {
+          failures.push(
+            `line ${i + 1}: missed-sync-window 引用了表里查不到/不够样本的单元格 ${cellKey}`,
+          );
+          continue;
+        }
+        const expect: Record<string, string> = {
+          cellKey: ref.cellKey,
+          refN: String(ref.nEntered + ref.nUnentered),
+          refKillEntered: String(ref.killEnteredPct),
+          refKillUnentered: String(ref.killUnenteredPct),
+        };
+        for (const [k, v] of Object.entries(expect))
+          if (f[k] !== v)
+            failures.push(
+              `line ${i + 1}: missed-sync-window ${k}=${f[k]} 与参照表 ${v} 不一致(${ref.cellKey})`,
+            );
+        const rendered = {
+          killEnteredPct: Number(f.refKillEntered),
+          killUnenteredPct: Number(f.refKillUnentered),
+        };
+        if (
+          !Number.isFinite(rendered.killEnteredPct) ||
+          !Number.isFinite(rendered.killUnenteredPct)
+        ) {
+          failures.push(
+            `line ${i + 1}: missed-sync-window 的 refKillEntered/refKillUnentered 不是数字,无法核对最小对比度门槛`,
+          );
+        } else if (!syncRefClearsMinContrast(rendered)) {
+          failures.push(
+            `line ${i + 1}: missed-sync-window 引用的对比度只有 ${syncRefContrastPp(rendered)} pp(${f.refKillEntered}% vs ${f.refKillUnentered}%),低于门槛 ${SYNC_REF_MIN_CONTRAST_PP} pp —— 被引用的数字在反驳这条指控(${ref.cellKey})`,
+          );
+        }
+      }
+      return failures;
+    },
+  );
+}
 const CD_WASTE_ROW = /\bid=cd-waste:([^:\s]+):(\d+) type=cd-waste /;
 
 /** `ARENA_LEFT_NOTE` after the unit's label. */
@@ -10136,7 +10694,6 @@ function fmtMmSs(seconds: number): string {
 // facts={t=140.2, kind=trinket-early, deathT=145.9, …}". `type=` gives the
 // candidate type; the fact block (parsed by `parseFactsBlock`) gives every
 // named time fact, not just the leading `t=` the "when" prefix shows.
-const MENU_LINE_TYPE = /\btype=(\S+)/;
 const MENU_LINE_FACTS = /facts=\{(.*)\}\s*$/;
 
 /**
@@ -10204,14 +10761,19 @@ export function scanMenuTRenderGrid(
       (l) => l.trimStart().startsWith(fmtTime(sec)) && l.includes(marker),
     );
 
-  const results: MenuTRenderGridResult[] = [];
+  const isKick = (spec: MenuTRenderGridSpec) =>
+    spec.type === "kick-eaten" &&
+    spec.marker === "[KICK]" &&
+    spec.factKey === "t";
+  const results = specs.some(isKick) ? kickGrid(lines).results : [];
+  const other = specs.filter((s) => !isKick(s));
   lines.forEach((line, i) => {
     if (!line.trimStart().startsWith("- id=")) return;
     const typeM = line.match(MENU_LINE_TYPE);
     const factsM = line.match(MENU_LINE_FACTS);
     if (!typeM || !factsM) return;
     const type = typeM[1]!;
-    const relevant = specs.filter((s) => s.type === type);
+    const relevant = other.filter((s) => s.type === type);
     if (relevant.length === 0) return;
     const facts = parseFactsBlock(factsM[1]!);
     for (const spec of relevant) {
@@ -10219,14 +10781,9 @@ export function scanMenuTRenderGrid(
       if (raw === undefined || !/^\d+(?:\.\d+)?$/.test(raw)) continue;
       const t = Number(raw);
       const flooredSecond = Math.floor(t);
-      const status: MenuTRenderGridStatus = hasMarkerAt(
-        flooredSecond,
-        spec.marker,
-      )
-        ? "ok"
-        : hasMarkerAt(flooredSecond - 1, spec.marker)
-          ? "off-by-one"
-          : "no-marker";
+      const status = gridStatus(flooredSecond, (second) =>
+        hasMarkerAt(second, spec.marker),
+      );
       results.push({
         type,
         factKey: spec.factKey,
@@ -10237,27 +10794,80 @@ export function scanMenuTRenderGrid(
       });
     }
   });
-  return results;
+  return results.sort((a, b) => a.lineIndex - b.lineIndex);
 }
-
+function gridStatus(
+  second: number,
+  hasMarker: (s: number) => boolean,
+): MenuTRenderGridStatus {
+  return hasMarker(second)
+    ? "ok"
+    : hasMarker(second - 1)
+      ? "off-by-one"
+      : "no-marker";
+}
 /** Gate wrapper: kick-eaten's `t` only. The other specs
  * (death/missed-cleanse's `t`, death-setup's `deathT`) are real,
  * corpus-verified instances of the SAME bug (see the doc comment above) and
  * were fixed the same way, but this particular hardFailure text is
  * kick-eaten-specific per the fix's scope; `scanMenuTRenderGrid`'s full
  * spec list is what `menuTRenderGridScan.ts` audits going forward. */
-export function checkMenuTRenderGrid(lines: string[]): string[] {
-  return scanMenuTRenderGrid(
-    lines,
-    MENU_T_RENDER_GRID_SPECS.filter((s) => s.type === "kick-eaten"),
-  )
+export function checkMenuTRenderGrid(
+  lines: string[],
+  observe?: CarrierObserver,
+): string[] {
+  const { results, failures } = kickGrid(lines, observe);
+  const offGrid = results
     .filter((r) => r.status === "off-by-one")
     .map(
       (r) =>
         `line ${r.lineIndex + 1}: type=kick-eaten t=${r.t} floors to ${fmtTime(r.flooredSecond)} but its [KICK] marker sits one render-grid second earlier at ${fmtTime(r.flooredSecond - 1)} (fmtFactNum's toFixed(1) rounded an x.95–x.99 timestamp up past the whole-second boundary fmtTime floors to)`,
     );
-}
 
+  return [...failures, ...offGrid];
+}
+function kickGrid(lines: string[], observe?: CarrierObserver) {
+  const results: MenuTRenderGridResult[] = [];
+  const gate = "checkMenuTRenderGrid";
+  const failures = withCarriers(
+    lines,
+    gate,
+    menuItem("kick"),
+    observe,
+    (parsed) =>
+      withCarriers(
+        lines,
+        gate,
+        tagged("kick", "timeline", (line, body) =>
+          / interrupted | missed — |^\s+your .+ — /.test(body)
+            ? read(line.split(/\s/, 1)[0])
+            : malformed("[KICK] expected interrupt or miss"),
+        ),
+        observe,
+        (markers) => {
+          const stamps = new Set(markers.map((m) => m.value));
+          for (const { index: lineIndex, value } of parsed) {
+            const t = readNumber(value.t)!;
+            const flooredSecond = Math.floor(t);
+            const status = gridStatus(
+              flooredSecond,
+              (s) => s >= 0 && stamps.has(fmtTime(s)),
+            );
+            results.push({
+              type: "kick-eaten",
+              factKey: "t",
+              lineIndex,
+              t,
+              flooredSecond,
+              status,
+            });
+          }
+          return [];
+        },
+      ),
+  );
+  return { results, failures };
+}
 /** The heal rows of an `Observed responses` note keep a first landed heal
  * apart from the largest one (repair 01a: a +1853 ms largest heal stood in
  * for a +202 ms first one). The rows are a sample, so this checks what the
@@ -10800,7 +11410,22 @@ export function checkMatch(
     return { term, count, sampleLines };
   }).filter((h) => h.count > 0);
 
-  const hardFailures: string[] = [];
+  const carrierCounts: MatchQuality["carrierCounts"] = {};
+  // kick-eaten contributes both a menu reader and a marker reader.
+  const observe: CarrierObserver = ({ gate, ignoredByReason, ...counts }) => {
+    const total = (carrierCounts[gate] ??= {
+      recognized: 0,
+      ignored: 0,
+      parsed: 0,
+      rejected: 0,
+      ignoredByReason: {},
+    });
+    for (const key of ["recognized", "ignored", "parsed", "rejected"] as const)
+      total[key] += counts[key];
+    for (const [reason, n] of Object.entries(ignoredByReason))
+      total.ignoredByReason[reason] = (total.ignoredByReason[reason] ?? 0) + n;
+  };
+  const hardFailures: string[] = unknownTimelineTags(lines);
   if (friendlyDeaths.missing.length > 0) {
     hardFailures.push(
       `friendly death(s) absent from prompt: ${friendlyDeaths.missing.join(", ")}`,
@@ -10821,7 +11446,7 @@ export function checkMatch(
   hardFailures.push(
     ...checkBurstSoloHealerHeldNote(lines, entry.healerHeldBurstOverlaps),
   );
-  hardFailures.push(...checkVulnerableOwnerDamage(lines));
+  hardFailures.push(...checkVulnerableOwnerDamage(lines, observe));
   hardFailures.push(...checkContestedCastRisk(lines));
   hardFailures.push(...checkEnemyCcKitLanded(lines));
   hardFailures.push(...checkKillWindowWithinRound(lines));
@@ -10829,17 +11454,17 @@ export function checkMatch(
   hardFailures.push(...checkChannelInterruptedFadeExpired(lines));
   hardFailures.push(...checkNoEventAfterRoundEnd(lines));
   hardFailures.push(...checkUnpurgedWithinRound(lines));
-  hardFailures.push(...checkHealingShortTail(lines));
-  hardFailures.push(...checkCcEndCauseNotLogged(lines));
+  hardFailures.push(...checkHealingShortTail(lines, observe));
+  hardFailures.push(...checkCcEndCauseNotLogged(lines, observe));
   hardFailures.push(...checkCcRefreshedNote(lines));
   hardFailures.push(...checkBehaviorPriorConsistency(lines));
   hardFailures.push(...checkBurstWindowRefConsistency(lines));
-  hardFailures.push(...checkOffensiveWindowSpikeMarker(lines));
+  hardFailures.push(...checkOffensiveWindowSpikeMarker(lines, observe));
   hardFailures.push(...checkOffensiveWindowSpikeCredit(lines));
   hardFailures.push(...checkOffensiveWindowHeaderSpan(lines));
-  hardFailures.push(...checkBurstLedgerSpellSpans(lines));
+  hardFailures.push(...checkBurstLedgerSpellSpans(lines, observe));
   hardFailures.push(...checkDmgSpikeListCap(lines));
-  hardFailures.push(...checkSyncWindowRefConsistency(lines));
+  hardFailures.push(...checkSyncWindowRefConsistency(lines, observe));
   hardFailures.push(...checkSyncWindowLockLength(lines));
   hardFailures.push(...checkSyncWindowReadyCdHolders(lines));
   hardFailures.push(...checkSyncWindowOwnerPart(lines));
@@ -10851,28 +11476,32 @@ export function checkMatch(
   hardFailures.push(...checkCdPriorCrossingHp(lines));
   hardFailures.push(...checkCrisisHpStateConsistency(lines));
   hardFailures.push(...checkCrisisStateTickPresent(lines));
-  hardFailures.push(...checkMenuTRenderGrid(lines));
+  hardFailures.push(...checkMenuTRenderGrid(lines, observe));
   hardFailures.push(...checkObservedResponseSampling(lines));
   hardFailures.push(...checkExternalStretchNote(lines));
   hardFailures.push(...checkPressOpportunityNote(lines));
   hardFailures.push(...checkMatchEndAfterFirstDeath(lines));
   hardFailures.push(...checkDefensiveAvailableAfterPress(lines));
   hardFailures.push(...checkDefensiveAvailableRefusedNote(lines));
-  hardFailures.push(...checkDeathSetupGaps(lines));
+  hardFailures.push(...checkDeathSetupGaps(lines, observe));
   hardFailures.push(...checkKillWindowCastBarBegun(lines));
   hardFailures.push(...checkConseqReadSpan(lines));
-  hardFailures.push(...checkRootSampledSeconds(lines));
+  hardFailures.push(...checkRootSampledSeconds(lines, observe));
   hardFailures.push(...checkCdWasteReadScope(lines));
   hardFailures.push(...checkOwnReflectNote(lines));
   hardFailures.push(...checkSaveAllocationNote(lines));
   hardFailures.push(...checkCjkLeak(lines));
   hardFailures.push(...checkKickWaitedOutConsistency(lines));
+  hardFailures.push(...checkKickClaimNeedsRefusedPresses(lines));
+  hardFailures.push(...checkKickOrderNeedsRefusedPresses(lines));
+  hardFailures.push(...checkPressClaimNeedsRefusedPresses(lines));
   hardFailures.push(...checkCdHoardedOwnerFree(lines));
   hardFailures.push(...checkCdHoardedAttemptInWindow(lines));
   hardFailures.push(...checkLegendCrossReferences(lines));
   hardFailures.push(...checkFindingsCountFollowsMenu(lines));
   hardFailures.push(...checkBareRosterPossessive(lines));
   hardFailures.push(...checkStayedInForcedMove(lines));
+  hardFailures.push(...checkShieldOnEnemyLines(lines));
   hardFailures.push(...checkKickEatenRefusedForAnotherReason(lines));
   hardFailures.push(...checkKickEatenLowInsideLockout(lines));
   hardFailures.push(...checkKickEatenOwnCdInsideLockout(lines));
@@ -10881,10 +11510,11 @@ export function checkMatch(
   hardFailures.push(...checkEnemyDefRefConsistency(lines));
   hardFailures.push(...checkEnemyDefSaveEffect(lines));
   hardFailures.push(...checkInvisibilityIsNoDefense(lines));
-  hardFailures.push(...checkHealerExposureLegendCarrier(lines));
+  hardFailures.push(...checkHealerExposureLegendCarrier(lines, observe));
   hardFailures.push(...checkFormCooldownPressSpacing(lines));
   hardFailures.push(...checkEnemyDefEndNotLogged(lines));
   hardFailures.push(...checkSchoolLimitedImmuneLabel(lines));
+  hardFailures.push(...checkRangedIntoEvasion(lines));
   hardFailures.push(...checkKillAttemptUpSinceEndLogged(lines));
   hardFailures.push(...checkBrokeOutRefConsistency(lines));
   hardFailures.push(...checkFactsBlockIntegrity(lines));
@@ -10897,7 +11527,7 @@ export function checkMatch(
   hardFailures.push(...checkDuringExternalConsistency(lines));
   hardFailures.push(...checkConseqHpStateConsistency(lines));
   hardFailures.push(...checkCcAvoidedLandedConsistency(lines));
-  hardFailures.push(...checkCcAvoidedMissType(lines));
+  hardFailures.push(...checkCcAvoidedMissType(lines, observe));
   hardFailures.push(...checkWarlockPurgeFollowsPet(lines));
   hardFailures.push(...checkDeathTrinketCcConsistency(lines));
   hardFailures.push(...checkDisarmTrinketTail(lines));
@@ -10935,7 +11565,7 @@ export function checkMatch(
   hardFailures.push(...checkNoWindowAcrossOwnSave(lines));
   hardFailures.push(...checkKillTierWallOwnership(lines));
   hardFailures.push(...checkGuardianSpiritSaveClause(lines));
-  hardFailures.push(...checkKarmaFedClause(lines));
+  hardFailures.push(...checkKarmaFedClause(lines, observe));
   hardFailures.push(...checkResReturnAnnounced(lines));
   hardFailures.push(...checkStayedInHpConsistency(lines));
 
@@ -10957,6 +11587,7 @@ export function checkMatch(
       hits: labelHits,
       totalHits: labelHits.reduce((sum, h) => sum + h.count, 0),
     },
+    carrierCounts,
     hardFailures,
   };
 }

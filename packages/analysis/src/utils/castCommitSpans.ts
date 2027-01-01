@@ -6,7 +6,7 @@ import { getEnglishSpellName } from "../data/spellEffectData";
 import { CAST_WHILE_CHANNELING_SPELL_IDS } from "../data/spellStateAttrsGenerated";
 import { dropAuraRebroadcasts, supersededAuraBreaks } from "./auraIntervals";
 import { buffFullDurationForCaster } from "./buffDuration";
-import { isNoPressRow } from "./castPress";
+import { isNoPressRow, noPressForUnit } from "./castPress";
 import { AURA_BEFORE_CAST_ROW_MAX_MS } from "./castRowLag";
 import { fmtTime } from "./renderGrid";
 
@@ -173,13 +173,14 @@ export interface IChannelSpan {
  */
 export function nextPressEndingChannelMs(
   unit: Pick<ICombatUnit, "spellCastEvents"> &
-    Partial<Pick<ICombatUnit, "id" | "damageOut" | "healOut" | "missesOut">>,
+    Partial<Pick<ICombatUnit, "id" | "auraEvents" | "damageOut" | "healOut" | "missesOut">>,
   spellId: string,
   afterMs: number,
 ): number {
   const casts = unit.spellCastEvents ?? [];
+  const noPress = unit.id ? noPressForUnit({ id: unit.id, auraEvents: unit.auraEvents }, casts) : undefined;
   const presses = [
-    ...casts.filter((e) => rowIsPressEndingCast(e, casts)),
+    ...casts.filter((e) => !noPress?.isBundle(e) && rowIsPressEndingCast(e, casts)),
     ...(
       (unit as { castStartEvents?: typeof unit.spellCastEvents })
         .castStartEvents ?? []

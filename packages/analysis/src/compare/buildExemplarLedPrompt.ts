@@ -9,7 +9,9 @@ import type { VerifiedComparison } from "./verifiedComparison";
  * `shared/promptVersion.ts`.
  *
  * Single-source predicate: bump it here when buildExemplarLedPrompt's output
- * changes, or when verifiedComparison's set of dimensions changes. The writer
+ * changes, or when verifiedComparison's set of dimensions changes — except
+ * for a metric counted anew, which has its own key (`metricRevisionKey`) and
+ * voids only the specs it touches. The writer
  * (compare.ts `finish`) and the reader (`getCached`) share this one constant.
  *
  * Why it has to be its own constant (2026-08-02): compare.json used to key off
@@ -36,8 +38,12 @@ import type { VerifiedComparison } from "./verifiedComparison";
  * so a stored comparison holds rates on the old span (branch review
  * 85-tk-L3-T507-1 #15: 0.67 casts / min stored against 1.50 computed). The
  * prompt text did not change; the dimensions' span did.
+ *
+ * v5 (2026-12-31): a number that two decimals turned into "0.00" keeps two
+ * significant digits (`fmtCohortValue`). A stored report quoted "0.00" beside
+ * a panel row that now reads "0.0040".
  */
-export const COMPARE_PROMPT_VERSION = 4;
+export const COMPARE_PROMPT_VERSION = 5;
 
 export function buildExemplarLedPrompt(
   vc: VerifiedComparison,

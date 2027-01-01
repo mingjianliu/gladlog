@@ -6,6 +6,8 @@ import {
 
 import { getEnglishSpellName } from "../data/spellEffectData";
 import { channelSpans } from "../utils/castCommitSpans";
+import { isAutoEffectRow, noPressForUnit } from "../utils/castPress";
+import { recordProductionFailure } from "../utils/productionDiagnostics";
 import type { RawStreams } from "../utils/rawStreams";
 import { burstProtectionDecisions } from "./burstProtection";
 import type { BurstWindowDecisionPoint } from "./burstWindowDecisionPoints";
@@ -72,18 +74,19 @@ export class ReviewDecisions {
       if (e) attachObservation(e, note, evidence);
     };
     // A late receipt may explain order, never pre-death availability.
-    for (const collect of [
-      () => controlDecisions(combat, owner, events),
-      () => responseDecisions(combat, owner, events, raw),
-      () => burstProtectionDecisions(combat, owner, events, this.burst, end),
-      () => ownReflectDecisions(combat, owner, events),
-      () => saveAllocationDecisions(combat, owner, events, raw),
-      () => externalStretchDecisions(combat, owner, events, this.externalStretches, raw),
-      () => pressOpportunityDecisions(combat, owner, events, this.externalStretches, raw),
-    ]) {
+    for (const [kind, collect] of [
+      ["controlDecisions", () => controlDecisions(combat, owner, events)],
+      ["responseDecisions", () => responseDecisions(combat, owner, events, raw)],
+      ["burstProtectionDecisions", () => burstProtectionDecisions(combat, owner, events, this.burst, end)],
+      ["ownReflectDecisions", () => ownReflectDecisions(combat, owner, events)],
+      ["saveAllocationDecisions", () => saveAllocationDecisions(combat, owner, events, raw)],
+      ["externalStretchDecisions", () => externalStretchDecisions(combat, owner, events, this.externalStretches, raw)],
+      ["pressOpportunityDecisions", () => pressOpportunityDecisions(combat, owner, events, this.externalStretches, raw)],
+    ] as const) {
       try {
         for (const r of collect()) add(r.eventId, r.note, ...r.evidence);
       } catch {
+        recordProductionFailure("reviewDecisions." + kind);
         /* Optional evidence cannot remove the underlying candidates. */
       }
     }
@@ -228,10 +231,14 @@ export class ReviewDecisions {
             );
         }
         if (!p) continue;
-        const casts = (owner.spellCastEvents ?? [])
+        const rows = owner.spellCastEvents ?? [];
+        // Keep deliberate second stages, as in momentSnapshot.
+        const noPress = noPressForUnit(owner, rows, Infinity, isAutoEffectRow);
+        const casts = rows
           .filter(
             (c) =>
               c.srcUnitId === owner.id &&
+              !noPress(c) &&
               c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
               c.logLine.timestamp >=
                 Math.max(start, start + p.time * 1000 - RESPONSE_PRE_MS) &&
@@ -277,6 +284,7 @@ export class ReviewDecisions {
           });
         }
       } catch {
+        recordProductionFailure("reviewDecisions.event");
         /* Incomplete legacy rows affect only their own evidence. */
       }
     }

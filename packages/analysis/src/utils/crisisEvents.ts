@@ -5,7 +5,7 @@ import {
 } from "@gladlog/parser-compat";
 
 import { getEnglishSpellName } from "../data/spellEffectData";
-import { filterRealPresses } from "./castPress";
+import { filterRealPresses, noPressForUnit } from "./castPress";
 import { isPassiveProcCast, specToString } from "./cooldowns";
 import { ownSamples } from "./roundSamples";
 
@@ -23,12 +23,15 @@ export function extractRotations(
   // are not presses — without the cut a Preservation Evoker's cast count
   // nearly doubles and Divine Hymn inflates 5×, poisoning every sequence this
   // function reports (and the corpus reference_vectors built from it).
+  const noPress = noPressForUnit(player, player.spellCastEvents);
   const casts = filterRealPresses(
     player.spellCastEvents.filter(
       (e) =>
         e.spellName &&
         e.logLine?.event === "SPELL_CAST_SUCCESS" &&
-        !isPassiveProcCast(e),
+        !isPassiveProcCast(e) &&
+        // Let filterRealPresses handle impacts whose button it folds.
+        !noPress.isBundle(e),
     ),
   )
     .map((e) => ({

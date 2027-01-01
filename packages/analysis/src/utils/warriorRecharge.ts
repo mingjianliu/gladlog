@@ -8,7 +8,7 @@ import type { RechargeEvidence } from "./replayRecharge";
 import { isResyncBatchAt, RESYNC_BATCH_SPAN_MS } from "./resyncBatch";
 import { recordedPassiveRank } from "./talentOwnership";
 
-const strategistCasts = new Set(["6572", "6343", "435222", "281000"]);
+export const strategistCasts = new Set(["6572", "6343", "435222", "281000"]);
 export const warriorRecoveries = [
   { target: "23922", spec: "73", key: "224324", via: "cast-aura", effect: "reset",
     relatedIds: ["384041", "236279", "236282", ...strategistCasts, "437121"] },

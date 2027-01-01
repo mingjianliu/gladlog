@@ -197,6 +197,10 @@ export const zhReportAi = {
   "report.pro.firstKill": " · {pct}% 先杀 {spec}",
   "report.pro.measuredOnly": "仅展示实测数据(AI 解说未生成)",
   "report.pro.reason": "原因:",
+  "report.pro.dropped.noDims": "这一局没有可以比较的指标",
+  "report.pro.dropped.noBackend": "还没有设置可用的 AI 后端",
+  "report.pro.dropped.claimCheck":
+    "AI 写的解说里有核对不上的内容,两次都没通过核对",
   "report.pro.notEnough": "该专精/阵容的高手参照样本还不够,暂无法对比。",
   "report.pro.comparing": "正在与同水平高手对比…",
   "report.pro.elapsed": "已 {t}",
@@ -207,6 +211,9 @@ export const zhReportAi = {
 
   // ── StructuredAnalysisPanel.tsx ──
   "report.ai.reanalyze": "重新分析",
+  "report.ai.reanalyzeAnyway": "仍要重新分析",
+  "report.ai.unstopped":
+    "没能确认上一次分析已经停止。它可能还在运行,并继续消耗额度。",
   "report.ai.preparing": "正在准备分析数据…",
   "report.ai.pickModel": "选用其他模型分析",
   "report.ai.codexSetup": "Codex · 前往设置 → AI 分析配置",
@@ -218,6 +225,7 @@ export const zhReportAi = {
   "report.ai.noAiBody":
     "时间线、阵亡复盘、数据表、爆发台账和回放都直接来自战斗日志。想要教练点评,在「设置 → AI 分析」里配 API key 或本地 CLI。",
   "report.ai.staleSlot": "旧版本槽 · 无可用结果",
+  "report.ai.rerunning": "正在重新分析 · 下面是之前的结果",
   "report.ai.cached": "已缓存 · {n} 条 findings",
   "report.ai.maxSeverity": " · 最高严重度 {sev}",
   "report.ai.goals": "本场目标 —— 你标记过「还在犯」的问题:",
@@ -229,11 +237,11 @@ export const zhReportAi = {
     "该槽为旧版本分析(提示词已升级,或 AI 自查设置已切换),重新分析后可查看",
   "report.ai.wholeRound": "整场观察",
   "report.ai.runningWith": "{model} 分析中",
-  "report.ai.retrying": "回答中有内容未通过检查，正在自动重试。",
-  "report.ai.reviewing": "首轮已出结果,正在 AI 自查(多一次 AI 调用)",
 
   // ── StructuredAnalysisPanel.tsx (running status) ──
-  "report.ai.stepFirst": "首轮分析",
+  "report.ai.stepWrite": "生成分析",
+  "report.ai.stepWriteAgain": "生成分析(第 2 次)",
+  "report.ai.stepFix": "核对并修正",
   "report.ai.stepReview": "AI 自查",
   "report.ai.waitElsewhere":
     "分析在后台跑,可以先去看战报或回放,切回来不会中断。",

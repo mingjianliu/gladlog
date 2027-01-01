@@ -22,19 +22,20 @@
  * (`checkMenuTRenderGrid`, …) only ever see a candidate row in the second
  * (codex 30-RV-01 #2: one six-round file, 0 menu rows → 18). The build is
  * `strict` and must write every round the parser yields that has an owner
- * of the view (`expectedCorpusRoundIds`): a per-file catch used to let a
+ * of the view (`expectedCorpusRounds`): a per-file catch used to let a
  * generation error drop the file's remaining rounds and still pass (codex
  * 30-RV-01 #3).
  */
+import { REFUSED_PRESSES_LEGEND } from "@gladlog/analysis/src/utils/refusedPressVisibility";
 import { existsSync, mkdtempSync, readdirSync, readFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 
 import { buildCorpus, type IndexEntry } from "../src/corpus/buildCorpus";
 import type { CoverageManifest } from "../src/quality/coverageManifest";
 import { checkMatch } from "../src/quality/promptQualityCheck";
-import { expectedCorpusRoundIds } from "./helpers/corpusRounds";
+import { expectedCorpusRounds } from "./helpers/corpusRounds";
 
 const FIX = process.env.GLADLOG_FIXTURES ?? "";
 const logs =
@@ -48,6 +49,25 @@ const logs =
 const d = logs.length > 0 ? describe : describe.skip;
 
 d("real logs → prompts → every hardFailure gate", () => {
+  // Count across all six combinations. VULNERABLE has no healer example
+  // in the public fixtures; promptCarriers tests its renderer directly.
+  const parsed = new Map<string, number>();
+  afterAll(() => {
+    for (const gate of [
+      "checkRootSampledSeconds",
+      "checkDeathSetupGaps",
+      "checkSyncWindowRefConsistency",
+      "checkKarmaFedClause",
+      "checkHealingShortTail",
+      "checkCcEndCauseNotLogged",
+      "checkBurstLedgerSpellSpans",
+      "checkCcAvoidedMissType",
+      "checkHealerExposureLegendCarrier",
+      "checkOffensiveWindowSpikeMarker",
+      "checkMenuTRenderGrid",
+    ])
+      expect(parsed.get(gate) ?? 0, gate).toBeGreaterThan(0);
+  });
   for (const prompt of ["context", "findings"] as const)
     for (const ownerFilter of ["healer", "dps", "recorder"] as const)
       it(`${ownerFilter} view, ${prompt} prompt: every round built, no hardFailure`, async () => {
@@ -67,17 +87,23 @@ d("real logs → prompts → every hardFailure gate", () => {
         ) as IndexEntry[];
         expect(entries.length).toBeGreaterThan(0);
         // every round of every file: the parser's own rounds, in order
-        expect(entries.map((e) => e.matchId)).toEqual(
-          logs.flatMap((l) => expectedCorpusRoundIds(l, ownerFilter)),
-        );
+        const rounds = logs.flatMap((l) => expectedCorpusRounds(l, ownerFilter));
+        expect(entries.map((e) => e.matchId)).toEqual(rounds.map((r) => r.id));
         const failures: string[] = [];
         let menuRows = 0;
-        for (const e of entries) {
+        for (const [i, e] of entries.entries()) {
           const nnn = String(e.ordinal).padStart(3, "0");
           const manifest = JSON.parse(
             readFileSync(join(out, "manifests", `${nnn}.json`), "utf-8"),
           ) as CoverageManifest;
           const text = readFileSync(join(out, e.file), "utf-8");
+          // whose log it is, before any gate that takes the line's word for it
+          expect(
+            `${nnn}${/ role="log owner"([^>]*)>/.exec(text)?.[1] ?? " (no owner line)"}`,
+          ).toBe(`${nnn}${rounds[i]!.refusedPresses}`);
+          expect(text.split(REFUSED_PRESSES_LEGEND)).toHaveLength(
+            rounds[i]!.refusedPresses ? 2 : 1,
+          );
           if (text.includes("<burst_ledger>")) {
             expect(e.healerHeldBurstOverlaps).toHaveLength(
               [...text.matchAll(/^\s*Burst #\d+ — /gm)].length,
@@ -86,7 +112,10 @@ d("real logs → prompts → every hardFailure gate", () => {
           menuRows += text
             .split("\n")
             .filter((l) => l.trimStart().startsWith("- id=")).length;
-          for (const f of checkMatch(e, text, manifest).hardFailures)
+          const { hardFailures, carrierCounts } = checkMatch(e, text, manifest);
+          for (const [gate, counts] of Object.entries(carrierCounts))
+            parsed.set(gate, (parsed.get(gate) ?? 0) + counts.parsed);
+          for (const f of hardFailures)
             failures.push(`${nnn} ${e.matchId.slice(0, 8)}: ${f}`);
         }
         // the findings prompt carries the candidate menu the gates read; the

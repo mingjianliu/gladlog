@@ -1,5 +1,7 @@
 import { type Language, translate } from "../shared/i18n/index";
 import type { AnthropicLike } from "./ai";
+import { AiError, codeOfStatus } from "./aiErrors";
+import { refuseWhenQuitting } from "./aiQuit";
 
 /** Official DeepSeek API backend (OpenAI-compatible chat/completions, SSE
  * streaming). Node 20 has fetch built in, so no new dependency. Note: this is
@@ -87,10 +89,11 @@ async function raceAgainstWatchdogs<T>(
   const overallPromise = new Promise<never>((_, reject) => {
     overallTimer = setTimeout(() => {
       reject(
-        new Error(
+        new AiError(
           translate(lang, "errors.deepseek.timeout", {
             seconds: TIMEOUT_MS / 1000,
           }),
+          "timeout",
         ),
       );
     }, overallMs);
@@ -98,7 +101,7 @@ async function raceAgainstWatchdogs<T>(
   const stallPromise = new Promise<never>((_, reject) => {
     stallTimer = setTimeout(() => {
       reject(
-        new Error(
+        new AiError(
           translate(
             lang,
             stage === "connect"
@@ -106,6 +109,7 @@ async function raceAgainstWatchdogs<T>(
               : "errors.deepseek.stallStream",
             { seconds: stallMs / 1000 },
           ),
+          "timeout",
         ),
       );
     }, stallMs);
@@ -145,6 +149,7 @@ export function deepseekClientFactory(
 ): AnthropicLike {
   return {
     async *stream(params) {
+      refuseWhenQuitting();
       const controller = new AbortController();
       activeControllers.add(controller);
       // A caller's own cancellation (the self-review deadline) aborts the
@@ -195,8 +200,10 @@ export function deepseekClientFactory(
       if (!res.ok || !res.body) {
         activeControllers.delete(controller);
         const detail = await res.text().catch(() => "");
-        throw new Error(
+        throw new AiError(
           `DeepSeek API ${res.status}: ${scrubSecrets(detail, key).slice(0, 300)}`,
+          codeOfStatus(res.status),
+          { status: res.status },
         );
       }
       const decoder = new TextDecoder();
@@ -258,7 +265,10 @@ export function deepseekClientFactory(
               else if (parsed.delta) yield { delta: parsed.delta };
             }
             if (!sawDone) {
-              throw new Error(translate(lang, "errors.deepseek.earlyEnd"));
+              throw new AiError(
+                translate(lang, "errors.deepseek.earlyEnd"),
+                "cutOff",
+              );
             }
             return;
           }

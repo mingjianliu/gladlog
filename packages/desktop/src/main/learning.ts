@@ -47,6 +47,12 @@ import {
 import type { Language } from "../shared/i18n/index";
 import { matchOutcome, type StoredRound } from "../shared/matchOutcome";
 import {
+  OTHER_CATEGORY,
+  pageCategory,
+  pageFindings,
+  usableFindings,
+} from "../shared/pageFinding";
+import {
   type AiBackend,
   type AnthropicLike,
   buildCoachSystemPrompt,
@@ -55,8 +61,12 @@ import {
 } from "./ai";
 import { API_MAX_TOKENS } from "./aiBudgets";
 import { recordAiDebug } from "./aiDebugLog";
+import { aiErrorDetail, publicAiError } from "./aiErrors";
+import { aiQuitting } from "./aiQuit";
 import { createLearningLedger } from "./learningLedger";
+import { asAiJob } from "./localAiBackends";
 import type { RoundOfLobby } from "./matchStore";
+import { quietEmit } from "./page";
 
 /** Auto-consolidate once the ledger has grown by at least this many matches
  * since the last consolidation (spec §5). */
@@ -85,6 +95,7 @@ export function createLearningService(deps: {
   roundLobbies?: () => Map<string, RoundOfLobby>;
   emit: (channel: string, payload: unknown) => void;
 }) {
+  const emit = quietEmit(deps.emit);
   const ledger = createLearningLedger(deps.learningDir);
   const rulesPath = join(deps.learningDir, "rules.json");
   const backfillMarker = join(deps.learningDir, "backfill-done.json");
@@ -113,7 +124,7 @@ export function createLearningService(deps: {
    * window; better to omit it than to record it wrong). */
   const buildRun = (
     matchId: string,
-    findings: Array<Pick<Finding, "category" | "severity" | "eventIds">>,
+    findings: Finding[],
     typeOf: (eventId: string) => string | undefined,
     createdAt: number,
     promptVersion: number,
@@ -160,8 +171,11 @@ export function createLearningService(deps: {
       enemySpecs: specs.filter((s) => typeof s === "number" && s > 0),
       promptVersion,
       createdAt,
-      findings: findings.map((f) => ({
-        category: normalizeFindingCategory(f.category),
+      findings: usableFindings(findings).map((f) => ({
+        category:
+          typeof f.category === "string"
+            ? normalizeFindingCategory(f.category)
+            : "",
         severity: f.severity,
         eventTypes: [
           ...new Set(
@@ -205,19 +219,15 @@ export function createLearningService(deps: {
           // never checked promptVersion to begin with; only the read path
           // changes (doc.result → the result of the lastSlotKey slot under
           // slotted reads).
-          const doc2 = toSlottedDoc<{
-            findings?: Array<{ category: string; explanation?: string }>;
-          }>(raw, "legacy:unknown");
+          const doc2 = toSlottedDoc<{ findings?: Finding[] }>(
+            raw,
+            "legacy:unknown",
+          );
           const slot = resolveActiveSlot(doc2);
           if (!slot?.result) continue;
-          const findings: Array<{ category: string; explanation?: string }> =
-            slot?.result?.findings ?? [];
-          for (const f of findings) {
+          for (const f of pageFindings(slot.result.findings)) {
             if (texts.length >= 3) break;
-            if (
-              normalizeFindingCategory(f.category) === r.category &&
-              f.explanation
-            )
+            if (f.category === pageCategory(r.category) && f.explanation)
               texts.push(f.explanation);
           }
         } catch {
@@ -229,12 +239,19 @@ export function createLearningService(deps: {
     return out;
   };
 
-  async function consolidate(): Promise<void> {
+  const consolidate = asAiJob(async function (): Promise<void> {
     if (consolidating) return;
     consolidating = true;
     try {
       const { matches } = ledger.read();
-      const patterns = scanPatterns(matches);
+      // Unknown categories share "other" without being the same kind of
+      // finding (pageFinding.ts), so many of them are no habit.
+      const patterns = scanPatterns(
+        matches.map((m) => ({
+          ...m,
+          findings: m.findings.filter((f) => f.category !== OTHER_CATEGORY),
+        })),
+      );
       const prev = readRulesDoc();
       const byId = new Map<string, LearnedRule>(
         (prev?.rules ?? []).map((r) => [r.ruleId, r]),
@@ -294,10 +311,12 @@ export function createLearningService(deps: {
       // spec's core invariant).
       const settings = deps.getSettings();
       const lang: Language = settings.language ?? "zh";
-      const need = rules.filter((r) => !r.description[lang]);
+      const need = rules.filter(
+        (r) => !r.description[lang] && r.category !== OTHER_CATEGORY,
+      );
       let distilled = 0;
       let droppedByAudit = 0;
-      let distillError: string | undefined;
+      let distillError: { message: string; resetAt?: number } | undefined;
       try {
         const client = resolveAiClient(settings, deps.clientFactory);
         if (need.length > 0 && client) {
@@ -349,7 +368,23 @@ export function createLearningService(deps: {
         // A failed distillation only costs text: the rules are still there,
         // stats/status are already current, and the next consolidation lazily
         // fills in description/advice.
-        distillError = err instanceof Error ? err.message : String(err);
+        recordAiDebug({
+          kind: "analysis",
+          matchId: "learning#consolidate",
+          at: Date.now(),
+          model: resolveAiModel(settings),
+          prompt: "",
+          raw: aiErrorDetail(err),
+        });
+        const { message, resetAt } = publicAiError(
+          err,
+          settings.aiBackend ?? "anthropic",
+          lang,
+        );
+        distillError = { message, ...(resetAt ? { resetAt } : {}) };
+        // Refused or cut off by the quit: stored, it would be put off by
+        // CONSOLIDATE_EVERY_MATCHES matches; the next one recorded asks again.
+        if (aiQuitting()) return;
       }
 
       writeRulesDoc({
@@ -359,20 +394,20 @@ export function createLearningService(deps: {
         rules,
       });
       ledger.compact();
-      deps.emit("gladlog:learning:done", {
+      emit("gladlog:learning:done", {
         rules: rules.length,
         distilled,
         dropped: droppedByAudit,
         ...(distillError ? { distillError } : {}),
       });
     } catch (err) {
-      deps.emit("gladlog:learning:error", {
+      emit("gladlog:learning:error", {
         message: err instanceof Error ? err.message : String(err),
       });
     } finally {
       consolidating = false;
     }
-  }
+  });
 
   type LiveAnalysis = {
     matchId: string;
@@ -382,9 +417,11 @@ export function createLearningService(deps: {
   const pending = new Map<string, { event: LiveAnalysis; at: number }>();
   function liveRun(event: LiveAnalysis, at: number, round?: RoundOfLobby) {
     const byId = new Map(event.candidates.map((c) => [c.id, c.type]));
+    // A new row holds only known words. Rows backfilled from older caches keep
+    // theirs: the category is part of a rule's id.
     return buildRun(
       event.matchId,
-      event.findings,
+      pageFindings(event.findings),
       (id) => byId.get(id),
       at,
       PROMPT_VERSION,
@@ -407,7 +444,7 @@ export function createLearningService(deps: {
       try {
         const raw = JSON.parse(readFileSync(path, "utf-8"));
         const doc = toSlottedDoc<{
-          findings?: Array<Pick<Finding, "category" | "severity" | "eventIds">>;
+          findings?: Finding[];
           fallbackReason?: AnalysisFallbackReason;
         }>(raw, "legacy:unknown");
         if (!doc) continue;
@@ -517,7 +554,7 @@ export function createLearningService(deps: {
       if (batch.length >= 50) {
         ledger.append(batch);
         batch = [];
-        deps.emit("gladlog:learning:progress", {
+        emit("gladlog:learning:progress", {
           scanned: backfill.scanned,
           total: backfill.total,
         });
@@ -533,7 +570,7 @@ export function createLearningService(deps: {
     );
     if (coverage) writeFileSync(roundMarker, coverage, "utf8");
     backfill = { ...backfill, running: false };
-    deps.emit("gladlog:learning:progress", {
+    emit("gladlog:learning:progress", {
       scanned: backfill.scanned,
       total: backfill.total,
     });
@@ -560,7 +597,7 @@ export function createLearningService(deps: {
       })
       .catch((err) => {
         if (backfill) backfill.running = false;
-        deps.emit("gladlog:learning:error", {
+        emit("gladlog:learning:error", {
           message: err instanceof Error ? err.message : String(err),
         });
       });
@@ -594,8 +631,22 @@ export function createLearningService(deps: {
     },
     consolidate,
     async getRules(): Promise<RulesDoc | null> {
-      const doc = readRulesDoc();
-      if (!doc?.rules.length || !deps.roundLobbies) return doc;
+      const stored = readRulesDoc();
+      if (!stored) return null;
+      // The page's copy: a category main does not know leaves as "other", and
+      // so does the rule id minted from it (patternId).
+      const doc: RulesDoc = {
+        ...stored,
+        rules: stored.rules
+          .filter((r) => typeof r === "object" && r !== null)
+          .map((r, i) => {
+            const category = pageCategory(r.category);
+            return category === OTHER_CATEGORY
+              ? { ...r, category, ruleId: `${category}#${i}` }
+              : r;
+          }),
+      };
+      if (!doc.rules.length || !deps.roundLobbies) return doc;
       const rounds = deps.roundLobbies();
       const evidenceRounds: NonNullable<RulesDoc["evidenceRounds"]> = {};
       for (const rule of doc.rules) {

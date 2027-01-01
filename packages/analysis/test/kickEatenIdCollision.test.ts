@@ -64,6 +64,61 @@ describe("kick-eaten ids (GH #148 item 4)", () => {
     ]);
   });
 
+  it("a collision is numbered before the cap: whether the refused presses can be read never moves an id to another kick (review 2026-12-31)", () => {
+    const side = (over: object = {}) => ({ burstAgainst: [], ...over });
+    const burst = side({ burstAgainst: ["Avatar"] });
+    const crisis = side({ low: { unit: "Mate", pct: 20, atSec: 52 } });
+    const acted = { postKick: "acted", firstActionDelayS: 1 };
+    const kicks = [
+      { ...kick(10, "A", "Fireball"), ...acted },
+      { ...kick(25, "B", "Fireball"), ...acted },
+      kick(50.8, "Idle", "Fireball"),
+      { ...kick(51.1, "Crisis", "Fireball"), ...acted },
+    ] as any[];
+    const idsBySource = (recorder: string) =>
+      Object.fromEntries(
+        kickEatenEvents(
+          kicks,
+          owner,
+          {
+            rawStreams: {
+              available: true,
+              manaSamples: [],
+              castFailed: [
+                {
+                  tSeconds: 1,
+                  rawLineNumber: 1,
+                  unitGuid: recorder,
+                  spellId: 133,
+                  spellName: "Fireball",
+                  reason: "Not yet recovered",
+                },
+              ],
+            } as any,
+            ownerCasts: [],
+          },
+          undefined,
+          (k) =>
+            ({
+              ours: k.sourceName === "Crisis" ? crisis : burst,
+              theirs: side(),
+              burstReady: [],
+            }) as any,
+        ).map((e) => [e.unitNames[1], e.id]),
+      );
+    expect(idsBySource("o")).toEqual({
+      Idle: "kick-eaten:o:51",
+      Crisis: "kick-eaten:o:51#2",
+      A: "kick-eaten:o:10",
+    });
+    // read from someone else's log the idle kick loses its slot, not its id
+    expect(idsBySource("x")).toEqual({
+      Crisis: "kick-eaten:o:51#2",
+      A: "kick-eaten:o:10",
+      B: "kick-eaten:o:25",
+    });
+  });
+
   it("numbers a third collision #3, in time order", () => {
     const rows = [
       { id: "x:1", t: 1.3 },

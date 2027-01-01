@@ -81,6 +81,50 @@ beforeEach(() => {
 });
 
 describe("StructuredAnalysisPanel", () => {
+  // 「其他」是主进程给所有不认识的类别的同一个值:两条都是「其他」不等于同一个习惯
+  it.each([
+    ["survival", "生存", 1],
+    ["other", "其他", 0],
+  ])("类别 %s:标签「%s」,惯性徽章 %i 枚", async (category, label, badges) => {
+    const rule = {
+      ruleId: "r",
+      status: "active",
+      category,
+      eventTypes: [],
+      condition: null,
+      stats: { windowMatches: 20, hits: 9 },
+    };
+    const g = window.__gladlogFixture!;
+    g.learning = { getRules: async () => ({ rules: [rule] }) } as never;
+    g.analysis.getState = (async () => ({
+      cached: { ...result, findings: [{ ...result.findings[0], category }] },
+      running: false,
+    })) as never;
+    const mock = vi.mocked(buildAnalysisInput);
+    mock.mockReturnValue({
+      matchId: "m1",
+      candidates: [
+        { id: "e1", type: "death", t: 30, unitNames: ["B"], facts: {} },
+      ],
+      richContext: "ctx",
+      spec: "spec",
+      enemySpecs: [],
+    } as unknown as ReturnType<typeof buildAnalysisInput>);
+    try {
+      render(
+        <StructuredAnalysisPanel
+          source={{ units: {}, startInfo: {} } as unknown as ReportSource}
+          matchId="m1"
+        />,
+      );
+      await screen.findByText(new RegExp(`· ${label}$`));
+      await act(() => new Promise<void>((r) => setTimeout(r, 10)));
+      expect(screen.queryAllByText(/惯性问题/)).toHaveLength(badges);
+    } finally {
+      mock.mockReset();
+    }
+  });
+
   it("opens the first timed evidence in Events without seeking the replay", async () => {
     const inspect = vi.fn();
     const seek = vi.fn();

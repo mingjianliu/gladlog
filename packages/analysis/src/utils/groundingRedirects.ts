@@ -17,9 +17,13 @@
  */
 import { ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 
+import { castAndEffectIds } from "../data/castEffectAuras";
 import { getEnglishSpellName } from "../data/spellEffectData";
 import { spellSchoolMask } from "../data/spellSchools";
-import { CAST_MISS_LEAD_MS } from "./castMissRows";
+import { CAST_MISS_LEAD_MS, SAME_PRESS_ROWS_MS } from "./castMissRows";
+import { COPY_CAST_IDS } from "./castPress";
+import { playerTalentIdSets } from "./cooldowns";
+import { aoeCcLandingWindowFor } from "./drAnalysis";
 import { logSchoolMask } from "./incomingPressure";
 import { isGroundingTotemTarget } from "./npcGuid";
 
@@ -212,6 +216,240 @@ export function groundingRedirects(
     });
   }
   return out.sort((a, b) => a.timestampMs - b.timestampMs);
+}
+
+type LoggedAt = { ms: number; lineIndex: number | undefined };
+
+/** A SPELL_CAST_SUCCESS of the caster, repeated rows folded. */
+interface IPress {
+  spellId: string;
+  ms: number;
+  lineIndex: number | undefined;
+  /** its row aimed at a Grounding Totem, when it has one */
+  intoTotem?: {
+    spellId: string;
+    spellName: string;
+    totemId: string;
+  } & LoggedAt;
+}
+
+/** One control of one caster that went into one Grounding Totem. */
+export interface IGroundedControl extends IGroundingRedirect {
+  /** From when on a cast of the spell is a LATER one: past this control's own
+   * press, or past the row itself when no press of it is logged. */
+  laterCastFromMs: number;
+  /** when each row of it on the totem was logged, its press included */
+  rowsMs: number[];
+}
+
+/** log order; a row with no line index stands after the rows of its
+ * millisecond that come first in kind */
+const loggedBefore = (a: LoggedAt, b: LoggedAt): boolean =>
+  a.ms !== b.ms
+    ? a.ms < b.ms
+    : a.lineIndex === undefined ||
+      b.lineIndex === undefined ||
+      a.lineIndex < b.lineIndex;
+
+/** Is `effectId` a row of the press of `castId`: the cast's own id or name,
+ * or one of its effect auras (`castAndEffectIds`)? */
+const pressWrites = (castId: string, effectId: string): boolean =>
+  sameSpell(castId, effectId) || castAndEffectIds(castId).has(effectId);
+
+/** Can the control of a press still land at `atMs`: inside the landing window
+ * of an area control (`aoeCcLandingWindowFor`: a trap's 60.5 s), else as long
+ * as a cast's own row on the totem follows it. (126 archives: of 143 IMMUNE
+ * rows on a totem logged later than that after the caster's last cast of the
+ * spell, none had been cast into that totem.) */
+export function pressCanLandAt(
+  caster: ICombatUnit,
+  press: { spellId: string; ms: number },
+  atMs: number,
+): boolean {
+  const window = aoeCcLandingWindowFor(
+    press.spellId,
+    playerTalentIdSets(caster).pvpTalentIds,
+  );
+  // `null`: a sigil that waits; its end cannot be told
+  if (window === null) return true;
+  return (
+    atMs - press.ms <=
+    (window ? window.toS * 1000 : GROUNDING_MISS_AFTER_CAST_MS)
+  );
+}
+
+/**
+ * One control into one totem is one redirect, however many rows the log
+ * writes for it (user ruling 2026-12-26, FIX-GROUNDING-CC: a Grounding
+ * Totem is credited once per control it took). Every row on a totem — a cast
+ * aimed at it, an IMMUNE of it — is first given to the press it belongs to;
+ * one press and one totem are then one control (codex on b8cc6feb4, #3).
+ *
+ *  - SUCCESS rows of one spell within `SAME_PRESS_ROWS_MS` are one press;
+ *  - an IMMUNE is the latest press's before it in the log. A press logged
+ *    just after it (`CAST_MISS_LEAD_MS`: Fear's IMMUNE at .413, its cast at
+ *    .414) has it instead, unless the earlier press is still waiting for its
+ *    result — a trap thrown a second ago, the next one pressed in the
+ *    millisecond the first went off. It waits as long as its control can
+ *    land (`pressCanLandAt`): a trap laid 161 s ago is gone;
+ *  - with no press logged at all, the rows of the spell on that totem are
+ *    one control.
+ *
+ * Read by the shaman's credit (`ccTrinketAnalysis.ts`) and by its gate
+ * (scan5 `t509`).
+ */
+export function groundingRedirectsPerControl(
+  unit: ICombatUnit,
+  units: ReadonlyArray<Pick<ICombatUnit, "id" | "auraEvents">>,
+): IGroundedControl[] {
+  const casts = (unit.spellCastEvents ?? []).filter(
+    (c) => c.logLine.event === LogEvent.SPELL_CAST_SUCCESS && !!c.spellId,
+  );
+  const onTotem = (unit.missesOut ?? []).filter(
+    (m) =>
+      m.missType === "IMMUNE" &&
+      !!m.spellId &&
+      isGroundingTotemTarget(m.destUnitId, m.destUnitName),
+  );
+  const out: IGroundedControl[] = [];
+  const at = (r: {
+    logLine: { timestamp: number; lineIndex?: number };
+  }): LoggedAt => ({
+    ms: r.logLine.timestamp,
+    lineIndex: r.logLine.lineIndex,
+  });
+
+  // the presses, in log order
+  const presses: IPress[] = [];
+  for (const c of [...casts].sort((a, b) =>
+    a.logLine.timestamp !== b.logLine.timestamp
+      ? a.logLine.timestamp - b.logLine.timestamp
+      : (a.logLine.lineIndex ?? 0) - (b.logLine.lineIndex ?? 0),
+  )) {
+    const intoTotem = isGroundingTotemTarget(c.destUnitId, c.destUnitName)
+      ? {
+          spellId: c.spellId!,
+          spellName: c.spellName ?? "",
+          totemId: c.destUnitId ?? "",
+          ...at(c),
+        }
+      : undefined;
+    const same = presses
+      .filter(
+        (p) =>
+          c.logLine.timestamp - p.ms <= SAME_PRESS_ROWS_MS &&
+          sameSpell(p.spellId, c.spellId!),
+      )
+      .at(-1);
+    if (same) same.intoTotem ??= intoTotem;
+    else presses.push({ spellId: c.spellId!, ...at(c), intoTotem });
+  }
+  const controlOf = new Map<string, IGroundedControl>();
+  presses.forEach((p, i) => {
+    const c = p.intoTotem;
+    if (!c) return;
+    const control: IGroundedControl = {
+      timestampMs: c.ms,
+      spellId: c.spellId,
+      spellName: c.spellName,
+      totemId: c.totemId,
+      via: "cast",
+      laterCastFromMs: p.ms + SAME_PRESS_ROWS_MS,
+      rowsMs: [c.ms],
+    };
+    out.push(control);
+    controlOf.set(`${i}|${c.totemId}`, control);
+  });
+
+  /** has the press had its result — a miss row or an aura of it on anyone —
+   * before this row? */
+  const answered = (p: IPress, row: LoggedAt): boolean =>
+    (unit.missesOut ?? []).some(
+      (m) =>
+        !!m.spellId &&
+        pressWrites(p.spellId, m.spellId) &&
+        loggedBefore(p, at(m)) &&
+        at(m).ms < row.ms,
+    ) ||
+    units.some((u) =>
+      (u.auraEvents ?? []).some(
+        (a) =>
+          a.srcUnitId === unit.id &&
+          !!a.spellId &&
+          a.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
+          pressWrites(p.spellId, a.spellId) &&
+          loggedBefore(p, at(a)) &&
+          at(a).ms < row.ms,
+      ),
+    );
+
+  for (const m of [...onTotem].sort((a, b) =>
+    a.logLine.timestamp !== b.logLine.timestamp
+      ? a.logLine.timestamp - b.logLine.timestamp
+      : (a.logLine.lineIndex ?? 0) - (b.logLine.lineIndex ?? 0),
+  )) {
+    const totemId = m.destUnitId ?? "";
+    const row = at(m);
+    const mine = presses
+      .map((p, i) => ({ p, i }))
+      .filter(
+        ({ p }) =>
+          // a cast into another totem wrote nothing on this one
+          (!p.intoTotem || p.intoTotem.totemId === totemId) &&
+          pressWrites(p.spellId, m.spellId!),
+      );
+    const before = mine.filter(({ p }) => loggedBefore(p, row)).at(-1);
+    const after = mine.find(
+      ({ p }) => !loggedBefore(p, row) && p.ms - row.ms <= CAST_MISS_LEAD_MS,
+    );
+    const own =
+      after &&
+      (!before ||
+        !pressCanLandAt(unit, before.p, row.ms) ||
+        answered(before.p, row))
+        ? after
+        : before;
+    const key = own
+      ? `${own.i}|${totemId}`
+      : `${getEnglishSpellName(m.spellId!, "") || m.spellId}|${totemId}`;
+    const known = controlOf.get(key);
+    if (known) {
+      known.rowsMs.push(row.ms);
+      continue;
+    }
+    if (!isGroundableMiss(unit, m, units)) continue;
+    const control: IGroundedControl = {
+      timestampMs: row.ms,
+      spellId: m.spellId!,
+      spellName: m.spellName ?? "",
+      totemId,
+      via: "miss",
+      laterCastFromMs: own ? own.p.ms + SAME_PRESS_ROWS_MS : row.ms,
+      rowsMs: [row.ms],
+    };
+    out.push(control);
+    controlOf.set(key, control);
+  }
+  return out.sort((a, b) => a.timestampMs - b.timestampMs);
+}
+
+/** Did this caster cast the control again after the one that went into the
+ * totem, at or before `untilMs` — so that what landed then is the later
+ * cast's? */
+export function castAgainAfterGrounded(
+  casts: ICombatUnit["spellCastEvents"] | undefined,
+  control: Pick<IGroundedControl, "spellId" | "laterCastFromMs">,
+  untilMs: number,
+): boolean {
+  return (casts ?? []).some(
+    (c) =>
+      c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+      !!c.spellId &&
+      c.logLine.timestamp > control.laterCastFromMs &&
+      c.logLine.timestamp <= untilMs &&
+      !COPY_CAST_IDS.has(c.spellId) &&
+      pressWrites(c.spellId, control.spellId),
+  );
 }
 
 /**

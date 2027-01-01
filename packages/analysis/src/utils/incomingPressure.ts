@@ -62,6 +62,8 @@ export const REDISTRIBUTION_DAMAGE_IDS: ReadonlySet<string> = new Set([
   "469704",
 ]);
 
+export const STAGGER_DAMAGE_ID = "124255";
+
 /**
  * Shields that DELAY damage instead of preventing it, keyed to the id their
  * delayed damage later lands as (self → self periodic damage). The log writes
@@ -145,7 +147,7 @@ export const DEFERRAL_SHIELD_DAMAGE_IDS: Readonly<Record<string, string>> = {
   // Read as absorbed, the held part read as a shield's and the landed part
   // again as the tick; read as a deferral, the cleared part is the
   // mitigation it is and counts nowhere.
-  "115069": "124255", // Stagger → Stagger, its deferred damage
+  "115069": STAGGER_DAMAGE_ID, // Stagger → Stagger, its deferred damage
   // Fortifying Brew (Monk; pipeline T303, found under T283) — the buff
   // 120954, on a Mistweaver who took Mantra of Tenacity (Master of Harmony
   // choice node 101229, entry 125041; talent 451029): the brew "Staggers
@@ -176,7 +178,7 @@ export const DEFERRAL_SHIELD_DAMAGE_IDS: Readonly<Record<string, string>> = {
   // The aura is also a mitigation-table wall (`115203`, 20 %): only its
   // absorb rows are a deferral — the wall keeps its price
   // (`DEFERRAL_ROW_ONLY_SHIELD_IDS`, `isDeferralWall`).
-  "120954": "124255", // Fortifying Brew (Mantra of Tenacity) → Stagger
+  "120954": STAGGER_DAMAGE_ID, // Fortifying Brew (Mantra of Tenacity) → Stagger
 };
 
 /**
@@ -375,6 +377,25 @@ export function sentSharePct(onTarget: number, total: number): number {
  * shield): the attacking spell is one of the deferred ids. */
 export function isDeferredTickId(spellId: string | null | undefined): boolean {
   return !!spellId && DEFERRED_TICK_IDS.has(spellId);
+}
+
+/** The deferred tick a damage row carries (`isDeferredTickId`): its own id
+ * when the tick landed; the absorb row's `attackSpellId` when a shield ate
+ * it (the row's `spellId` is then the shield). Undefined for any other row.
+ * The one reading of `computeHealerMetrics`' offense numerator and the
+ * scan5/t283 gate (claude-review T589-2 P2: 605 66663e3f r0, a
+ * Preservation Evoker's own Time Dilation ticks 361029 absorbed by 209426
+ * still counted as its damage). */
+export function deferredTickIdOfRow(row: {
+  spellId?: string | null;
+  attackSpellId?: string | null;
+  logLine?: { event?: string };
+}): string | undefined {
+  if (isDeferredTickId(row.spellId)) return row.spellId as string;
+  return (row.logLine?.event as string | undefined) === "SPELL_ABSORBED" &&
+    isDeferredTickId(row.attackSpellId)
+    ? (row.attackSpellId as string)
+    : undefined;
 }
 
 /**

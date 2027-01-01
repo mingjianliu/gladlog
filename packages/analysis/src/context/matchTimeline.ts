@@ -54,6 +54,7 @@ import { IDispelSummary } from "../utils/dispelAnalysis";
 import { dispelReturnedRuns } from "../utils/dispelReturn";
 import { IOutgoingCCChain } from "../utils/drAnalysis";
 import { IEnemyCDTimeline } from "../utils/enemyCDs";
+import type { IRangedIntoEvasion } from "../utils/evasionRangedShots";
 import { IHealingGap } from "../utils/healingGaps";
 import {
   type IOffListPress,
@@ -131,6 +132,7 @@ import { foldMissedPurges } from "./timelineSections/purgeFolding";
 import { emitPurgeEntries } from "./timelineSections/purges";
 import { resolveDeferredSnapshots } from "./timelineSections/resolveSnapshots";
 import { prepareTimelineSetup } from "./timelineSections/setup";
+import { emitShieldOnEnemyEntries } from "./timelineSections/shieldOnEnemy";
 import { emitSilenceEntries } from "./timelineSections/silence";
 import { emitSpellOutcomeEntries } from "./timelineSections/spellOutcomes";
 import { emitStasisEntries } from "./timelineSections/stasis";
@@ -148,6 +150,8 @@ export { DR_CLASH_LEGEND };
 
 export interface BuildMatchTimelineParams {
   defensiveState?: DefensiveState;
+  /** `buildOffensiveWasteSummary`'s fact for the `[ENEMY DEF]` Evasion line */
+  rangedIntoEvasion?: readonly IRangedIntoEvasion[];
   owner: ICombatUnit;
   ownerSpec: string;
   ownerCDs: IMajorCooldownInfo[];
@@ -242,6 +246,10 @@ export interface BuildMatchTimelineParams {
   /** Question 20 (B): a `[ROOT]` line is merged into this timeline
    * (`buildMatchContext`): the legend explains its `in N sampled seconds` */
   rootLinesRendered?: boolean;
+  /** A `[CONSEQ]` line, printed after this timeline (`buildMatchContext`),
+   * says the round ended (`statesRoundEnd`): the legend says which instant
+   * that is */
+  roundEndStatedOutsideTimeline?: boolean;
   /** the burst ledger's `Kicks:` line carries a `JUKED by fake` label — the
    * ledger is built by `buildMatchContext`, and keeps a kick the timeline
    * drops (one after the first death): the label's legend is printed for
@@ -906,6 +914,7 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
   // builder, and a wall must never read as an opener there.
   emitEnemyDefEntries({
     defensiveState: params.defensiveState,
+    rangedIntoEvasion: params.rangedIntoEvasion,
     matchStartMs,
     matchEndSeconds,
     roundEndAtMs,
@@ -1076,6 +1085,18 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
       silenceLineCount,
       disarmLineCount,
     }));
+
+  // ── [SHIELD ON ENEMY]: our absorb shield on an enemy we mind-control ──────
+  const { shieldOnEnemyLineCount } = emitShieldOnEnemyEntries({
+    friends,
+    enemies,
+    allUnits,
+    matchStartMs,
+    roundEndAtMs,
+    actorLabel,
+    enemyPid,
+    addEntry,
+  });
 
   // ── Spell outcomes the log records and the timeline did not state ─────────
   // User ruling 2026-09-26 (reliability round 3 N10 / N18, ASK-batch10 with
@@ -1381,6 +1402,7 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
     disarmLineCount,
     trinketLastUsedCount,
     gripLineCount,
+    shieldOnEnemyLineCount,
     resOutOfReachRows,
     resUntoldRows,
     enemyTrinketCount,

@@ -7,7 +7,7 @@ import {
 } from "@gladlog/parser-compat";
 
 import { getEnglishSpellName } from "../data/spellEffectData";
-import { isAutoEffectRow, isFormReshiftCast, isNoPressRow } from "./castPress";
+import { isAutoEffectRow, isFormReshiftCast, noPressForUnit } from "./castPress";
 import {
   cdIsProcOnly,
   type IMajorCooldownInfo,
@@ -119,13 +119,14 @@ export function successfulCooldownPressRows(
   end: number,
 ): ISpellEvent[] {
   const rows = unit.spellCastEvents ?? [];
+  const noPress = noPressForUnit(unit, rows, end);
   return rows.filter(
     (row) =>
       row.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
       row.srcUnitId === unit.id &&
       row.logLine.timestamp >= start &&
       row.logLine.timestamp <= end &&
-      !isNoPressRow(row, rows) &&
+      !noPress(row) &&
       !isAutoEffectRow(row, rows) &&
       !isPassiveProcCast(row) &&
       !isFormReshiftCast(unit, row),

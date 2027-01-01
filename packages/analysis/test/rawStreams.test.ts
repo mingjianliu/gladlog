@@ -22,6 +22,7 @@ import {
   type RawStreams,
   roundDurationSOf,
 } from "../src/utils/rawStreams";
+import { affordableAt, manaReadingAt } from "../src/utils/resourceAt";
 
 const GUID = "Player-57-0E0CB0B6";
 const OTHER_GUID = "Player-11-0EAEB10E";
@@ -394,4 +395,22 @@ it("keeps source order and one-based stream lines through round slicing and same
   expect(parseRawStreams(raw, BASE_MS, 5).castFailed.map(
     ({ rawLineNumber, reason }) => [rawLineNumber, reason],
   )).toEqual([[3, "尚未恢复"], [5, "法力值不足"]]);
+});
+
+it("raw fallback keeps the pre-debit marker but prices the remaining 2000 mana", () => {
+  const raw = castSuccessLine("04:10:46.833", GUID, 12000, 250000)
+    .replace(",20473,", ",186263,")
+    .replace(",250000,0,", ",250000,10000,");
+  const fallback = {rawStreams: parseRawStreams(raw, BASE_MS, 10), matchStartMs: BASE_MS};
+  const unit = {id: GUID, spec: "256", advancedActions: []} as never;
+  expect(affordableAt(unit, "73325", BASE_MS + 1000, fallback))
+    .toEqual({mana: 2000, cost: 6500, affordable: false});
+  expect(manaReadingAt(unit, BASE_MS + 1000, fallback)?.current).toBe(12000);
+  const echo = raw.replace(",186263,", ",364343,").replace(",10000,", ",4750,");
+  const evoker = { id: GUID, spec: "1468", advancedActions: [],
+    info: { talents: [{ id1: 93263, id2: 115568, count: 2 }] } } as never;
+  expect(affordableAt(evoker, "357170", BASE_MS + 1000,
+    { ...fallback, rawStreams: parseRawStreams(echo, BASE_MS, 10) })?.mana).toBe(8675);
+  const foreign = {...fallback,rawStreams:parseRawStreams(raw.replace(GUID, OTHER_GUID), BASE_MS, 10)};
+  expect(affordableAt(unit,"73325", BASE_MS + 1000, foreign)?.mana).toBe(12000);
 });

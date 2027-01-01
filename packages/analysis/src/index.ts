@@ -4,8 +4,6 @@
 // (a concession from the 4a spec debate).
 export * from "./context/buildMatchContext";
 export { classMetadata } from "./data/classSpells";
-export type { CuratedIdKind, CuratedIdTable } from "./data/curatedIdRegistry";
-export { CURATED_ID_TABLES } from "./data/curatedIdRegistry";
 export { spellClassMap } from "./data/drCategories";
 export { analysisDataReady, ensureAnalysisData } from "./data/ensure";
 export {
@@ -57,7 +55,7 @@ export * from "./utils/castCancels";
 // desktop cast lanes drop the same rows as the prompt's cast lines (GH #187)
 export { allyCopyRecipient, isAllyCopyWallId } from "./utils/allyCopyWall";
 export { castBarOutcomesOf, castCompletionTimes, interveningCastPress, JUKE_LOOKBACK_MS } from "./utils/castBarOutcomes";
-export { isAutoEffectRow, isCompanionCastRow } from "./utils/castPress";
+export { isAutoEffectRow, isCompanionCastRow, noPressForUnit } from "./utils/castPress";
 export * from "./utils/ccBreakAnalysis";
 export * from "./utils/ccBreaks";
 export * from "./utils/ccTrinketAnalysis";
@@ -81,8 +79,10 @@ export * from "./utils/killAttempts";
 export * from "./utils/killWindowTargetSelection";
 export * from "./utils/offensiveWindows";
 export * from "./utils/outgoingCcChains";
+export { overgrowthBundleRowsOf } from "./utils/overgrowthBundle";
 export * from "./utils/positionSampling";
 export * from "./utils/rawStreams";
+export * from "./utils/refusedPressVisibility";
 export * from "./utils/renderGrid";
 export { buildRescueState } from "./utils/rescueState";
 export { decidingDeath, roundEndMs } from "./utils/roundEnd";
@@ -121,6 +121,7 @@ export * from "./compare/buildExemplarLedPrompt";
 export * from "./compare/cellLookup";
 export * from "./compare/claimChecker";
 export * from "./compare/corpusTypes";
+export * from "./compare/metricRevisions";
 export * from "./compare/verifiedComparison";
 export { arenaObstacles } from "./data/arenaGeometry";
 export type { IExtractedRotations } from "./utils/crisisEvents";

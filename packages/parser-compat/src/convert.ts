@@ -1044,6 +1044,21 @@ function logRegionOf(units: Record<string, ICombatUnit>): {
   return { logRegion };
 }
 
+/** The two recorder fields as the document has them — a document stored
+ * before the parser kept them gets neither key. */
+function recorderOf(
+  m: Pick<GladMatch, "recorderSource" | "recorderConflict">,
+): Pick<IArenaMatch, "recorderSource" | "recorderConflict"> {
+  return {
+    ...(m.recorderSource !== undefined
+      ? { recorderSource: m.recorderSource }
+      : {}),
+    ...(m.recorderConflict !== undefined
+      ? { recorderConflict: m.recorderConflict }
+      : {}),
+  };
+}
+
 export function toLegacyMatch(m: GladMatch): IArenaMatch {
   const units: Record<string, ICombatUnit> = {};
   const absorbsByVictim = buildAbsorbsByVictim(m.units);
@@ -1074,6 +1089,7 @@ export function toLegacyMatch(m: GladMatch): IArenaMatch {
     units,
     startInfo,
     playerId: m.playerId,
+    ...recorderOf(m),
     playerTeamId: m.playerTeamId != null ? String(m.playerTeamId) : null,
     result: resultToLegacy(m.result),
     winningTeamId: m.winningTeamId != null ? String(m.winningTeamId) : null,
@@ -1137,6 +1153,7 @@ export function toLegacyShuffle(s: GladShuffle): IShuffleMatch {
       units,
       startInfo,
       playerId: round.playerId,
+      ...recorderOf(round),
       playerTeamId:
         round.playerTeamId != null ? String(round.playerTeamId) : null,
       result: resultToLegacy(round.result),

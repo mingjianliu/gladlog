@@ -69,6 +69,8 @@ export const enReportCards = {
   "report.cohortTable.scoreTitle":
     "Score {score} (direction-corrected) · p10 {p10} · p50 {p50} · p90 {p90}",
   "report.cohortTable.measured": "Measured {value}",
+  "report.cohortTable.pending":
+    "Reference data for this metric is being updated; not compared for now",
 
   // ── kick outcomes (BurstLedgerCard.tsx / KickDashboard.tsx) ──
   "report.kicks.landed": "Interrupted {spell}",
@@ -169,6 +171,8 @@ export const enReportCards = {
   "report.deathCard.showAll": "Show all",
   "report.deathCard.replayHere": "▶ Replay this moment",
   "report.deathCard.unpressed": "Available at death but not pressed: ",
+  "report.deathCard.unseen":
+    "Available at death, no successful cast logged: ",
   "report.deathCard.wasInCc": " (CC'd at the time)",
   "report.deathCard.cheaper": " · cheaper alternatives: {list}",
   "report.deathCard.missedExternals": "Teammate could have given: ",
@@ -218,6 +222,8 @@ export const enReportCards = {
   "report.mistakesCard.allN": "All {n}",
   "report.mistakesCard.source": "Straight from deterministic rules",
   "report.mistakesCard.emptyOwn": "No findings for you.",
+  "report.mistakesCard.recorderUnknown":
+    "This log does not show who recorded it; findings are listed by player.",
   "report.mistakesCard.emptyOwnWindow":
     "No findings for you inside the selected window.",
   "report.mistakesCard.folded": (p: MessageParams) =>
@@ -235,6 +241,7 @@ export const enReportCards = {
   "report.verdict.whose": "{name}",
   "report.verdict.castSpell": "{caster}: {spell}",
   "report.verdict.lblUnpressed": "Up, not pressed",
+  "report.verdict.lblUnseen": "Up, no cast logged",
   "report.verdict.lblMissed": "Could have given",
   "report.verdict.lblBlocked": "CC'd, couldn't give",
   "report.verdict.open": "Open full death recap",

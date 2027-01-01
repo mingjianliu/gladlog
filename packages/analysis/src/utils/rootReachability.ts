@@ -28,6 +28,7 @@
 import type { ICombatUnit } from "@gladlog/parser-compat";
 import { CombatUnitReaction, LogEvent } from "@gladlog/parser-compat";
 
+import { CARRIER_TAGS } from "../context/promptCarrierGrammar";
 import { resolveSummonOwner, summonKindOf } from "../context/timelineHelpers";
 import { ROOT_DR_IDS, ROOT_SPELL_IDS } from "../data/rootSpells";
 import { getEnglishSpellName } from "../data/spellEffectData";
@@ -37,7 +38,7 @@ import {
   castBlockingAuraIntervals,
   coveredMsWithin,
 } from "./cannotCastIntervals";
-import { isNoPressRow } from "./castPress";
+import { isNoPressRow, noPressForUnit } from "./castPress";
 import { isHealerSpec, isMeleeSpec } from "./cooldowns";
 import {
   distanceBetween,
@@ -114,8 +115,9 @@ export interface IRootInstance {
   worstAlly?: { name: string; seconds: number };
   /** `unreachableSeconds >= ROOT_UNREACHABLE_MIN_S` */
   significant: boolean;
-  /** cc-dr F-RT1: successful casts the rooted unit landed on another player
-   * inside the root (it acted, so the root did not work like hard CC) */
+  /** A bundled landing proves reach even when no press targeted another unit. */
+  bundleLandedOnOther?: true;
+  /** Presses targeting another player during the root. */
   castsOnOthers?: Array<{ spellName: string; destId: string }>;
   /**
    * The fact side of the same sweep (triage missed-cleanse F-C5, rulings A40 =
@@ -319,18 +321,16 @@ export function rootSweptSeconds(
   return out;
 }
 
-/** The rooted unit's successful targeted casts on another player inside
- * [fromMs, toMs] — presses, not rows (fact4 D24: one Mutilate press is 1329
- * + its off-hand 27576 — `isNoPressRow`); two quick presses of one spell
- * stay two (Throw Glaive's second charge 1.0 s later). The `cast N spells on
- * others` list of the [ROOT] line and the reach evidence of its sweep. */
-export function rootedCastsOnOthers(
-  X: Pick<ICombatUnit, "id" | "spellCastEvents">,
+/** T170 keeps the historical targeted landings. A bundled heal that
+ * reached a player proves reach even if the spender targeted the caster. */
+export function rootedLandingsOnOthers(
+  X: Pick<ICombatUnit, "id" | "spellCastEvents"> & Partial<Pick<ICombatUnit, "auraEvents">>,
   players: ReadonlyArray<Pick<ICombatUnit, "id">>,
   fromMs: number,
   toMs: number,
-): Array<{ spellName: string; destId: string; atMs: number }> {
+): Array<{ spellName: string; destId: string; atMs: number; bundled?: true }> {
   const rows = X.spellCastEvents ?? [];
+  const noPress = noPressForUnit(X, rows);
   return rows
     .filter((e) => !isNoPressRow(e, rows))
     .filter(
@@ -346,7 +346,20 @@ export function rootedCastsOnOthers(
       spellName: getEnglishSpellName(e.spellId ?? "", e.spellName),
       destId: e.destUnitId,
       atMs: e.timestamp,
+      ...(noPress.isBundle(e) ? { bundled: true as const } : {}),
     }));
+}
+
+const isRootPress = (c: { bundled?: true }) => !c.bundled;
+
+/** Only presses contribute to the displayed cast count. */
+export function rootedCastsOnOthers(
+  X: Pick<ICombatUnit, "id" | "spellCastEvents"> & Partial<Pick<ICombatUnit, "auraEvents">>,
+  players: ReadonlyArray<Pick<ICombatUnit, "id">>,
+  fromMs: number,
+  toMs: number,
+): Array<{ spellName: string; destId: string; atMs: number }> {
+  return rootedLandingsOnOthers(X, players, fromMs, toMs).filter(isRootPress);
 }
 
 export function computeRootReachability(
@@ -403,16 +416,17 @@ export function computeRootReachability(
             )
           : [];
       // The rooted unit's own targeted casts that landed on another player
-      // inside the root — what the line's `cast N spells on others` lists.
+      // inside the root, including bundled heals omitted from the press count.
       // A second in which one landed on a unit is a second that unit was
       // reached: the log's own verdict outranks the position samples (T170,
       // round 14 D11, 5fc73da2 r0 0:36: an Unholy Death Knight `could not
       // attack` for 3 s while Scourge Strike and two Necrotic Coils landed
       // on the Evoker 13–15 yd away, one in each of those seconds).
-      const casts = rootedCastsOnOthers(X, players, fromMs, toMs);
+      const landed = rootedLandingsOnOthers(X, players, fromMs, toMs);
+      const casts = landed.filter(isRootPress);
       const castOnAt = (unitId: string, s: number): boolean =>
         !without.noLandedCasts &&
-        casts.some(
+        landed.some(
           (c) =>
             c.destId === unitId &&
             Math.floor((c.atMs - combat.startTime) / 1000) === s,
@@ -560,6 +574,7 @@ export function computeRootReachability(
         significant: unreachable >= ROOT_UNREACHABLE_MIN_S,
         reachSweep: sweep,
         // cc-dr F-RT1: casts at another player inside the root
+        ...(landed.length > casts.length ? { bundleLandedOnOther: true as const } : {}),
         ...(casts.length
           ? {
               castsOnOthers: casts.map((c) => ({
@@ -574,7 +589,7 @@ export function computeRootReachability(
   return out.sort((a, b) => a.atSeconds - b.atSeconds);
 }
 
-export const ROOT_ENTRY_TAG = "[ROOT]   ";
+export const ROOT_ENTRY_TAG = CARRIER_TAGS.root + "   ";
 
 /**
  * How a `[ROOT]` line states its reach count (user ruling 2026-12-27,
@@ -651,6 +666,8 @@ export function formatRootReachabilityEntries(
       let why: string;
       if (describeMovementRestriction)
         why = `${position} — position-based reach estimate${acted ? ` — ${acted}` : ""}`;
+      else if (r.bundleLandedOnOther && !acted)
+        why = position;
       else if (r.rootedRole === "melee")
         why = `${position} — could not attack; ${acted ?? "this stretch worked like hard CC"}`;
       else if (r.rootedRole === "healer")

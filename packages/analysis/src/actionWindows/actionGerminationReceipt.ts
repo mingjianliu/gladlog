@@ -9,6 +9,8 @@ import { recordedPassiveRank } from "../utils/talentOwnership";
 import type { AreaPress, AreaReceipt } from "./actionAreaReceipt";
 import { forestGrant } from "./actionForestReceipt";
 
+export const competingHealCasts = ["774", "8936"];
+
 export type GerminationProof = {
   selected: string;
   recipient: string;
@@ -100,7 +102,7 @@ export function germinationReceipt(
       continue;
     }
     if (src !== owner) continue;
-    if (row.eventName === LogEvent.SPELL_CAST_SUCCESS && [effect, "774", "8936"].includes(id)) return;
+    if (row.eventName === LogEvent.SPELL_CAST_SUCCESS && [effect, ...competingHealCasts].includes(id)) return;
     if (!forest.close(ms)) continue;
     if (id === OVERGROWTH_BUFF_ID || id === REFORESTATION_PROOF.tree || id === "117679") return;
     if ((id !== effect && id !== "774") || !row.eventName.startsWith("SPELL_AURA_")) continue;
@@ -191,7 +193,7 @@ export function mixedRejuvenationReceipt(
     }
     if (src !== owner) continue;
     if (row.eventName === LogEvent.SPELL_CAST_SUCCESS &&
-        [germ, "774", "8936", REFORESTATION_PROOF.swiftmend].includes(id)) return;
+        [germ, ...competingHealCasts, REFORESTATION_PROOF.swiftmend].includes(id)) return;
     if (id === REFORESTATION_PROOF.soulOfTheForest || id === OVERGROWTH_BUFF_ID ||
         (forest.close(previous) && (id === REFORESTATION_PROOF.tree || id === "117679"))) return;
     if (id !== "774" && id !== germ) continue;

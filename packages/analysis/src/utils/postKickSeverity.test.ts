@@ -59,4 +59,13 @@ describe("postKickSeverityRank(2026-09-06,替换扁平 idle/acted/switched 表)"
     expect(postKickSeverityRank(inst("acted"), 3)).toBe(1);
     expect(postKickSeverityRank(inst("switched", true), 3)).toBe(2);
   });
+
+  it("idle 但这份日志看不到被拒按键 → 中间档(用户 2026-12-31 裁决);其他档不动", () => {
+    for (const v of ["no", "unknown"] as const) {
+      expect(postKickSeverityRank(inst("idle"), 0, v)).toBe(1);
+      expect(postKickSeverityRank(inst("acted"), 0, v)).toBe(1);
+      expect(postKickSeverityRank(inst("switched", true), 0, v)).toBe(2);
+    }
+    expect(postKickSeverityRank(inst("idle"), 0, "yes")).toBe(0);
+  });
 });

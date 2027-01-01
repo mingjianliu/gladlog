@@ -11,7 +11,7 @@ import { allyTargetKind } from "../data/spellAllyTargetKind";
 import { getEnglishSpellName } from "../data/spellEffectData";
 import { allyCopyRecipient } from "./allyCopyWall";
 import { isButtonPress } from "./castCommitSpans";
-import { isAutoEffectCastId, isNoPressRow } from "./castPress";
+import { isAutoEffectCastId, noPressForUnit } from "./castPress";
 import {
   isStasisStorableId,
   stasisDoseWalks,
@@ -267,6 +267,7 @@ export function buildRescueState(combat: AtomicArenaCombat, replay: Replay) {
     const rows = (actor.spellCastEvents ?? []).filter(
       (row) => mode === "review" || row.timestamp <= ms,
     );
+    const noPress = noPressForUnit(actor, rows, mode === "live" ? ms : end);
     return rows.filter(
       (row) =>
         row.timestamp >= start &&
@@ -275,7 +276,7 @@ export function buildRescueState(combat: AtomicArenaCombat, replay: Replay) {
         row.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
         friendly.has(row.destUnitId) &&
         !isAutomaticRoundEffect(row.spellId) &&
-        !isNoPressRow(row, rows) &&
+        !noPress(row) &&
         observedPress(actor, row, mode),
     );
   }

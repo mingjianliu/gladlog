@@ -95,6 +95,20 @@ beforeAll(async () => {
 });
 
 describe("promptQualityCheck.checkMatch", () => {
+  it("reports ignored carriers by gate and reason", () => {
+    const result = checkMatch(entry, "1:00  [ENEMY DEF]  Shield", manifest);
+    expect(Object.keys(result.carrierCounts)).toHaveLength(12);
+    expect(result.carrierCounts.checkKarmaFedClause).toMatchObject({
+      recognized: 1,
+      ignored: 1,
+      ignoredByReason: { "defense without feed evidence": 1 },
+    });
+  });
+  it("rejects an unknown primary tag through checkMatch", () => {
+    expect(
+      checkMatch(entry, "1:15  [ROOTED]  x", manifest).hardFailures,
+    ).toContain("line 1: unknown timeline tag");
+  });
   it("友方死亡不在 prompt → hardFailure;在 → 覆盖 100%", () => {
     const miss = checkMatch(entry, "nothing here\njust lines", manifest);
     expect(miss.hardFailures.length).toBeGreaterThan(0);

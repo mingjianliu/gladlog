@@ -963,3 +963,50 @@ describe("agy 复核采纳(2026-07-25)", () => {
     }
   });
 });
+
+describe("decision checks count distinct resolved events", () => {
+  const saved: CandidateEvent = {
+    id: "E1",
+    t: 30,
+    type: "death-setup",
+    unitNames: [],
+    facts: { t: "30" },
+    decisionEvidence: [
+      {
+        kind: "save",
+        spellId: "33206",
+        spell: "Pain Suppression",
+        recipient: "Ally",
+        atMs: 29000,
+        deathMs: 30000,
+      },
+    ],
+  };
+  const claim = "You never used Pain Suppression this round.";
+  const check = (eventIds: string[], explanation = claim) =>
+    auditFindings(
+      [{ ...base, eventIds, explanation }],
+      [saved, { ...saved, id: "E10", facts: { t: "31" } }],
+    );
+
+  it.each([1, 2, 3])("rejects non-use with %i copies", (count) => {
+    const result = check(Array<string>(count).fill(saved.id));
+    expect(result.dropped[0]?.reason).toMatch(/^decision: A successful Pain Suppression/);
+    expect(result.findings).toHaveLength(0);
+  });
+
+  it("checks equivalent JSON spellings after decoding", () => {
+    const ids: string[] = JSON.parse(String.raw`["E1","\u00451"]`);
+    expect(check(ids).dropped[0]?.reason).toMatch(/^decision:/);
+  });
+
+  it("rejects an unlisted spelling without guessing aliases", () => {
+    expect(check(["E1", "e1"]).dropped[0]?.reason).toMatch(/^grounding:/);
+  });
+
+  it("keeps distinct IDs with a shared prefix and preserves placeholder positions", () => {
+    expect(check(["E1", "E10"]).findings).toHaveLength(1);
+    const result = check(["E1", "E1", "E10"], "Check {{t2}} and {{t3}}.");
+    expect(result.findings[0]?.explanation).toBe("Check 30 and 31.");
+  });
+});

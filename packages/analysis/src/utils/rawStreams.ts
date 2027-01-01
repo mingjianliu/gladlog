@@ -21,10 +21,13 @@
 import {
   type AtomicArenaCombat,
   decodeAdvanced,
+  decodeCastCosts,
   logLineInstantMs,
   parseTimestamp,
   splitLine,
 } from "@gladlog/parser-compat";
+
+import { statedManaDebit } from "../actionWindows/paymentReadings";
 
 import {
   roundLineCollector,
@@ -109,6 +112,9 @@ export interface ManaSample {
   unitGuid: string;
   mana: number;
   manaMax: number;
+  /** Nominal debit on this same payer row. The marker stays pre-debit. */
+  manaDebit?: number;
+  manaSpellId?: string;
 }
 
 export interface CastFailedEvent {
@@ -177,6 +183,9 @@ interface AbsManaSample {
   unitGuid: string;
   mana: number;
   manaMax: number;
+  /** Nominal debit on this same payer row. The marker stays pre-debit. */
+  manaDebit?: number;
+  manaSpellId?: string;
 }
 interface AbsCastFailedEvent {
   rawLineNumber: number;
@@ -272,9 +281,12 @@ function parseLineInto(
   if (actorGuid === undefined || !GUID_PREFIX_RE.test(actorGuid)) return;
   const mana = extractManaFromAdvanced(params, CAST_SUCCESS_ADVANCED_AT);
   if (!mana) return;
+  const debit = statedManaDebit(eventName, params[0], actorGuid,
+    decodeCastCosts(params, CAST_SUCCESS_ADVANCED_AT)?.find(c => c.powerType === 0)?.cost);
   manaSamples.push({
     ...(lineIndex !== undefined && { lineIndex }),
     absMs,
+    ...(debit ? { manaDebit: debit, manaSpellId: params[8] } : {}),
     unitGuid: actorGuid,
     mana: mana.mana,
     manaMax: mana.manaMax,
@@ -406,6 +418,7 @@ export function rawStreamsForRound(
       unitGuid: m.unitGuid,
       mana: m.mana,
       manaMax: m.manaMax,
+      ...(m.manaDebit ? { manaDebit: m.manaDebit, manaSpellId: m.manaSpellId } : {}),
     });
   }
   const castFailed: CastFailedEvent[] = [];

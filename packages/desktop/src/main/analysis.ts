@@ -11,7 +11,6 @@ import type {
   DeepDivePack,
   DeepDiveResult,
 } from "@gladlog/analysis/src/analysis/deepDive";
-import { normalizeFindingCategory } from "@gladlog/analysis/src/analysis/findingCategories";
 import { auditWithRepairs } from "@gladlog/analysis/src/analysis/findingRepair";
 import {
   parseModelJsonArray,
@@ -28,6 +27,7 @@ import type {
   Finding,
   RawFinding,
 } from "@gladlog/analysis/src/analysis/types";
+import { recordProductionFailure } from "@gladlog/analysis/src/utils/productionDiagnostics";
 import { randomUUID } from "crypto";
 import {
   existsSync,
@@ -44,6 +44,7 @@ import {
   type AiBackendCommands,
   type AiModelSelection,
   isCliAiBackend,
+  isKnownModel,
   resolveAiModel,
 } from "../shared/aiModels";
 import {
@@ -56,10 +57,24 @@ import {
   toSlottedDoc,
   upsertSlot,
 } from "../shared/analysisCache";
-import { type AnalysisFallbackReason,countsForLearning } from "../shared/analysisFallback";
+import {
+  type AnalysisFallbackReason,
+  countsForLearning,
+} from "../shared/analysisFallback";
+import {
+  type AnalysisStageEvent,
+  type AnalysisStep,
+  withStep,
+} from "../shared/analysisStage";
 import { findingKey } from "../shared/findingKey";
 import type { Language } from "../shared/i18n/index";
-import type { AnalysisInput } from "../shared/protocol";
+import {
+  pageFindings,
+  pageFlagKey,
+  pageFlags,
+  usableFindings,
+} from "../shared/pageFinding";
+import type { AnalysisInput, BatchRun } from "../shared/protocol";
 import {
   type AiBackend,
   type AnthropicLike,
@@ -69,7 +84,11 @@ import {
 } from "./ai";
 import { API_MAX_TOKENS } from "./aiBudgets";
 import { recordAiDebug } from "./aiDebugLog";
+import { aiErrorDetail, publicAiError } from "./aiErrors";
+import { aiQuitting } from "./aiQuit";
+import { asAiJob, cliCallsEnding, type ICliStop } from "./localAiBackends";
 import { updateMatchRecord, writeMatchAudit } from "./matchRecord";
+import { quietEmit } from "./page";
 
 export type AnalysisResult = {
   findings: Finding[];
@@ -82,6 +101,10 @@ export type AnalysisResult = {
   /** Deep-dive round already ran (regardless of how many it produced);
    * renderer uses it to guard against re-triggering. */
   deepened?: boolean;
+  /** DIVE_AUDIT when every `deepDive` in `findings` was written by a deep-dive
+   * round. Absent (older files): one may be the first reply's own, so none is
+   * shown. */
+  diveAudit?: number;
   /** coach chat (2026-08-02 spec): session id captured by a CLI-backend
    * analysis call, used to resume the chat. Absent for API backends, for a
    * failed capture, and for deterministic fallback results. When the AI
@@ -96,13 +119,77 @@ export type AnalysisResult = {
   selfReview?: SelfReviewRecord;
 };
 
+const DIVE_AUDIT = 1;
+
+/** What the page gets of a stored result: every field here is audited text, a
+ * number or a fixed word (category and severity: pageFindings). */
+export type PageAnalysisResult = Omit<
+  AnalysisResult,
+  "repairSentence" | "selfReview" | "diveAudit" | "sessionId"
+> & {
+  selfReview?: Pick<SelfReviewRecord, "version" | "status" | "original">;
+};
+
 /**
- * A cached result as the read side hands it out: the stored AnalysisResult
- * plus the language it was generated in (spec §6.13). `contentLang` is never
+ * The only way a result leaves main (codex review of f4f91c325, A4). The
+ * self-review's change log and the reasons a finding was put back quote text
+ * the audit never passed; they stay in the cache file for offline replay.
+ * Fields are listed one by one: a new one does not cross until added here.
+ */
+function forPage(r: AnalysisResult): PageAnalysisResult {
+  const { dropped, hadNarration } = r;
+  return {
+    findings: pageFindings(r.findings, r.diveAudit === DIVE_AUDIT),
+    dropped,
+    hadNarration,
+    ...(r.fallbackReason ? { fallbackReason: r.fallbackReason } : {}),
+    ...(r.deepened ? { deepened: true } : {}),
+    ...(r.selfReview
+      ? {
+          selfReview: {
+            version: r.selfReview.version,
+            status: r.selfReview.status,
+            ...(r.selfReview.original
+              ? { original: pageFindings(r.selfReview.original) }
+              : {}),
+          },
+        }
+      : {}),
+  };
+}
+
+/**
+ * A cached result as the read side hands it out: the page's part of the stored
+ * AnalysisResult plus the language it was generated in (spec §6.13). `contentLang` is never
  * persisted -- it is derived from the cache file's name
  * (contentLangOfCacheFile), so it cannot disagree with where the result lives.
  */
-export type CachedAnalysisResult = AnalysisResult & { contentLang: Language };
+export type CachedAnalysisResult = PageAnalysisResult & {
+  contentLang: Language;
+};
+
+/**
+ * A first-round reply holds the five fields the prompt asks for and nothing
+ * else. The audit checks title, explanation and the cited ids, and passes any
+ * other property along: a `deepDive` in the reply was shown as an audited deep
+ * dive (codex review of f4f91c325, A2). Only deepenInner adds one.
+ * An entry that is not an object keeps its place, for the audit to drop.
+ */
+function declaredFields(reply: readonly unknown[]): RawFinding[] {
+  return reply.map((entry) => {
+    const f = (entry ?? {}) as Record<string, unknown>;
+    const text = (v: unknown) => (typeof v === "string" ? v : undefined);
+    return {
+      eventIds: Array.isArray(f.eventIds)
+        ? f.eventIds.filter((id) => typeof id === "string")
+        : undefined,
+      severity: text(f.severity),
+      category: text(f.category),
+      title: text(f.title),
+      explanation: text(f.explanation),
+    } as RawFinding;
+  });
+}
 
 export type SelfReviewRecord = {
   /** SELF_REVIEW_PROMPT_VERSION the run used. */
@@ -319,7 +406,8 @@ function currentSlot(
 
 /** Whether two finding lists are the same content (deepen's "these are the
  * findings this slot supplied" test). Both sides come from the same JSON
- * (disk, or the IPC copy of it), so a serialised comparison is exact. */
+ * (disk, or the IPC copy of it), so a serialised comparison is exact. A list
+ * the page sent back is compared with the stored one's pageFindings. */
 function sameFindings(a: readonly Finding[], b: readonly Finding[]): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
@@ -359,6 +447,7 @@ const SCAN_CONCURRENCY = 8;
 type ScannedFinding = Pick<Finding, "category" | "title" | "severity"> & {
   explanation?: string;
   eventIds?: string[];
+  flagKey?: string;
 };
 
 type AnalyzedMatchDir = {
@@ -574,10 +663,12 @@ async function readAnalyzedMatchDir(
     const base = join(matchesDir, dir);
     let flags: Record<string, string> = {};
     try {
-      flags = (await readJson(join(base, "findingFlags.json"))) as Record<
-        string,
-        string
-      >;
+      flags = pageFlags(
+        (await readJson(join(base, "findingFlags.json"))) as Record<
+          string,
+          string
+        >,
+      );
     } catch {
       /* no flags */
     }
@@ -615,19 +706,9 @@ async function readAnalyzedMatchDir(
         roundIndex: round.index,
       };
     }
-    // Only object entries are projected: getCached / listAnalyzed count a
-    // current slot whatever its findings hold, and a malformed entry must
-    // not drop the whole directory from the scan.
-    const stored: unknown = slot.result.findings;
-    const findings: ScannedFinding[] = (Array.isArray(stored) ? stored : [])
-      .filter((f): f is Finding => typeof f === "object" && f !== null)
-      .map((f) => ({
-        category: f.category,
-        title: f.title,
-        severity: f.severity,
-        ...(f.explanation !== undefined ? { explanation: f.explanation } : {}),
-        ...(f.eventIds !== undefined ? { eventIds: f.eventIds } : {}),
-      }));
+    // Without the deep dives (not read here). A damaged entry goes alone: it
+    // must not drop the whole directory from the scan.
+    const findings: ScannedFinding[] = pageFindings(slot.result.findings);
     return {
       dir,
       slot: { createdAt: slot.createdAt, result: { findings } },
@@ -824,108 +905,226 @@ export function createAnalysisService(deps: {
     candidates: CandidateEvent[];
   }) => void;
 }) {
-  // Generation counters bucketed by matchId: one per match. The old
-  // implementation used a single global counter, so any new run/deepen (e.g.
-  // opening match B, or deep-diving B) would ++ it, making match A's
-  // in-flight analysis judge itself stale, abort, and never write its cache
-  // -- that is exactly the root of "looking at another match threw away the
-  // previous analysis".
-  //
-  // Values come from one monotonic sequence shared by every match (GH #230),
-  // never a per-match count restarting at 1: an entry is reaped once its
-  // match is quiet (reapGeneration), and a superseded round can still be
-  // awaiting its backend at that point. With per-match counting the next
-  // round would be handed 1 again and that stale round, holding 1 as well,
-  // would judge itself current and write/emit its old result.
+  const emit = quietEmit(deps.emit);
   // readAnalyzedMatchDirs' memos (T574): one for the cross-match views
   // (aggregate / notebook share their inputs), one for listAnalyzed.
   const crossMatchScanMemo: ScanMemo = new Map();
   const analyzedScanMemo: ScanMemo = new Map();
-  const generations = new Map<string, number>();
-  const repairControllers = new Map<string, AbortController>();
-  let genSeq = 0;
-  const nextGen = (matchId: string) => {
-    repairControllers.get(matchId)?.abort();
-    const g = ++genSeq;
-    generations.set(matchId, g);
-    return g;
-  };
-  const isCurrent = (matchId: string, gen: number) =>
-    generations.get(matchId) === gen;
-
-  // matchId currently running a first-round analysis -> the run generation
-  // that owns it. The renderer queries this on remount (tab switch / coming
-  // back to a match); if a run is live it shows "analyzing…" instead of the
-  // idle state, so the user doesn't assume it was lost and click again.
-  // We store the generation rather than a bare set: cleanup asks "am I the
-  // owner of this running entry", not "is my generation the newest" --
-  // otherwise deepen would ++ the generation, the run it superseded would
-  // judge itself non-newest on abort and skip cleanup, and `running` would
-  // leak forever (found in review: switching to a language with no cache got
-  // stuck in the analyzing state).
-  const running = new Map<string, number>();
   /**
-   * 在跑一轮的展示元数据(2026-08-05 生产反馈):CLI 后端整段返回、无中途
-   * delta,一次调用分钟级;renderer 重挂载后靠 getState 里的这份 meta 显示
-   * 「哪个后端/模型在跑、已跑多久」,证明在跑而非卡死。backend/model 记的是
-   * 本轮实际生效值(含 backendOverride),不能让 renderer 用 settings 现值
-   * 反推——split 按钮临时换后端时两者会岔开。
+   * Who is working on a match. At most one piece of work per match: a first
+   * round or a deep dive, started by the user or by the batch.
+   *
+   *   start   round  refused while a round runs, whoever asks; the user's
+   *                  replaces a deep dive, the batch's is refused by one
+   *           dive   only on an idle match
+   *   stop    the user's cancel: any work. The batch's: its own only
+   *   unstopped      every start is refused, but a user's round that says
+   *                  `evenIfUnstopped`
+   *
+   * Stopped: the signal is aborted (it goes to every model call of the work),
+   * and the caller's promise settles without waiting for an API backend. So
+   * `signal.aborted` is the one question a round asks before it writes or
+   * emits anything. A local CLI is waited for, or the next round would be paid
+   * for beside one that still runs: the match stays taken (`stopping`) until
+   * the CLI is over, at most `STOP_CONFIRM_MS`. After that it is `unstopped`,
+   * the page says so, and the user may go on all the same; when the CLI is
+   * over after all, the match is free again by itself.
+   *
+   * One entry per match: work on another match never touches it.
    */
-  const runningMeta = new Map<
-    string,
-    // retrying(agy review #1):重试标注若只活在 renderer,本轮重挂载后计时
-    // 还在涨、翻倍的解释却没了——所以随 meta 住在 main。
-    {
+  type Work = {
+    kind: "round" | "dive";
+    batch: boolean;
+    ac: AbortController;
+    /** `stopping`: a cancel waits for its CLI calls; the cancel gives the
+     * match up, not the work. `unstopped`: the work is over, and one of its
+     * CLI calls, stopped or ended by itself, is not known to be over. */
+    left?: "stopping" | "unstopped";
+    /** The signals of its model calls, and of the deep dive it replaced. */
+    calls: Set<AbortSignal>;
+    /** A round's display data: CLI 后端整段返回、无中途 delta,一次调用分钟级,
+     * renderer 重挂载后靠 getState 里的这份显示「哪个后端/模型在跑、已跑多久、
+     * 走到哪一步」。backend/model 是本轮实际生效值(含 backendOverride)。 */
+    meta?: {
       since: number;
       backend: AiBackend;
       model: string;
-      retrying: boolean;
-      /** 首轮已出结果、正在跑 AI 自查那一次调用(与 retrying 同一套:
-       * 事件给挂着的面板,meta 给重挂载的面板)。 */
-      reviewing: boolean;
-    }
-  >();
+      steps: AnalysisStep[];
+    };
+  };
+  const works = new Map<string, Work>();
+  const isUnstopped = (matchId: string) =>
+    works.get(matchId)?.left === "unstopped";
+  const isRound = (matchId: string) =>
+    works.get(matchId)?.kind === "round" && !isUnstopped(matchId);
+  /** Takes the match over; a deep dive in the way is stopped. The calls of an
+   * unstopped work are left behind: the user went on without them. */
+  const own = (matchId: string, kind: Work["kind"], batch: boolean): Work => {
+    const before = works.get(matchId);
+    before?.ac.abort();
+    const ac = new AbortController();
+    const work: Work = {
+      kind,
+      batch,
+      ac,
+      calls: new Set([
+        ...(before && before.left !== "unstopped" ? before.calls : []),
+        ac.signal,
+      ]),
+    };
+    works.set(matchId, work);
+    return work;
+  };
+  /** The work is over. A replaced one no longer owns the match. */
+  const release = (matchId: string, work: Work) => {
+    if (works.get(matchId) !== work || work.left) return;
+    const ending = cliCallsEnding(work.calls);
+    if (ending) leaveUnstopped(matchId, work, ending);
+    else works.delete(matchId);
+  };
+  /** Nothing of the work goes on but a CLI call that is not over in time. */
+  const leaveUnstopped = (matchId: string, work: Work, ending: ICliStop) => {
+    work.left = "unstopped";
+    void ending.over.then(() => {
+      if (works.get(matchId) !== work) return; // the user went on
+      works.delete(matchId);
+      emit("gladlog:analysis:cancelled", { matchId });
+    });
+    emit("gladlog:analysis:cancelled", { matchId, unstopped: true });
+  };
 
-  /** matchId -> the deep dive that owns this match's slot in the
-   * idempotency guard (see deepen). `gen` is null until deepenInner takes its
-   * generation (synchronously, in the call's first tick). */
-  const deepening = new Map<string, { gen: number | null }>();
+  /**
+   * The events of one model call, for as long as nobody has stopped it. Once
+   * `signal` aborts this throws, whether or not the backend reacts to the
+   * signal; and a call that comes after the abort is never made (it would be
+   * paid for). It throws only when the call's CLI is over, or did not stop in
+   * time.
+   */
+  async function* replyOf(
+    client: AnthropicLike,
+    params: Parameters<AnthropicLike["stream"]>[0] & { signal: AbortSignal },
+  ) {
+    const { signal } = params;
+    signal.throwIfAborted();
+    let stop = () => {};
+    const stopped = new Promise<never>((_, reject) => {
+      stop = () => reject(signal.reason);
+    });
+    stopped.catch(() => {}); // it may abort while nobody waits on it
+    signal.addEventListener("abort", stop, { once: true });
+    const it = client.stream(params)[Symbol.asyncIterator]();
+    let open = true;
+    try {
+      for (;;) {
+        // `stopped` first: with both settled, the abort wins
+        const step = await Promise.race([stopped, it.next()]);
+        if (step.done) {
+          open = false;
+          return;
+        }
+        yield step.value;
+      }
+    } finally {
+      signal.removeEventListener("abort", stop);
+      // not awaited: a backend stuck in `next` would hold the caller
+      if (open) Promise.resolve(it.return?.()).catch(() => {});
+      await cliCallsEnding([signal])?.confirmed;
+    }
+  }
 
   /** In-flight window analyses (#16), keyed `${matchId}:${windowKey}`. A
    * window analysis is a single request/response and never races run/deepen
-   * for the analysis-v2 cache, so it needs no generation counter -- this Set
+   * for the analysis-v2 cache, so it is no `Work` -- this Set
    * alone is the idempotency guard, and a repeat trigger for the same match +
    * window is answered with busy. */
   const windowInFlight = new Set<string>();
 
-  /**
-   * Reclaim this match's generation entry. If generations only ever grew, a
-   * long session would keep one entry per matchId ever viewed (tiny, but
-   * there is no reason to keep them).
-   *
-   * Only reclaim when the match is fully quiet (no run, no deepen in flight)
-   * -- otherwise the in-flight round would see generations.get() become
-   * undefined, isCurrent would go false, and it would abort mid-way believing
-   * itself stale, throwing away an analysis for nothing.
-   */
-  const reapGeneration = (matchId: string) => {
-    if (!running.has(matchId) && !deepening.has(matchId))
-      generations.delete(matchId);
-  };
+  function cachedForPage(
+    matchId: string,
+    slotKey?: string,
+  ): CachedAnalysisResult | null {
+    const settings = deps.getSettings();
+    const read = readSlottedDoc(deps.matchesDir, matchId, settings, slotKey);
+    const slot = currentSlot(
+      read?.doc ?? null,
+      slotKey,
+      settings.aiSelfReview === true,
+    );
+    if (!read || !slot?.result) return null;
+    return { ...forPage(slot.result), contentLang: read.contentLang };
+  }
 
-  async function run(input: AnalysisInput): Promise<void> {
-    const myGen = nextGen(input.matchId);
-    running.set(input.matchId, myGen);
-    const clearRunning = () => {
-      // Only clear when this running entry is still mine (not taken over by a
-      // later run). deepen never touches `running`, so a run superseded by a
-      // deepen still finds itself here -> clears normally, no leak.
-      if (running.get(input.matchId) === myGen) {
-        running.delete(input.matchId);
-        // meta 与 running 同生命周期同守卫:被后来轮接管时不能删掉新轮的 meta
-        runningMeta.delete(input.matchId);
+  /** Resolves false when the round was refused: nothing was started. Decided in
+   * the tick the round takes the match: the page asked for the state earlier
+   * (the batch, seconds earlier), and another round may have started since. */
+  async function run(input: AnalysisInput, batch?: BatchRun): Promise<boolean> {
+    const { matchId, backendOverride: named, evenIfUnstopped } = input;
+    if (named && !isKnownModel(named.backend, named.model)) return false;
+    if (isRound(matchId) || (batch && works.has(matchId))) return false;
+    if (isUnstopped(matchId) && !evenIfUnstopped) return false;
+    if (
+      batch?.skipAnalyzed &&
+      cachedForPage(matchId)?.contentLang ===
+        (deps.getSettings().language ?? "zh")
+    )
+      return false;
+    const work = own(matchId, "round", !!batch);
+    const { signal } = work.ac;
+    try {
+      // the CLI of the deep dive it replaces
+      const ending = cliCallsEnding(work.calls);
+      const free =
+        !ending ||
+        (await Promise.race([
+          ending.confirmed,
+          new Promise<boolean>((res) =>
+            signal.addEventListener("abort", () => res(false), { once: true }),
+          ),
+        ]));
+      if (free && !signal.aborted) await runRound(input, work);
+    } catch (err) {
+      // before the round's own error handling
+      if (signal.aborted) return true;
+      release(matchId, work);
+      recordAiDebug({
+        kind: "analysis",
+        matchId,
+        at: Date.now(),
+        model: "",
+        prompt: "",
+        raw: aiErrorDetail(err),
+      });
+      let settings: Partial<ReturnType<typeof deps.getSettings>> = {};
+      try {
+        settings = deps.getSettings();
+      } catch {
+        // perhaps the very thing that failed: the default language, then
       }
-      reapGeneration(input.matchId);
+      // to the match, not to the caller: the page may have left and come back
+      emit("gladlog:analysis:error", {
+        matchId,
+        ...publicAiError(
+          err,
+          named?.backend ?? settings.aiBackend ?? "anthropic",
+          settings.language ?? "zh",
+        ),
+      });
+    } finally {
+      release(matchId, work);
+    }
+    return true;
+  }
+
+  async function runRound(input: AnalysisInput, work: Work): Promise<void> {
+    const { signal } = work.ac;
+    /** The round's signal for an optional call that also has a limit of its
+     * own. Throws while an earlier one that ran into its limit may still run. */
+    const orLimit = (limit: AbortController): AbortSignal => {
+      if (cliCallsEnding(work.calls))
+        throw new Error("an earlier call of this round may still run");
+      const either = AbortSignal.any([signal, limit.signal]);
+      work.calls.add(either);
+      return either;
     };
     const settings = deps.getSettings();
     const lang: Language = settings.language ?? "zh";
@@ -950,20 +1149,23 @@ export function createAnalysisService(deps: {
           },
         }
       : {};
-    runningMeta.set(input.matchId, {
-      since: Date.now(),
-      backend,
-      model,
-      retrying: false,
-      reviewing: false,
-    });
+    const meta = { since: Date.now(), backend, model, steps: [] };
+    work.meta = meta;
+    /** Every step of this run starts here and nowhere else. It takes the fixed
+     * words only: no variable that holds a reply reaches this event. */
+    const enterStep = (step: AnalysisStep) => {
+      // a superseded or cancelled round must not move the newer one's steps
+      if (signal.aborted) return;
+      work.meta = { ...meta, steps: withStep(work.meta?.steps ?? [], step) };
+      emit("gladlog:analysis:stage", {
+        matchId: input.matchId,
+        stage: step.stage,
+        attempt: step.attempt,
+      } satisfies AnalysisStageEvent);
+    };
 
+    /** Everything is saved before anything is told (`page.ts`). */
     const finish = (result: AnalysisResult, record = false) => {
-      // Read before clearRunning() reaps the generation: a run cancelled or
-      // superseded between its last stream check and here is not a
-      // successful report for the match record (below).
-      const stillCurrent = isCurrent(input.matchId, myGen);
-      clearRunning();
       const dir = join(deps.matchesDir, input.matchId);
       // One instant for the slot and for the match record's head, so the two
       // name the same report.
@@ -1009,6 +1211,7 @@ export function createAnalysisService(deps: {
         renameSync(tmp, target);
         persisted = true;
       } catch {
+        recordProductionFailure("analysis.writeResult");
         /* the result is still shown from the done event below; the event says
            it never reached disk (GH #230) */
       }
@@ -1018,7 +1221,7 @@ export function createAnalysisService(deps: {
       // had nothing to coach. A no-client or bad-json fallback, an error and
       // a cancelled run never reach here with `record`, so the previous
       // successful report stays. Best-effort like the ledger write below.
-      if (record && stillCurrent) {
+      if (record) {
         try {
           writeMatchAudit(deps.matchesDir, input.matchId, {
             auditedAt: finishedAt,
@@ -1030,9 +1233,24 @@ export function createAnalysisService(deps: {
               : {}),
           });
         } catch {
+          recordProductionFailure("analysis.writeAudit");
           /* a failed record write must not affect the main analysis flow */
         }
       }
+      if (record) {
+        try {
+          deps.onFindings?.({
+            matchId: input.matchId,
+            findings: result.findings,
+            candidates: input.candidates,
+          });
+        } catch {
+          recordProductionFailure("analysis.writeLedger");
+          /* a failed ledger write must not affect the main analysis flow */
+        }
+      }
+      // Before done is emitted: its handler may ask for the deep dive.
+      release(input.matchId, work);
       // slotKey rides along on the done event (Task 4 handoff item): the slot
       // this run just wrote is exactly the lastSlotKey upsertSlot has just
       // set -- the renderer's onDone uses it as a defensive cross-check (it
@@ -1047,23 +1265,12 @@ export function createAnalysisService(deps: {
       // there is no written slot; same rule as deepenInner's write-failure
       // branch) and with `persisted: false`, so the batch driver does not
       // count a round getCached() cannot return as a success.
-      deps.emit("gladlog:analysis:done", {
+      emit("gladlog:analysis:done", {
         matchId: input.matchId,
-        result,
+        result: forPage(result),
         ...(persisted ? { slotKey } : { persisted: false }),
         contentLang: lang,
       });
-      if (record) {
-        try {
-          deps.onFindings?.({
-            matchId: input.matchId,
-            findings: result.findings,
-            candidates: input.candidates,
-          });
-        } catch {
-          /* a failed ledger write must not affect the main analysis flow */
-        }
-      }
     };
 
     // deterministic fallback: no narration; `reason` lets the UI explain why
@@ -1099,7 +1306,8 @@ export function createAnalysisService(deps: {
       const isCliBackend = isCliAiBackend(backend);
       // One call + parse; `attempt` is stamped into the debug panel so
       // retries are distinguishable
-      const callOnce = async (attempt: number) => {
+      const callOnce = async (attempt: 1 | 2) => {
+        enterStep({ stage: "writing", attempt });
         let raw = "";
         let capturedSession: string | undefined;
         // claudeCli gets a fresh UUID per attempt: seeding the same hint
@@ -1107,7 +1315,7 @@ export function createAnalysisService(deps: {
         // retry round must use a new one and cannot reuse attempt 1's id.
         const sessionIdHint =
           backend === "claudeCli" ? randomUUID() : undefined;
-        const stream = client.stream({
+        for await (const ev of replyOf(client, {
           model,
           // 4-8 findings (widened 2026-07-24) plus their explanations; 4096
           // was sized for 3-5 and hit truncation in production -> whole
@@ -1116,19 +1324,17 @@ export function createAnalysisService(deps: {
           max_tokens: API_MAX_TOKENS.findings,
           system: buildCoachSystemPrompt(lang),
           messages: [{ role: "user", content: prompt }],
+          signal,
           ...(isCliBackend && backend !== "claudeCli"
             ? { captureSession: true }
             : {}),
           ...(sessionIdHint ? { sessionIdHint } : {}),
-        });
-        for await (const ev of stream) {
-          if (!isCurrent(input.matchId, myGen)) return null;
+        })) {
           if (ev.sessionId) capturedSession = ev.sessionId;
           // Keep raw model text in main. Only the completed audit decides
           // which findings can be shown, including on retries.
           if (ev.delta) raw += ev.delta;
         }
-        if (!isCurrent(input.matchId, myGen)) return null;
         recordAiDebug({
           kind: "analysis",
           matchId: attempt > 1 ? `${input.matchId}#retry` : input.matchId,
@@ -1143,8 +1349,9 @@ export function createAnalysisService(deps: {
         // JSON.parse(raw.trim()) misjudged an entire good analysis as
         // bad-json. Truncation and a top-level object still return null ->
         // fail per contract.
+        const reply = parseModelJsonArray(raw);
         return {
-          parsed: parseModelJsonArray(raw) as RawFinding[] | null,
+          parsed: reply && declaredFields(reply),
           capturedSession,
         };
       };
@@ -1152,10 +1359,10 @@ export function createAnalysisService(deps: {
       /**
        * The AI self-review pass: one more call on the same client/model with
        * the self-review instructions, this run's prompt and the audited
-       * findings. Never throws and never blocks the result — any failure
-       * (stream error, timeout, invalid JSON, contract breach) comes back as
-       * status "failed" and the caller shows the first round unchanged.
-       * null = this run was superseded/cancelled mid-review.
+       * findings. Never blocks the result — any failure (stream error,
+       * timeout, invalid JSON, contract breach) comes back as status "failed"
+       * and the caller shows the first round unchanged. It throws only when
+       * the round itself was stopped.
        */
       const selfReview = async (
         firstPrompt: string,
@@ -1164,12 +1371,8 @@ export function createAnalysisService(deps: {
         record: SelfReviewRecord;
         findings: Finding[];
         sessionId?: string;
-      } | null> => {
-        if (running.get(input.matchId) === myGen) {
-          const m = runningMeta.get(input.matchId);
-          if (m) runningMeta.set(input.matchId, { ...m, reviewing: true });
-        }
-        deps.emit("gladlog:analysis:reviewing", { matchId: input.matchId });
+      }> => {
+        enterStep({ stage: "reviewing", attempt: 1 });
         const failed = (failure: string) => ({
           record: {
             version: SELF_REVIEW_PROMPT_VERSION,
@@ -1179,56 +1382,31 @@ export function createAnalysisService(deps: {
           findings: original,
         });
         const reviewPrompt = buildSelfReviewPrompt(firstPrompt, original);
-        const ac = new AbortController();
-        let timedOut = false;
-        let onDeadline: () => void = () => {};
-        const deadline = new Promise<never>((_, reject) => {
-          onDeadline = () => reject(new Error("timeout"));
-        });
-        // The race below settles on the deadline even when a backend ignores
-        // `signal` (the API factories); the abort kills a local CLI child.
-        deadline.catch(() => {});
-        const timer = setTimeout(() => {
-          timedOut = true;
-          ac.abort();
-          onDeadline();
-        }, SELF_REVIEW_TIMEOUT_MS);
+        const deadline = new AbortController();
+        const timer = setTimeout(
+          () => deadline.abort(),
+          SELF_REVIEW_TIMEOUT_MS,
+        );
         let raw = "";
         let reviewSession: string | undefined;
-        let it:
-          AsyncIterator<{ delta?: string; sessionId?: string }> | undefined;
         try {
-          // Inside the try: a factory that throws on creation is a failed
-          // review, not an analysis error.
-          it = client
-            .stream({
-              model,
-              max_tokens: API_MAX_TOKENS.selfReview,
-              system: buildCoachSystemPrompt(lang),
-              messages: [{ role: "user", content: reviewPrompt }],
-              signal: ac.signal,
-              ...(isCliBackend && backend !== "claudeCli"
-                ? { captureSession: true }
-                : {}),
-              ...(backend === "claudeCli"
-                ? { sessionIdHint: randomUUID() }
-                : {}),
-            })
-            [Symbol.asyncIterator]();
-          for (;;) {
-            const step = await Promise.race([it.next(), deadline]);
-            if (step.done) break;
-            if (!isCurrent(input.matchId, myGen)) {
-              ac.abort();
-              void it.return?.();
-              return null;
-            }
-            if (step.value.sessionId) reviewSession = step.value.sessionId;
-            if (step.value.delta) raw += step.value.delta;
+          for await (const ev of replyOf(client, {
+            model,
+            max_tokens: API_MAX_TOKENS.selfReview,
+            system: buildCoachSystemPrompt(lang),
+            messages: [{ role: "user", content: reviewPrompt }],
+            signal: orLimit(deadline),
+            ...(isCliBackend && backend !== "claudeCli"
+              ? { captureSession: true }
+              : {}),
+            ...(backend === "claudeCli" ? { sessionIdHint: randomUUID() } : {}),
+          })) {
+            if (ev.sessionId) reviewSession = ev.sessionId;
+            if (ev.delta) raw += ev.delta;
           }
         } catch (err) {
-          void it?.return?.();
-          if (!isCurrent(input.matchId, myGen)) return null;
+          signal.throwIfAborted();
+          const timedOut = deadline.signal.aborted;
           recordAiDebug({
             kind: "analysis",
             matchId: `${input.matchId}#selfreview#error`,
@@ -1241,7 +1419,6 @@ export function createAnalysisService(deps: {
         } finally {
           clearTimeout(timer);
         }
-        if (!isCurrent(input.matchId, myGen)) return null;
         recordAiDebug({
           kind: "analysis",
           matchId: `${input.matchId}#selfreview`,
@@ -1274,34 +1451,16 @@ export function createAnalysisService(deps: {
         };
       };
 
-      const markRetry = () => {
-        if (running.get(input.matchId) === myGen) {
-          const m = runningMeta.get(input.matchId);
-          if (m) runningMeta.set(input.matchId, { ...m, retrying: true });
-        }
-        deps.emit("gladlog:analysis:retry", { matchId: input.matchId });
-      };
       let call = await callOnce(1);
-      if (call === null) {
-        clearRunning();
-        return;
-      }
       // One retry on bad-json: model output is stochastic, so one failure is
       // not a stable failure. Production reports of "format error" were
       // mostly sporadic; a retry cuts the failure rate by roughly half an
       // order of magnitude, and the contract (no rescue for truncation or a
-      // top-level object) is unchanged.
-      if (!call.parsed) {
+      // top-level object) is unchanged. Not beside a CLI that still runs.
+      if (!call.parsed && !cliCallsEnding(work.calls)) {
         // 重试对用户可见(2026-08-05 生产反馈):CLI 后端单发已是分钟级,静默
-        // 重试等于总时长翻倍还毫无解释——renderer 收到后在「分析中」旁标注。
-        // meta 同步置位(agy review #1):挂着的面板走事件,重挂载的面板走
-        // getState,两条路都要拿得到。世代守卫防写花后来轮的 meta。
-        markRetry();
+        // 重试等于总时长翻倍还毫无解释——`attempt` 2 就是那句解释。
         call = await callOnce(2);
-        if (call === null) {
-          clearRunning();
-          return;
-        }
       }
       const parsed = call.parsed;
       if (!parsed) {
@@ -1312,48 +1471,40 @@ export function createAnalysisService(deps: {
         input.candidates,
         input.rosterSpecs ? { rosterSpecs: input.rosterSpecs } : {},
         async (repairPrompt) => {
-          const ac = new AbortController();
-          repairControllers.set(input.matchId, ac);
-          const timer = setTimeout(() => ac.abort(), 60_000);
-          const aborted = new Promise<never>((_, reject) => {
-            ac.signal.addEventListener("abort", () => reject(new Error("repair cancelled")), { once: true });
-          });
+          const limit = new AbortController();
+          const timer = setTimeout(() => limit.abort(), 60_000);
+          let raw = "";
+          let shown = 0;
           try {
-            const request = async () => {
-              markRetry();
-              if (ac.signal.aborted) return "";
-              let raw = "";
-              for await (const part of client.stream({
-                model,
-                max_tokens: API_MAX_TOKENS.findings,
-                system: buildCoachSystemPrompt(lang),
-                messages: [{ role: "user", content: repairPrompt }],
-                signal: ac.signal,
-              })) {
-                if (ac.signal.aborted) return "";
-                if (part.delta) raw += part.delta;
-                if (raw.length > 4096) {
-                  ac.abort();
-                  return "";
-                }
-              }
-              if (!ac.signal.aborted) recordAiDebug({
-                kind: "analysis", matchId: input.matchId + "#sentence-repair",
-                at: Date.now(), model, prompt: repairPrompt, raw,
-              });
-              return raw;
-            };
-            return await Promise.race([request(), aborted]);
+            enterStep({ stage: "fixing", attempt: 1 });
+            for await (const part of replyOf(client, {
+              model,
+              max_tokens: API_MAX_TOKENS.findings,
+              system: buildCoachSystemPrompt(lang),
+              messages: [{ role: "user", content: repairPrompt }],
+              signal: orLimit(limit),
+            })) {
+              if (part.delta) raw += part.delta;
+              // one sentence was asked for: the call is over, and failed
+              shown += part.preview?.length ?? 0;
+              if (Math.max(raw.length, shown) > 4096) limit.abort();
+            }
           } finally {
             clearTimeout(timer);
-            if (repairControllers.get(input.matchId) === ac) repairControllers.delete(input.matchId);
           }
+          recordAiDebug({
+            kind: "analysis",
+            matchId: input.matchId + "#sentence-repair",
+            at: Date.now(),
+            model,
+            prompt: repairPrompt,
+            raw,
+          });
+          return raw;
         },
       );
-      if (!isCurrent(input.matchId, myGen)) {
-        clearRunning();
-        return;
-      }
+      // the repair keeps the local audit on any failure, a stop included
+      signal.throwIfAborted();
       let findings = audit.findings;
       // Neither the first session nor the one-sentence edit contains the
       // complete repaired report. Reseed chat from the displayed findings.
@@ -1361,10 +1512,6 @@ export function createAnalysisService(deps: {
       let review: Pick<AnalysisResult, "selfReview"> = skippedReview;
       if (selfReviewOn && findings.length > 0) {
         const out = await selfReview(prompt, findings);
-        if (out === null) {
-          clearRunning();
-          return;
-        }
         review = { selfReview: out.record };
         if (out.record.status === "reviewed") {
           findings = out.findings;
@@ -1396,17 +1543,32 @@ export function createAnalysisService(deps: {
         true,
       );
     } catch (err) {
-      if (!isCurrent(input.matchId, myGen)) return;
-      clearRunning();
-      deps.emit("gladlog:analysis:error", {
+      if (signal.aborted) return;
+      release(input.matchId, work);
+      recordAiDebug({
+        kind: "analysis",
         matchId: input.matchId,
-        message: err instanceof Error ? err.message : String(err),
+        at: Date.now(),
+        model,
+        prompt: "",
+        raw: aiErrorDetail(err),
+      });
+      emit("gladlog:analysis:error", {
+        matchId: input.matchId,
+        ...publicAiError(err, backend, lang),
       });
     }
   }
 
   const flagsPath = (matchId: string) =>
     join(deps.matchesDir, matchId, "findingFlags.json");
+  const storedFlags = (matchId: string): Record<string, string> => {
+    try {
+      return JSON.parse(readFileSync(flagsPath(matchId), "utf-8")) ?? {};
+    } catch {
+      return {};
+    }
+  };
 
   /**
    * Deep-dive round (automatic follow-up questions): after the first round's
@@ -1421,36 +1583,28 @@ export function createAnalysisService(deps: {
    * in the cache, and that flag only lands on disk when this round's
    * writeMerged runs -- so if the user navigates away and back during the
    * tens of seconds a deep dive takes, the panel remount would trigger
-   * another round and burn tokens for nothing (the old generation does get
-   * aborted by nextGen, but the request was already sent and the money
-   * already spent). The guard must live in the main process: doing "check
-   * isDeepening, then call" in the renderer is TOCTOU -- two remounts can
-   * both read false, and it stops nothing.
+   * another round and burn tokens for nothing. The guard must live in the
+   * main process: doing "check whether one runs, then call" in the renderer
+   * is TOCTOU -- two remounts can both read false, and it stops nothing.
+   *
+   * A first round in flight refuses it too (codex F3#1): that round is paid
+   * for. `run` gives the match up before it emits done, so a deep dive
+   * requested from a done handler is not refused. A stopped deep dive holds
+   * nothing (GH #230): the new result's own starts at once.
    */
-  async function deepen(input: DeepenInput): Promise<void> {
-    // Only a deep dive that is still current holds the guard (GH #230): one
-    // superseded by a re-analysis (or a cancel) is going to exit on its next
-    // stream event without writing, but that event may be far off. Dropping
-    // the new result's deep dive behind it would leave the new result
-    // undeepened until the panel remounts. The superseded one keeps running
-    // to its next generation check and exits; ownership moves to this call.
-    const owner = deepening.get(input.matchId);
-    if (owner && (owner.gen === null || isCurrent(input.matchId, owner.gen)))
-      return;
-    const me: { gen: number | null } = { gen: null };
-    deepening.set(input.matchId, me);
+  async function deepen(input: DeepenInput, batch?: boolean): Promise<void> {
+    if (works.has(input.matchId)) return;
+    const work = own(input.matchId, "dive", batch === true);
     try {
-      await deepenInner(input, me);
+      await deepenInner(input, work.ac.signal);
     } finally {
-      if (deepening.get(input.matchId) === me)
-        deepening.delete(input.matchId);
-      reapGeneration(input.matchId);
+      release(input.matchId, work);
     }
   }
 
   async function deepenInner(
     input: DeepenInput,
-    me: { gen: number | null },
+    signal: AbortSignal,
   ): Promise<void> {
     const settings = deps.getSettings();
     const lang: Language = settings.language ?? "zh";
@@ -1459,8 +1613,6 @@ export function createAnalysisService(deps: {
     // would be written into this language's cache, stamped with the current
     // PROMPT_VERSION -- an unlabelled "current" hit in the wrong language.
     // Refuse outright: no write, and no done event carrying a wrong label.
-    // Checked before nextGen, so a refused call never aborts an in-flight
-    // round of this match.
     // A missing tag is refused as well (codex A#1): an untagged call could
     // carry either language, and the IPC boundary does not type-check.
     if (input.contentLang !== lang) return;
@@ -1476,9 +1628,14 @@ export function createAnalysisService(deps: {
     // reader serves must be this language's writable file, its active slot
     // must pass the same hit test, and its findings must be the ones handed
     // in. Otherwise refuse like the language mismatch above (no write, no
-    // done, before nextGen). With nothing on disk at all there is no slot to
+    // done). With nothing on disk at all there is no slot to
     // corrupt: the round still runs and emits its result in memory only.
     const supplier = readSlottedDoc(deps.matchesDir, input.matchId, settings);
+    // `stored` = the slot's list as it is in the file, `source` = what this
+    // round works on: the file's own text, not the page's copy of it, without
+    // a deep dive nobody audited.
+    let stored = input.findings;
+    let source = input.findings;
     if (supplier) {
       if (supplier.path !== cachedPath) return;
       const supplied = currentSlot(
@@ -1488,18 +1645,14 @@ export function createAnalysisService(deps: {
       );
       if (
         !supplied?.result ||
-        !sameFindings(supplied.result.findings, input.findings)
+        !sameFindings(forPage(supplied.result).findings, input.findings)
       )
         return;
+      stored = supplied.result.findings;
+      source = usableFindings(stored);
+      if (supplied.result.diveAudit !== DIVE_AUDIT)
+        source = source.map(({ deepDive: _unaudited, ...f }) => f);
     }
-    // Never while a first round of this match is running (codex F3#1): the
-    // deep dive's nextGen would supersede that paid round, which then exits
-    // without saving -- whichever panel tab or caller asked. `run` clears its
-    // `running` entry before emitting done, so a deep dive requested from a
-    // done handler is not refused.
-    if (running.has(input.matchId)) return;
-    const myGen = nextGen(input.matchId);
-    me.gen = myGen;
     // Review I-1: the deep dive must follow the backend/model of the slot
     // `lastSlotKey` points at, not the global default in settings -- after an
     // overridden round (say agy:flash), an automatic deep dive still hitting
@@ -1548,7 +1701,12 @@ export function createAnalysisService(deps: {
         [backend]: slotModel ?? settings.aiModels?.[backend],
       },
     });
-    const client = resolveAiClient(settings, deps.clientFactory, backend);
+    // A slot whose model is retired is not deepened: another model's answer
+    // would be stored, and shown, as that model's.
+    const client =
+      slotModel === undefined || slotModel === model
+        ? resolveAiClient(settings, deps.clientFactory, backend)
+        : null;
     // No client / no pack: mark deepened to prevent re-triggering, content
     // stays at the first round.
     // A deep dive belongs to the most recent analysis (spec decision): it
@@ -1567,9 +1725,15 @@ export function createAnalysisService(deps: {
       }
       const doc = toSlottedDoc<AnalysisResult>(raw, "legacy:unknown");
       if (!doc) {
-        deps.emit("gladlog:analysis:done", {
+        emit("gladlog:analysis:done", {
           matchId: input.matchId,
-          result: { findings, dropped: 0, hadNarration: true, deepened: true },
+          result: forPage({
+            findings,
+            dropped: 0,
+            hadNarration: true,
+            deepened: true,
+            diveAudit: DIVE_AUDIT,
+          }),
           contentLang: lang,
         });
         return;
@@ -1583,12 +1747,12 @@ export function createAnalysisService(deps: {
         targetSlotKey !== null && doc.lastSlotKey === targetSlotKey
           ? currentSlot(doc, targetSlotKey)
           : null;
-      if (!slot?.result || !sameFindings(slot.result.findings, input.findings))
-        return;
+      if (!slot?.result || !sameFindings(slot.result.findings, stored)) return;
       const merged: AnalysisResult = {
         ...slot.result,
         findings,
         deepened: true,
+        diveAudit: DIVE_AUDIT,
       };
       try {
         const updated = upsertSlot(
@@ -1616,23 +1780,25 @@ export function createAnalysisService(deps: {
             r.audit.auditedAt === slot.createdAt &&
             r.audit.backend === split.backend &&
             r.audit.model === split.model &&
-            sameFindings(r.audit.findings, input.findings)
+            sameFindings(r.audit.findings, stored)
               ? { ...r, audit: { ...r.audit, findings } }
               : null,
           );
         } catch {
+          recordProductionFailure("analysis.updateRecord");
           /* best-effort, as in run() */
         }
         // slotKey = doc.lastSlotKey: the deep dive only modifies this slot,
         // so it *is* "the slot this round wrote", matching the slotKey
         // semantics of run()'s finish() (see the comment inside run() above).
-        deps.emit("gladlog:analysis:done", {
+        emit("gladlog:analysis:done", {
           matchId: input.matchId,
-          result: merged,
+          result: forPage(merged),
           slotKey: doc.lastSlotKey,
           contentLang: lang,
         });
       } catch {
+        recordProductionFailure("analysis.writeMerged");
         // Disk write failed: emit the in-memory result only, **without
         // slotKey** (a misjudgment caught by agy flash review) --
         // `doc.lastSlotKey` here is merely the value from "the old file we
@@ -1642,20 +1808,26 @@ export function createAnalysisService(deps: {
         // placeholder) would very likely disagree and fire a false
         // "invariant violated" warning -- no write happened, so there is no
         // "slot that was written", and we must not fake one.
-        deps.emit("gladlog:analysis:done", {
+        emit("gladlog:analysis:done", {
           matchId: input.matchId,
-          result: { findings, dropped: 0, hadNarration: true, deepened: true },
+          result: forPage({
+            findings,
+            dropped: 0,
+            hadNarration: true,
+            deepened: true,
+            diveAudit: DIVE_AUDIT,
+          }),
           persisted: false,
           contentLang: lang,
         });
       }
     };
-    if (!client || input.packs.length === 0) return writeMerged(input.findings);
+    if (!client || input.packs.length === 0) return writeMerged(source);
     try {
       const dive = await loadDive();
       const prompt = dive.buildDeepDivePrompt(
         input.packs,
-        input.findings,
+        source,
         input.spec,
         input.ownerName,
       );
@@ -1670,17 +1842,19 @@ export function createAnalysisService(deps: {
         kind: "deepen",
         packs: input.packs,
         prompt,
-        current: () => isCurrent(input.matchId, myGen),
+        signal,
       });
-      const merged = input.findings.map((f, i) => {
+      const merged = source.map((f, i) => {
         const d = dives.find((x) => x.findingIndex === i);
         return d ? { ...f, deepDive: { text: d.text, chips: d.chips } } : f;
       });
-      if (!isCurrent(input.matchId, myGen)) return; // safety: recheck the generation before writing/emitting
+      if (signal.aborted) return; // the audit repair keeps the first answer on any failure
       writeMerged(merged);
     } catch {
-      if (!isCurrent(input.matchId, myGen)) return;
-      writeMerged(input.findings); // a failed deep dive is not fatal; keep the first round
+      recordProductionFailure("analysis.deepDive");
+      // cut off by the quit it is not done: the next visit asks again
+      if (signal.aborted || aiQuitting()) return;
+      writeMerged(source); // a failed deep dive is not fatal; keep the first round
     }
   }
 
@@ -1697,37 +1871,37 @@ export function createAnalysisService(deps: {
 
   // Both flows keep a single best-effort retry after an all-dropped audit.
   // Window mode uses one anchor with up to four titled findings. Deepen
-  // keeps one result per finding and cancels when another generation wins.
-  async function auditedDive(options: {
-    dive: Awaited<ReturnType<typeof loadDive>>;
-    client: AnthropicLike;
-    model: string;
-    lang: Language;
-    matchId: string;
-    packs: DeepDivePack[];
-    prompt: string;
-  } & (
-    | { kind: "window"; windowKey: string }
-    | { kind: "deepen"; current: () => boolean }
-  )): Promise<DeepDiveResult[]> {
+  // keeps one result per finding and throws when it is stopped.
+  async function auditedDive(
+    options: {
+      dive: Awaited<ReturnType<typeof loadDive>>;
+      client: AnthropicLike;
+      model: string;
+      lang: Language;
+      matchId: string;
+      packs: DeepDivePack[];
+      prompt: string;
+    } & (
+      | { kind: "window"; windowKey: string }
+      | { kind: "deepen"; signal: AbortSignal }
+    ),
+  ): Promise<DeepDiveResult[]> {
     const { dive, client, model, lang, matchId, packs, prompt, kind } = options;
-    const current = kind === "deepen" ? options.current : undefined;
+    // nothing stops a window analysis
+    const signal =
+      kind === "deepen" ? options.signal : new AbortController().signal;
     async function request(text: string, suffix: string) {
-      if (current && !current()) return null;
       let raw = "";
-      const stream = client.stream({
+      for await (const ev of replyOf(client, {
         model,
-        max_tokens: kind === "window"
-          ? API_MAX_TOKENS.window
-          : API_MAX_TOKENS.deepDive,
+        max_tokens:
+          kind === "window" ? API_MAX_TOKENS.window : API_MAX_TOKENS.deepDive,
         system: buildCoachSystemPrompt(lang),
         messages: [{ role: "user", content: text }],
-      });
-      for await (const ev of stream) {
-        if (current && !current()) return null;
+        signal,
+      })) {
         if (ev.delta) raw += ev.delta;
       }
-      if (current && !current()) return null;
       recordAiDebug({
         kind: "analysis",
         matchId: matchId + "#" + suffix,
@@ -1743,22 +1917,28 @@ export function createAnalysisService(deps: {
         mode: kind,
         onDrop: (drop) => drops?.push(drop),
       });
-      return kind === "window" ? rows.filter((x) => x.findingIndex === 0) : rows;
+      return kind === "window"
+        ? rows.filter((x) => x.findingIndex === 0)
+        : rows;
     }
-    const suffix = kind === "window" ? "window:" + options.windowKey : "deepdive";
+    const suffix =
+      kind === "window" ? "window:" + options.windowKey : "deepdive";
     const raw = await request(prompt, suffix);
-    if (raw === null) return [];
     const drops: AuditDropInfo[] = [];
     const first = audit(raw, drops);
-    if (!dive.shouldAttemptAuditRepair(first.length, drops.length)) return first;
+    if (!dive.shouldAttemptAuditRepair(first.length, drops.length))
+      return first;
     try {
       const repair = await request(
         dive.buildAuditRepairPrompt(prompt, raw, drops),
         "audit-repair",
       );
-      return repair === null ? first : audit(repair);
-    } catch {
-      return first;
+      return audit(repair);
+    } catch (err) {
+      recordProductionFailure("analysis.repair");
+      // "nothing found" would be kept for good; next time it is asked again
+      if (aiQuitting()) throw err;
+      return first; // refused too, while the first call may still run
     }
   }
 
@@ -1768,8 +1948,8 @@ export function createAnalysisService(deps: {
   /**
    * Selected-window analysis (#16 Task 3): the user drags a window on the
    * replay, and each window is one request/response (unlike run/deepen, which
-   * are whole-match rounds -- so it takes no part in the generation counter
-   * and never invalidates the analysis-v2 cache, nor vice versa). The
+   * are whole-match rounds -- so it is no `Work` of the match and
+   * never invalidates the analysis-v2 cache, nor vice versa). The
    * on-disk cache is one file per matchId+lang, one entry per windowKey, and
    * beyond WINDOW_CACHE_MAX the oldest by write timestamp (at) is evicted.
    */
@@ -1942,6 +2122,7 @@ export function createAnalysisService(deps: {
           raw: String(err),
         });
       } catch {
+        recordProductionFailure("analysis.debugRecord");
         /* a failed debug record must not affect the main flow */
       }
       return { status: "error" }; // network/stream failure: retryable, not
@@ -1953,45 +2134,47 @@ export function createAnalysisService(deps: {
   }
 
   return {
-    run,
-    deepen,
-    analyzeWindow,
-    async cancel(matchId?: string): Promise<void> {
-      // Targeted cancel (used by batch mode): invalidate only this match's
-      // in-flight run/deepen -- the global version would also abort another
-      // match the user is manually analyzing (agy flash review F1).
-      if (matchId !== undefined) {
-        // Drop the entry outright: generation values are never reused, so
-        // an in-flight round sees "not current" exactly as with a bumped
-        // value -- and nothing is left behind when that round then exits
-        // through a stale-generation return that skips its own reaping (a
-        // stream rejecting after the cancel; codex review of GH #230).
-        repairControllers.get(matchId)?.abort();
-        generations.delete(matchId);
-        running.delete(matchId);
-        runningMeta.delete(matchId); // 与 running 同生命周期(agy review #3:漏删则每个取消过的场泄一个对象)
-        return;
+    run: asAiJob(run),
+    deepen: asAiJob(deepen),
+    analyzeWindow: asAiJob(analyzeWindow),
+    /** Stops the work on one match, or on every match. `batch`: the batch's
+     * cancel, which stops only what the batch started. Resolves when the
+     * matches are free, or known to be unstopped (`getState` says which). */
+    async cancel(matchId?: string, batch?: boolean): Promise<void> {
+      const stopped = [...works].filter(
+        ([id, work]) =>
+          (matchId === undefined || id === matchId) &&
+          (!batch || work.batch) &&
+          work.left !== "unstopped",
+      );
+      for (const [, work] of stopped) {
+        work.left = "stopping";
+        work.ac.abort();
       }
-      // Cancel everything: every running run/deepen loop aborts on its next
-      // tick (same reasoning as the targeted cancel above).
-      for (const controller of repairControllers.values()) controller.abort();
-      generations.clear();
-      running.clear();
-      runningMeta.clear();
+      const giveUp = async ([id, work]: [string, Work]) => {
+        const ending = cliCallsEnding(work.calls);
+        const over = !ending || (await ending.confirmed);
+        // a second cancel got here first
+        if (works.get(id) !== work || work.left !== "stopping") return;
+        if (!over) return leaveUnstopped(id, work, ending!);
+        works.delete(id);
+        // A cancelled round ends with neither done nor error; an open panel
+        // that did not ask for the cancel (batch mode) learns it from this.
+        if (work.kind === "round")
+          emit("gladlog:analysis:cancelled", { matchId: id });
+      };
+      await Promise.all(stopped.map(giveUp));
     },
     /** Whether the first-round analysis is running (queried on renderer
      * remount to show "analyzing…" and prevent a duplicate click). */
     async isRunning(matchId: string): Promise<boolean> {
-      return running.has(matchId);
+      return isRound(matchId);
     },
     /** Finding follow-up flags (phase3 #3a). key = category|sorted(eventIds),
-     * language-independent. */
+     * language-independent; each finding's own, also where two are shown under
+     * one category (pageFinding.ts). */
     async getFlags(matchId: string): Promise<Record<string, string>> {
-      try {
-        return JSON.parse(readFileSync(flagsPath(matchId), "utf-8"));
-      } catch {
-        return {};
-      }
+      return pageFlags(storedFlags(matchId));
     },
     /**
      * Cross-match aggregation (phase3 #3b): scan the findings of every
@@ -2047,13 +2230,10 @@ export function createAnalysisService(deps: {
         }> = slot.result?.findings ?? [];
         const matchId = meta?.id ?? dir;
         for (const f of findings) {
-          // The aggregation key is normalized (historical caches from
-          // before enumeration, e.g. SURVIVAL and its localized variants,
-          // merge into the same slug group); flags are still looked up by
-          // the findingKey
-          // exactly as archived, with no migration
-          const cat = normalizeFindingCategory(f.category);
-          const agg = byCategory.get(cat) ?? {
+          // Categories and flag keys come out of the scan as the page has
+          // them, so historical spellings (SURVIVAL and its localized
+          // variants) and every unknown category each share one group.
+          const agg = byCategory.get(f.category) ?? {
             count: 0,
             recurring: 0,
             done: 0,
@@ -2070,7 +2250,7 @@ export function createAnalysisService(deps: {
             createdAt: slot.createdAt,
             contentLang,
           });
-          byCategory.set(cat, agg);
+          byCategory.set(f.category, agg);
         }
       }
       return [...byCategory.entries()]
@@ -2192,18 +2372,21 @@ export function createAnalysisService(deps: {
       key: string,
       flag: "done" | "recurring" | null,
     ): Promise<Record<string, string>> {
-      const cur = await this.getFlags(matchId);
-      if (flag === null) delete cur[key];
-      else cur[key] = flag;
+      const cur = storedFlags(matchId);
+      // An older file holds this flag under the category as stored.
+      const same = Object.keys(cur).filter((k) => pageFlagKey(k) === key);
+      for (const k of same) delete cur[k];
+      if (flag !== null) cur[key] = flag;
       try {
         mkdirSync(join(deps.matchesDir, matchId), { recursive: true });
         const tmp = flagsPath(matchId) + ".tmp";
         writeFileSync(tmp, JSON.stringify(cur, null, 2), "utf-8");
         renameSync(tmp, flagsPath(matchId));
       } catch {
+        recordProductionFailure("analysis.writeFlags");
         /* best-effort */
       }
-      return cur;
+      return pageFlags(cur);
     },
     /**
      * The **single atomic** query used on panel remount (weekly review P2#5).
@@ -2211,7 +2394,7 @@ export function createAnalysisService(deps: {
      * With two separate IPC calls (getCached -> isRunning), a round that
      * happens to finish between the two awaits falls through the crack: the
      * first read finds the cache not yet on disk -> null, the second finds
-     * `running` already cleared -> false, so the panel sits in the idle state
+     * the round already over -> false, so the panel sits in the idle state
      * while the result is in fact already on disk (the user still sees "click
      * to analyze").
      *
@@ -2220,14 +2403,10 @@ export function createAnalysisService(deps: {
      * introduced here, the later cached read still catches the round that
      * just finished; the other order would still leak.
      */
-    /**
-     * Test-only: number of entries in the generation table. Reclamation
-     * (reapGeneration) is purely internal state with no other observation
-     * surface -- a leak only shows up as slow memory growth, so without
-     * exposing this the only guarantee would be reading the code.
-     */
-    __generationCount(): number {
-      return generations.size;
+    /** Test-only: matches somebody works on. A leaked entry would lock its
+     * match, and shows nowhere else until then. */
+    __ownedCount(): number {
+      return works.size;
     },
     /**
      * For batch analysis: one disk scan returning the ids of matches that
@@ -2266,15 +2445,17 @@ export function createAnalysisService(deps: {
        * language's result, read back for display only (spec §6.13). */
       lang: Language;
       running: boolean;
-      /** 在跑一轮的起跑时间与实际后端/模型(含 backendOverride)+ 是否已进
-       * bad-json 重试轮;不在跑时 null。见 runningMeta 的注释。 */
+      /** 在跑一轮的起跑时间、实际后端/模型(含 backendOverride)和走过的步骤;
+       * 不在跑时 null。见 `Work.meta`。 */
       runningMeta: {
         since: number;
         backend: AiBackend;
         model: string;
-        retrying: boolean;
-        reviewing: boolean;
+        steps: AnalysisStep[];
       } | null;
+      /** The last work on it was stopped, but its CLI is not known to be over:
+       * only a round with `evenIfUnstopped` starts. */
+      unstopped?: true;
       /** Multi-model comparison: a summary of every slot for this match
        * (without the result body), ascending by createdAt. `stale` = getCached
        * would miss it (old PROMPT_VERSION, or written with the other
@@ -2283,8 +2464,9 @@ export function createAnalysisService(deps: {
       /** doc.lastSlotKey; null when there is no document. */
       activeKey: string | null;
     }> {
-      const runningNow = running.has(matchId);
-      const meta = runningNow ? (runningMeta.get(matchId) ?? null) : null;
+      const runningNow = isRound(matchId);
+      const meta = runningNow ? (works.get(matchId)?.meta ?? null) : null;
+      const unstopped = isUnstopped(matchId) && { unstopped: true as const };
       const cached = await this.getCached(matchId);
       const settings = deps.getSettings();
       const lang: Language = settings.language ?? "zh";
@@ -2295,6 +2477,7 @@ export function createAnalysisService(deps: {
           lang,
           running: runningNow,
           runningMeta: meta,
+          ...unstopped,
           slots: [],
           activeKey: null,
         };
@@ -2318,6 +2501,7 @@ export function createAnalysisService(deps: {
         lang,
         running: runningNow,
         runningMeta: meta,
+        ...unstopped,
         slots,
         activeKey: doc.lastSlotKey,
       };
@@ -2330,15 +2514,7 @@ export function createAnalysisService(deps: {
       matchId: string,
       slotKey?: string,
     ): Promise<CachedAnalysisResult | null> {
-      const settings = deps.getSettings();
-      const read = readSlottedDoc(deps.matchesDir, matchId, settings, slotKey);
-      const slot = currentSlot(
-        read?.doc ?? null,
-        slotKey,
-        settings.aiSelfReview === true,
-      );
-      if (!read || !slot?.result) return null;
-      return { ...slot.result, contentLang: read.contentLang };
+      return cachedForPage(matchId, slotKey);
     },
   };
 }

@@ -15,6 +15,7 @@ import { CJK_LEAK } from "@gladlog/analysis/src/utils/localizedText";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { type AnthropicLike, resolveAiClient } from "./ai";
+import { CliExitError, publicAiError } from "./aiErrors";
 import { type CliVersionProbe, detectLocalCliCached } from "./cliDetect";
 import {
   AGY_PROMPT_SPILL_DIR,
@@ -28,7 +29,6 @@ import {
   continueCliChat,
   defaultRun,
   ensureSpillDirSwept,
-  killAllCliChildren,
   parseCodebuddyJsonEnvelope,
   type Runner,
   stripAgyHeader,
@@ -374,7 +374,7 @@ describe("local AI backends", () => {
   const sjResult = (result: string) =>
     JSON.stringify({ type: "result", is_error: false, result });
 
-  it("claudeCli 真流式:delta 在 run 未结束时实时到达,args 带 stream-json 三件套", async () => {
+  it("claudeCli 真流式:文字在 run 未结束时实时到达(只是进度),答案在最后,args 带 stream-json 三件套", async () => {
     let lineCb: ((l: string) => void) | undefined;
     let resolveRun!: (s: string) => void;
     let gotArgs: string[] = [];
@@ -397,11 +397,12 @@ describe("local AI backends", () => {
       if (!lineCb) throw new Error("run 还没被调用");
     });
     lineCb!(sjDelta("竞技"));
-    expect((await first).value).toEqual({ delta: "竞技" }); // run 仍 pending
+    expect((await first).value).toEqual({ preview: "竞技" }); // run 仍 pending
     lineCb!(sjDelta("场"));
-    expect((await it2.next()).value).toEqual({ delta: "场" });
+    expect((await it2.next()).value).toEqual({ preview: "场" });
     lineCb!(sjResult("竞技场"));
     resolveRun("");
+    expect((await it2.next()).value).toEqual({ delta: "竞技场" });
     expect((await it2.next()).done).toBe(true);
     for (const flag of [
       "--verbose",
@@ -413,36 +414,100 @@ describe("local AI backends", () => {
     }
   });
 
-  it("claudeCli 真流式:result 是权威终文,delta 拼接是其前缀时补发差尾", async () => {
-    const run: Runner = async (_f, _a, _s, o) => {
-      o?.onStdoutLine?.(sjDelta("AB"));
-      o?.onStdoutLine?.(sjResult("ABC"));
-      return "";
-    };
-    expect(await collect(claudeCliClientFactory({ cmd: "claude", run }))).toBe(
-      "ABC",
-    );
-  });
-
-  it("claudeCli 真流式:parent_tool_use_id 非空的 delta(子代理/工具产出)丢弃", async () => {
-    const run: Runner = async (_f, _a, _s, o) => {
-      o?.onStdoutLine?.(
-        JSON.stringify({
-          type: "stream_event",
-          event: {
-            type: "content_block_delta",
-            index: 0,
-            delta: { type: "text_delta", text: "TOOL NOISE" },
+  // 第 5 单第 10 轮复审 #3:答案只认最后一条顶层、完整、没报错的 result
+  describe("claudeCli:哪一条是答案", () => {
+    const under = (line: string) =>
+      JSON.stringify({ ...JSON.parse(line), parent_tool_use_id: "toolu_x" });
+    const init = JSON.stringify({ type: "system", subtype: "init" });
+    const cut = sjResult("新的答案").slice(0, -6);
+    const ask = (lines: string[], stdout = lines.join("\n")) =>
+      collect(
+        claudeCliClientFactory({
+          cmd: "claude",
+          run: async (_f, _a, _s, o) => {
+            for (const l of lines) o?.onStdoutLine?.(l);
+            return stdout;
           },
-          parent_tool_use_id: "toolu_x",
         }),
       );
-      o?.onStdoutLine?.(sjDelta("REAL"));
-      return "";
-    };
-    expect(await collect(claudeCliClientFactory({ cmd: "claude", run }))).toBe(
-      "REAL",
-    );
+
+    it.each([
+      ["只有 result", [sjResult("ABC")]],
+      ["增量是它的前半", [sjDelta("AB"), sjResult("ABC")]],
+      ["增量是正文之前的话", [sjDelta("Checking..."), sjResult("ABC")]],
+      ["后面跟着下属的 result", [sjResult("ABC"), under(sjResult("X"))]],
+      ["前面有下属的增量", [under(sjDelta("X")), sjResult("ABC")]],
+      ["两条顶层的:后一条", [sjResult("X"), sjResult("ABC")]],
+      ["没印完的一条之后又有完整的", [cut, sjResult("ABC")]],
+      ["后面跟着别的完整记录", [sjResult("ABC"), init]],
+      ["后面跟着不是 JSON 的一行", [sjResult("ABC"), "warning: x"]],
+    ])("%s", async (_n, lines) => {
+      expect(await ask(lines)).toBe("ABC");
+    });
+
+    it.each([
+      ["完整的一条之后,新的没印完", [sjResult("旧的"), cut]],
+      ["只有一条,没印完", [cut]],
+      // 第 11 轮复审 P1:断得更早,或字段的顺序不同
+      ...['{"typ', '{"', "{", '{"result":"half","type":"res'].flatMap(
+        (l): [string, string[]][] => [
+          [`只有 ${l}`, [l]],
+          [`一行提示,然后 ${l}`, ["warning: x", l]],
+          ...(l === "{"
+            ? []
+            : [[`${l},然后一行提示`, [l, "warning: x"]] as [string, string[]]]),
+        ],
+      ),
+      ["只有增量", [sjDelta("Checking...")]],
+      ["只有下属的 result", [under(sjResult("X"))]],
+      [
+        "后一条没有 result 字段(轮数用完)",
+        [
+          sjResult("旧的"),
+          JSON.stringify({ type: "result", subtype: "error_max_turns" }),
+        ],
+      ],
+    ])("没有答案,算失败:%s", async (_n, lines) => {
+      await expect(ask(lines, lines.join("\n"))).rejects.toThrow(
+        "without a complete result",
+      );
+    });
+
+    it.each([
+      "Hold your trinket.",
+      "{t} is when you died.\nTrade there.",
+      'Like this:\n{"a": 1,\n "b": 2}\nThat is all.',
+      '{\n  "findings": []\n}',
+      '{"findings": [],\n "summary": "x"}',
+    ])("一行 stream-json 都没有的文字照旧是答案:%s", async (text) => {
+      expect(await ask(text.split("\n"), text)).toBe(text);
+    });
+
+    it("出错退出、只印了一条没印完的:新参数它认得,不回退再问一次", async () => {
+      const run = vi.fn<Runner>(async (_f, _a, _s, o) => {
+        o?.onStdoutLine?.('{"typ');
+        throw new Error("exit 1");
+      });
+      await expect(
+        collect(claudeCliClientFactory({ cmd: "claude", run })),
+      ).rejects.toThrow("exit 1");
+      expect(run).toHaveBeenCalledTimes(1);
+    });
+
+    it("退出码是 0、它自己说出错:照它说的报,不当成答案", async () => {
+      const said = JSON.stringify({
+        type: "result",
+        is_error: true,
+        result: "You've hit your limit",
+      });
+      await expect(ask([sjDelta("一半"), said])).rejects.toThrow(
+        "You've hit your limit",
+      );
+    });
+
+    it("答案就是空的:照给空的,不拿增量顶替", async () => {
+      expect(await ask([sjDelta("Checking..."), sjResult("")])).toBe("");
+    });
   });
 
   it("claudeCli 兜底 1:失败且零 stream-json 行(老 CLI 不认 flag)→ 回退 --output-format text 重试", async () => {
@@ -1016,44 +1081,6 @@ describe("withVersionHint(#21 item6:版本探测结果 threading 进错误提示
   });
 });
 
-describe("killAllCliChildren(#21 item9:quitLifecycle 完整性收尾)", () => {
-  function lastSpawnedChild() {
-    return vi.mocked(spawn).mock.results.at(-1)!.value as EventEmitter & {
-      kill: () => void;
-    };
-  }
-
-  it("红→绿:飞行中的子进程被 SIGKILL", async () => {
-    const promise = defaultRun("some-cli", [], "");
-    const child = lastSpawnedChild();
-    const killSpy = vi.fn();
-    child.kill = killSpy;
-
-    killAllCliChildren();
-    expect(killSpy).toHaveBeenCalledWith("SIGKILL");
-
-    // Wind down so no unhandled promise is left behind.
-    child.emit("close", 0);
-    await promise;
-  });
-
-  it("没有飞行中的子进程时调用不报错(idempotent/no-op)", () => {
-    expect(() => killAllCliChildren()).not.toThrow();
-  });
-
-  it("子进程结束后不再被追踪:结束后调用不会再次 kill 它", async () => {
-    const promise = defaultRun("some-cli", [], "");
-    const child = lastSpawnedChild();
-    const killSpy = vi.fn();
-    child.kill = killSpy;
-    child.emit("close", 0);
-    await promise;
-
-    killAllCliChildren();
-    expect(killSpy).not.toHaveBeenCalled();
-  });
-});
-
 describe("resolveAiClient", () => {
   it("returns a client for the claudeCli backend with no API key", () => {
     expect(
@@ -1329,7 +1356,7 @@ describe("continueCliChat", () => {
     const out = await continueCliChat({
       backend: "claudeCli",
       cmd: "/bin/claude",
-      sessionId: "sid-1",
+      sessionId: "11111111-1111-4111-8111-111111111111",
       question: "为什么该开减伤?",
       model: "claude-sonnet-5",
       run,
@@ -1342,7 +1369,7 @@ describe("continueCliChat", () => {
       "--model",
       "claude-sonnet-5",
       "--resume",
-      "sid-1",
+      "11111111-1111-4111-8111-111111111111",
       "--tools=",
       "--strict-mcp-config",
       "--disable-slash-commands",
@@ -1359,7 +1386,7 @@ describe("continueCliChat", () => {
     const out = await continueCliChat({
       backend: "agy",
       cmd: "/bin/agy",
-      sessionId: "conv-1",
+      sessionId: "22222222-2222-4222-8222-222222222222",
       question: "问题",
       model: "flash",
       run,
@@ -1367,7 +1394,7 @@ describe("continueCliChat", () => {
     expect(out).toBe("回答");
     expect(calls[0]![calls[0]!.indexOf("--print-timeout") + 1]).toBe("290s");
     expect(calls[0]).toContain("--conversation");
-    expect(calls[0]).toContain("conv-1");
+    expect(calls[0]).toContain("22222222-2222-4222-8222-222222222222");
     expect(calls[0]).not.toContain("--new-project");
   });
 
@@ -1383,7 +1410,7 @@ describe("continueCliChat", () => {
     const out = await continueCliChat({
       backend: "codex",
       cmd: "/bin/codex",
-      sessionId: "sid-c",
+      sessionId: "33333333-3333-4333-8333-333333333333",
       question: "问题",
       model: "gpt-x",
       run,
@@ -1396,7 +1423,7 @@ describe("continueCliChat", () => {
       "--color",
       "never",
       "resume",
-      "sid-c",
+      "33333333-3333-4333-8333-333333333333",
       "-",
       "-m",
       "gpt-x",
@@ -1615,5 +1642,168 @@ describe("找不到命令的报错跟随界面语言", () => {
     expect(msg).toBe(
       "未检测到 codex 命令:请先安装,或在 设置 → AI 分析 → 命令路径 填写完整路径",
     );
+  });
+});
+
+// 第 5 单复审 #8:会话号来自命令行的输出,是又一个不受限的字符串。只收像会话号的。
+describe("会话号的格式", () => {
+  const SENTENCE = "MARK You lost 99999% here";
+  const UUID = "b013bd24-0cbc-46fb-a95f-67a267a90c4b";
+  const agy = (id: string) =>
+    agyClientFactory({
+      cmd: "/bin/agy",
+      run: async () =>
+        JSON.stringify({
+          conversation_id: id,
+          status: "SUCCESS",
+          response: "ok",
+        }),
+    });
+  const cbc = (id: string) =>
+    codebuddyClientFactory({
+      cmd: "/bin/cbc",
+      run: async () =>
+        JSON.stringify([
+          {
+            type: "message",
+            role: "assistant",
+            sessionId: id,
+            content: [{ type: "output_text", text: "ok" }],
+          },
+        ]),
+    });
+  const flat = (id: string) =>
+    codebuddyClientFactory({
+      cmd: "/bin/cbc",
+      run: async () => JSON.stringify({ response: "ok", id }),
+    });
+  const events = async (client: ReturnType<typeof agy>) => {
+    const got: unknown[] = [];
+    for await (const ev of client.stream({
+      model: "m",
+      max_tokens: 1,
+      messages: [{ role: "user", content: "hi" }],
+      captureSession: true,
+    }))
+      got.push(ev);
+    return got;
+  };
+
+  it.each([
+    ["agy 一句话", agy(SENTENCE)],
+    ["agy 不是 UUID", agy("conv-1")],
+    ["agy UUID 后面跟字", agy(UUID + " MARK")],
+    ["cbc 一句话", cbc(SENTENCE)],
+    ["cbc 像命令行选项", cbc("--dangerously-skip-permissions")],
+    ["cbc 太长", cbc("a".repeat(65))],
+    ["cbc 单对象一句话", flat(SENTENCE)],
+  ])("%s:回答照收,会话号不要", async (_n, client) => {
+    expect(await events(client)).toEqual([{ delta: "ok" }]);
+  });
+
+  it.each([
+    ["agy", agy(UUID), UUID],
+    ["cbc UUID", cbc(UUID), UUID],
+    ["cbc 短号", cbc("sess_cb-1"), "sess_cb-1"],
+  ])("%s:正常的会话号照收", async (_n, client, id) => {
+    expect(await events(client)).toEqual([{ delta: "ok" }, { sessionId: id }]);
+  });
+
+  it.each([
+    ["claudeCli", "sid-1"],
+    ["agy", SENTENCE],
+    ["codex", "--last"],
+    ["codebuddy", "--dangerously-skip-permissions"],
+  ] as const)(
+    "%s 续聊:旧缓存里不像会话号的不进命令行",
+    async (backend, sessionId) => {
+      const run = vi.fn(async () => "x");
+      await expect(
+        continueCliChat({
+          backend,
+          cmd: "/bin/x",
+          sessionId,
+          question: "q",
+          model: "m",
+          run,
+        }),
+      ).rejects.toThrow();
+      expect(run).not.toHaveBeenCalled();
+    },
+  );
+});
+
+// 第 5 单复审 #7:agy 自己报了原因的,要按原因分类,不能都落到「没跑成」。
+describe("agy 的结构化错误", () => {
+  const failed = async (diagnostic: unknown) => {
+    const client = agyClientFactory({
+      cmd: "/bin/agy",
+      run: async () => {
+        throw new CliExitError(
+          "agy",
+          1,
+          `log line\nAGY_ERROR: ${JSON.stringify(diagnostic)}\n`,
+        );
+      },
+    });
+    const err = await collect(client).catch((e: unknown) => e);
+    return publicAiError(err, "agy", "zh");
+  };
+
+  it.each([
+    ["RESOURCE_EXHAUSTED", "quota"],
+    ["UNAUTHENTICATED", "notLoggedIn"],
+    ["UNAVAILABLE", "busy"],
+    ["DEADLINE_EXCEEDED", "timeout"],
+  ])("状态 %s → %s;原文不外发", async (status, code) => {
+    for (const short_error of ["MARK went wrong", undefined]) {
+      const e = await failed({ status, short_error });
+      expect(e.code).toBe(code);
+      expect(JSON.stringify(e)).not.toMatch(/MARK/);
+    }
+  });
+
+  it("状态优先于文字;认不得的状态才看文字", async () => {
+    expect(
+      (await failed({ status: "UNAUTHENTICATED", short_error: "rate limit" }))
+        .code,
+    ).toBe("notLoggedIn");
+    expect(
+      (await failed({ status: "ERROR", short_error: "quota exceeded" })).code,
+    ).toBe("quota");
+    for (const status of ["constructor", 7, undefined])
+      expect((await failed({ status, short_error: "MARK odd" })).code).toBe(
+        "cliFailed",
+      );
+  });
+
+  it("额度的恢复时间照样取得到;说不清的不给", async () => {
+    const status = "RESOURCE_EXHAUSTED";
+    const at = Date.now();
+    const e = await failed({ status, short_error: "Resets in 4h2m18s." });
+    expect(e.resetAt! - at).toBeGreaterThan(4 * 3_600_000);
+    expect(e.resetAt! - at).toBeLessThan(4 * 3_600_000 + 5 * 60_000);
+    expect(
+      await failed({ status, short_error: "Resets in MARK 5 days" }),
+    ).not.toHaveProperty("resetAt");
+  });
+
+  it("命令成功退出、信封里报的状态也认", async () => {
+    const client = agyClientFactory({
+      cmd: "/bin/agy",
+      run: async () =>
+        JSON.stringify({ status: "UNAUTHENTICATED", response: "" }),
+    });
+    const err = await (async () => {
+      for await (const _ of client.stream({
+        model: "m",
+        max_tokens: 1,
+        messages: [{ role: "user", content: "hi" }],
+        captureSession: true,
+      })) {
+        /* drain */
+      }
+    })().catch((e: unknown) => e);
+    expect(publicAiError(err, "agy", "zh").code).toBe("notLoggedIn");
   });
 });

@@ -60,7 +60,7 @@ import {
 import { LOS_SWEEP_GAP_MS } from "./positionSampling";
 import { fmtTime } from "./renderGrid";
 import { unaffordableIntervals } from "./resourceAt";
-import { spellReachForCaster } from "./spellRange";
+import { spellReachForCaster, zoneExternalRadiusYd } from "./spellRange";
 import { dropsUnknown,
   pressReadiness,
   type Say,
@@ -300,6 +300,9 @@ export interface IDeathImmuneAvailable {
 
 export interface IMissedExternal {
   casterName: string;
+  /** the caster's GUID — two players of a team can share a stored name.
+   * Absent only on hand-built fixtures. */
+  casterId?: string;
   casterSpec: string;
   spellId: string;
   spellName: string;
@@ -1016,10 +1019,7 @@ export function deathWindowFreedom(
   optionSpellId?: string,
   // the round's units: an option the unit's pet casts is asked of the pet
   roundUnits?: readonly ICombatUnit[],
-  // the round's bounds, for the affordability reading's free-cast auras and
-  // the round's logged cast costs (codex 21-R12-a #2: without them a priest
-  // under Innervate read Guardian Spirit as unaffordable; the [RES] row and
-  // external-unused pass them)
+  // Match [RES] and external-unused when reading the round's observed cast costs.
   combatBounds?: { startTime: number; endTime: number },
   // the option would land on `unit` itself (a school-limited purge counts
   // only then, `stunLetsPress`)
@@ -1060,6 +1060,7 @@ export function deathWindowFreedom(
           matchStartMs + deathSeconds * 1000,
           undefined,
           combatBounds,
+          "accusation",
         );
   const result = freeGapCore(
     [...named, ...unpaid].map((iv) => ({
@@ -1355,14 +1356,9 @@ export function lockoutWindowCcSpellIds(
 // caster-centred auras. The old single constant (40 yd, "all are 40-yard
 // targeted spells") was false for 6 of 15: Time Dilation and Anti-Magic Zone
 // are 30 yd, Rallying Cry / Aura Mastery / Darkness / Zephyr are auras.
-// Darkness 196718 has no radius anywhere in DB2 (the 8 yd zone lives on the
-// area-trigger object), so it is the one hand value here, with provenance.
 // Anything missing from the table falls back to the old 40 — never lower,
 // so an unlisted spell cannot start acquitting teammates silently.
 const EXTERNAL_REACH_FALLBACK_YARDS = 40;
-const EXTERNAL_REACH_HAND_OVERRIDES: Record<string, number> = {
-  "196718": 8, // Darkness — zone radius; not derivable from SpellEffect/SpellRadius
-};
 // GH #83 (user ruling 2026-09-23, "戒律牧46码必须修 看天赋修"): the reach is
 // the CASTER's — the caster's range / radius talents applied through
 // `spellReachForCaster` (Phantom Reach: Pain Suppression / Guardian Spirit
@@ -1372,7 +1368,7 @@ export function externalReachYards(
   spellId: string,
   caster?: Parameters<typeof spellReachForCaster>[0],
 ): number {
-  const hand = EXTERNAL_REACH_HAND_OVERRIDES[spellId];
+  const hand = zoneExternalRadiusYd(spellId);
   if (hand !== undefined) return hand;
   return spellReachForCaster(caster, spellId) ?? EXTERNAL_REACH_FALLBACK_YARDS;
 }
@@ -2042,6 +2038,7 @@ export function buildDeathOutcomeSummary(
           if (!l) continue; // free to give it or not: not told
           missedExternals.push({
             casterName: teammate.name,
+            casterId: teammate.id,
             casterSpec: specToString(teammate.spec),
             spellId,
             spellName: spell.name,

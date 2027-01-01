@@ -32,6 +32,7 @@ import {
   enemySourceIds,
 } from "../utils/cannotCastIntervals";
 import { interruptForUnit, observedOwnerKick } from "../utils/enemyInterrupts";
+import { recordProductionFailure } from "../utils/productionDiagnostics";
 import { type Say, toldAmong, toldOf } from "../utils/stackReadiness";
 import { interruptImmuneWindows } from "../utils/talentBehaviors";
 
@@ -215,6 +216,7 @@ export function channelInterruptFacts(
           : {}),
       }));
   } catch {
+    recordProductionFailure("channelNote.casterImmunity");
     casterImmune = undefined;
     casterImmuneLater = [];
   }
@@ -288,6 +290,7 @@ export function channelInterruptFacts(
             : { assumedEnd: true as const }),
       }));
     } catch {
+      recordProductionFailure("channelNote.ownerBlocks");
       ownerBlocked = [];
       ownerBlockedWhole = false;
     }

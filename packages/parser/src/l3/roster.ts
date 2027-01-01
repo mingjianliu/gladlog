@@ -37,181 +37,276 @@ export function isRealmFormOf(
   );
 }
 
-const NOBODY = "0000000000000000";
-
-const blankUnit = (
-  id: string,
-  name: string | null,
-  kind: RosterUnit["kind"],
-): RosterUnit => ({
-  id,
-  name,
-  kind,
-  reaction: "Unknown",
-  flagsSeen: [],
-  flagCounts: new Map(),
-});
-
-/** What the rows read so far make of a unit. */
+/** What the rows make of a unit. */
 export type SettledUnit = Pick<
   RosterUnit,
   "name" | "kind" | "reaction" | "ownerId"
 >;
 
-/**
- * The roster, row by row: `step` reads one, `settled` says what the rows so
- * far make of a unit. `buildRoster` is this over a whole segment.
- */
-export function rosterReader(): {
-  /** units a row said something of, in the order it names them */
-  step(record: ParsedLine): string[];
-  settled(id: string): SettledUnit | undefined;
-  /** the recorder: the first unit flagged Mine, else the first player listed */
-  recorder(): string | null;
-  readonly units: Map<string, RosterUnit>;
-} {
-  const units = new Map<string, RosterUnit>();
-  const petOwners = new Map<string, string>();
-  /** the first SPELL_SUMMON of a unit */
-  const summoners = new Map<string, string>();
-  let mine: string | null = null;
-  let listed: string | null = null;
-
-  const named = (guid: string, name: string, flags: number) => {
-    let unit = units.get(guid);
-    if (!unit) units.set(guid, (unit = blankUnit(guid, name, "Unknown")));
-    else if (unit.name === null || isRealmFormOf(guid, unit.name, name))
-      unit.name = name;
-    if (!unit.flagCounts.has(flags)) unit.flagsSeen.push(flags);
-    unit.flagCounts.set(flags, (unit.flagCounts.get(flags) ?? 0) + 1);
-    if (mine !== null) return;
-    const { affiliation, kind } = decodeFlags(flags);
-    if (
-      affiliation === "Mine" &&
-      (guid.startsWith("Player-") || kind === "Player")
-    )
-      mine = guid;
-  };
-
-  return {
-    units,
-    recorder: () => mine ?? listed,
-    step(record) {
-      const touched: string[] = [];
-      if (record.advanced) {
-        const { actorGuid, ownerGuid } = record.advanced;
-        if (ownerGuid && ownerGuid !== NOBODY && ownerGuid !== "nil") {
-          petOwners.set(actorGuid, ownerGuid);
-          touched.push(actorGuid);
-        }
-      }
-      if (record.base) {
-        const { srcGuid, srcName, srcFlags, destGuid, destName, destFlags } =
-          record.base;
-        if (srcGuid && srcGuid !== NOBODY && srcName !== null) {
-          named(srcGuid, srcName, srcFlags);
-          touched.push(srcGuid);
-        }
-        if (destGuid && destGuid !== NOBODY && destName !== null) {
-          named(destGuid, destName, destFlags);
-          touched.push(destGuid);
-        }
-      }
-      if (record.combatantInfo) {
-        const { playerGuid } = record.combatantInfo;
-        listed ??= playerGuid;
-        if (playerGuid && playerGuid !== NOBODY) {
-          if (!units.has(playerGuid))
-            units.set(playerGuid, blankUnit(playerGuid, null, "Player"));
-          touched.push(playerGuid);
-        }
-      }
-      if (record.eventName === "SPELL_SUMMON" && record.base) {
-        const { srcGuid, destGuid } = record.base;
-        // First SUMMON wins; never overwrite an owner that is already set.
-        // `ownerOf` then treats the two kinds differently: a Pet's advanced
-        // ownerGuid stands above this, a Guardian's only fills an empty one
-        // (the SPELL_SUMMON owner stays authoritative there).
-        if (srcGuid && units.has(destGuid) && !summoners.has(destGuid))
-          summoners.set(destGuid, srcGuid);
-      }
-      return touched;
-    },
-    settled(id) {
-      const unit = units.get(id);
-      if (!unit) return undefined;
-      const kind = kindOf(unit);
-      const ownerId = ownerOf(id, kind, summoners.get(id), petOwners.get(id));
-      return {
-        name: unit.name,
-        kind,
-        reaction: reactionOf(unit),
-        ...(ownerId !== undefined && { ownerId }),
-      };
-    },
-  };
-}
-
-function kindOf({ id, flagsSeen }: RosterUnit): RosterUnit["kind"] {
-  if (id.startsWith("Player-")) return "Player";
-  if (id.startsWith("Pet-")) return "Pet";
-  const kinds = flagsSeen.map((f) => decodeFlags(f).kind);
-  // GH #57 (2026-08-29): player-summoned Creature- units carry the PET
-  // bit (0x1000) in their flags — Primal Fire Elemental 0x1112, Army of
-  // the Dead ghouls — and the old parser classified them by flags. Before
-  // this they fell to NPC here, so mergePetEvents (Pet/Guardian only) never
-  // folded their damage into the owner: 54.0M un-credited damage in
-  // 240/1,127 rounds (300-match measurement on the issue).
-  if (id.startsWith("Creature-"))
-    return kinds.includes("Guardian")
-      ? "Guardian"
-      : kinds.includes("Pet")
-        ? "Pet"
-        : "NPC";
-  return kinds.find((k) => k !== "Unknown") ?? "Unknown";
-}
-
-/** Majority vote by EVENT OCCURRENCE, not by distinct flag values (the
- * pre-1c9c05d semantics, restored for issue #9): decodeFlags runs once
- * per distinct value, the count carries the per-event weight. Ties keep
- * the earlier entry of Friendly > Neutral > Hostile (pinned by test). */
-function reactionOf({ flagCounts }: RosterUnit): RosterUnit["reaction"] {
-  const votes = { Friendly: 0, Neutral: 0, Hostile: 0, Unknown: 0 };
-  for (const [f, count] of flagCounts) votes[decodeFlags(f).reaction] += count;
-  let best: RosterUnit["reaction"] = "Unknown";
-  let most = 0;
-  for (const r of ["Friendly", "Neutral", "Hostile"] as const)
-    if (votes[r] > most) {
-      most = votes[r];
-      best = r;
-    }
-  return best;
-}
-
-function ownerOf(
-  id: string,
-  kind: RosterUnit["kind"],
-  summoner: string | undefined,
-  /** the last owner an advanced block of the unit named */
-  stated: string | undefined,
-): string | undefined {
-  if (kind === "Pet") return stated ?? summoner;
-  // A totem / guardian summoned before the round's first logged line has
-  // no SPELL_SUMMON to take an owner from, yet every advanced block it
-  // emits names one. Fill only an EMPTY owner, and only with
-  // a player: GH #99 attributes a summon through this field.
-  if (kind === "Guardian" && !summoner && stated?.startsWith("Player-"))
-    return stated;
-  return summoner;
-}
-
-export function buildRoster(records: ParsedLine[]): {
+export interface Roster {
   ownerId: string | null;
+  /** The players this round's rows carry the recorder's own flags for (Mine
+   * and the player type) — the evidence `ownerId` is described by, not how it
+   * is chosen. A charmed player's rows are Mine with the pet type. */
+  recorderIds: Set<string>;
   units: Map<string, RosterUnit>;
-} {
-  const reader = rosterReader();
-  for (const record of records) reader.step(record);
-  for (const unit of reader.units.values())
-    Object.assign(unit, reader.settled(unit.id));
-  return { ownerId: reader.recorder(), units: reader.units };
+}
+
+/** Mine and the player type; a charmed player's flags have the pet type. */
+function isRecorderFlags(flags: number): boolean {
+  const d = decodeFlags(flags);
+  return d.affiliation === "Mine" && d.kind === "Player";
+}
+
+/**
+ * The recorder's marks on a row the line parser gives no `base`
+ * (SPELL_ABSORBED, SPELL_HEAL_ABSORBED, SPELL_PERIODIC_ENERGIZE, …), in every
+ * unit slot: guid, name, flags — the third unit of an absorb row, the
+ * shield's owner, included. Evidence only: such a row still makes no unit,
+ * casts no reaction vote and never picks `ownerId`.
+ */
+function addMarksWithoutBase(record: ParsedLine, into: Set<string>): void {
+  const p = record.params;
+  for (let i = 0; i + 2 < p.length; i++) {
+    const guid = p[i]!;
+    if (!guid.startsWith("Player-") || into.has(guid)) continue;
+    const flags = p[i + 2]!;
+    // a GUID elsewhere (an advanced block's actor) has no flags behind it
+    if (flags.startsWith("0x") && isRecorderFlags(Number(flags)))
+      into.add(guid);
+  }
+}
+
+export function buildRoster(records: ParsedLine[]): Roster {
+  const units = new Map<string, RosterUnit>();
+  const recorderIds = new Set<string>();
+  let ownerId: string | null = null;
+  const petOwnersMap = new Map<string, string>();
+
+  for (const record of records) {
+    if (record.advanced) {
+      const { actorGuid, ownerGuid } = record.advanced;
+      if (
+        ownerGuid &&
+        ownerGuid !== "0000000000000000" &&
+        ownerGuid !== "nil"
+      ) {
+        petOwnersMap.set(actorGuid, ownerGuid);
+      }
+    }
+
+    if (record.base) {
+      const { srcGuid, srcName, srcFlags, destGuid, destName, destFlags } =
+        record.base;
+
+      if (srcGuid && srcGuid !== "0000000000000000" && srcName !== null) {
+        let srcUnit = units.get(srcGuid);
+        if (!srcUnit) {
+          srcUnit = {
+            id: srcGuid,
+            name: srcName,
+            kind: "Unknown",
+            reaction: "Unknown",
+            flagsSeen: [],
+            flagCounts: new Map(),
+          };
+          units.set(srcGuid, srcUnit);
+        } else if (
+          srcName !== null &&
+          (srcUnit.name === null ||
+            isRealmFormOf(srcGuid, srcUnit.name, srcName))
+        ) {
+          srcUnit.name = srcName;
+        }
+        if (srcUnit.flagsSeen.indexOf(srcFlags) === -1) {
+          srcUnit.flagsSeen.push(srcFlags);
+        }
+        srcUnit.flagCounts.set(
+          srcFlags,
+          (srcUnit.flagCounts.get(srcFlags) ?? 0) + 1,
+        );
+
+        if (ownerId === null) {
+          const decoded = decodeFlags(srcFlags);
+          if (
+            decoded.affiliation === "Mine" &&
+            (srcGuid.startsWith("Player-") || decoded.kind === "Player")
+          ) {
+            ownerId = srcGuid;
+          }
+        }
+      }
+
+      if (destGuid && destGuid !== "0000000000000000" && destName !== null) {
+        let destUnit = units.get(destGuid);
+        if (!destUnit) {
+          destUnit = {
+            id: destGuid,
+            name: destName,
+            kind: "Unknown",
+            reaction: "Unknown",
+            flagsSeen: [],
+            flagCounts: new Map(),
+          };
+          units.set(destGuid, destUnit);
+        } else if (
+          destName !== null &&
+          (destUnit.name === null ||
+            isRealmFormOf(destGuid, destUnit.name, destName))
+        ) {
+          destUnit.name = destName;
+        }
+        if (destUnit.flagsSeen.indexOf(destFlags) === -1) {
+          destUnit.flagsSeen.push(destFlags);
+        }
+        destUnit.flagCounts.set(
+          destFlags,
+          (destUnit.flagCounts.get(destFlags) ?? 0) + 1,
+        );
+
+        if (ownerId === null) {
+          const decoded = decodeFlags(destFlags);
+          if (
+            decoded.affiliation === "Mine" &&
+            (destGuid.startsWith("Player-") || decoded.kind === "Player")
+          ) {
+            ownerId = destGuid;
+          }
+        }
+      }
+    }
+
+    if (!record.base && !record.combatantInfo)
+      addMarksWithoutBase(record, recorderIds);
+
+    if (record.combatantInfo) {
+      const { playerGuid } = record.combatantInfo;
+      if (playerGuid && playerGuid !== "0000000000000000") {
+        let u = units.get(playerGuid);
+        if (!u) {
+          u = {
+            id: playerGuid,
+            name: null,
+            kind: "Player",
+            reaction: "Unknown",
+            flagsSeen: [],
+            flagCounts: new Map(),
+          };
+          units.set(playerGuid, u);
+        }
+      }
+    }
+
+    if (record.eventName === "SPELL_SUMMON" && record.base) {
+      const { srcGuid, destGuid } = record.base;
+      if (srcGuid && destGuid && destGuid !== "0000000000000000") {
+        const destUnit = units.get(destGuid);
+        if (destUnit) {
+          // First SUMMON wins; never overwrite an ownerId that is already set.
+          // The roster loop below then treats the two kinds differently: a
+          // Pet's advanced ownerGuid OVERWRITES this, a Guardian's only fills
+          // an empty one (the SPELL_SUMMON owner stays authoritative there).
+          if (!destUnit.ownerId) {
+            destUnit.ownerId = srcGuid;
+          }
+        }
+      }
+    }
+  }
+
+  if (ownerId === null) {
+    for (const record of records) {
+      if (record.combatantInfo) {
+        ownerId = record.combatantInfo.playerGuid;
+        break;
+      }
+    }
+  }
+
+  for (const [id, unit] of units.entries()) {
+    if (id.startsWith("Player-") && unit.flagsSeen.some(isRecorderFlags))
+      recorderIds.add(id);
+    let kind: "Player" | "NPC" | "Pet" | "Guardian" | "Object" | "Unknown" =
+      "Unknown";
+    if (id.startsWith("Player-")) {
+      kind = "Player";
+    } else if (id.startsWith("Pet-")) {
+      kind = "Pet";
+    } else if (id.startsWith("Creature-")) {
+      // GH #57 (2026-08-29): player-summoned Creature- units carry the PET
+      // bit (0x1000) in their flags — Primal Fire Elemental 0x1112, Army of
+      // the Dead ghouls — and the old parser classified them by flags. Before
+      // this they fell to NPC here, so mergePetEvents (Pet/Guardian only) never
+      // folded their damage into the owner: 54.0M un-credited damage in
+      // 240/1,127 rounds (300-match measurement on the issue).
+      const kinds = unit.flagsSeen.map((f) => decodeFlags(f).kind);
+      kind = kinds.includes("Guardian")
+        ? "Guardian"
+        : kinds.includes("Pet")
+          ? "Pet"
+          : "NPC";
+    } else {
+      let decodedKind:
+        "Player" | "NPC" | "Pet" | "Guardian" | "Object" | "Unknown" =
+        "Unknown";
+      for (const f of unit.flagsSeen) {
+        const k = decodeFlags(f).kind;
+        if (k !== "Unknown") {
+          decodedKind = k;
+          break;
+        }
+      }
+      kind = decodedKind;
+    }
+    unit.kind = kind;
+
+    const reactionCounts: Record<
+      "Friendly" | "Neutral" | "Hostile" | "Unknown",
+      number
+    > = {
+      Friendly: 0,
+      Neutral: 0,
+      Hostile: 0,
+      Unknown: 0,
+    };
+    // Majority vote by EVENT OCCURRENCE, not by distinct flag values (the
+    // pre-1c9c05d semantics, restored for issue #9): decodeFlags runs once
+    // per distinct value, the count carries the per-event weight. Ties keep
+    // the earlier entry of Friendly > Neutral > Hostile (pinned by test).
+    for (const [f, count] of unit.flagCounts) {
+      const decoded = decodeFlags(f);
+      reactionCounts[decoded.reaction] =
+        (reactionCounts[decoded.reaction] || 0) + count;
+    }
+    let bestReaction: "Friendly" | "Neutral" | "Hostile" | "Unknown" =
+      "Unknown";
+    let maxCount = 0;
+    for (const r of ["Friendly", "Neutral", "Hostile"] as const) {
+      const count = reactionCounts[r] || 0;
+      if (count > maxCount) {
+        maxCount = count;
+        bestReaction = r;
+      }
+    }
+    unit.reaction = bestReaction;
+
+    if (kind === "Pet") {
+      const ownerGuid = petOwnersMap.get(id);
+      if (ownerGuid) {
+        unit.ownerId = ownerGuid;
+      }
+    } else if (kind === "Guardian" && !unit.ownerId) {
+      // A totem / guardian summoned before the round's first logged line has
+      // no SPELL_SUMMON to take an owner from, yet every advanced block it
+      // emits names one. Fill only an EMPTY ownerId (a SPELL_SUMMON owner
+      // stays authoritative, unlike the Pet branch's overwrite), and only with
+      // a player: GH #99 attributes a summon through this field.
+      const ownerGuid = petOwnersMap.get(id);
+      if (ownerGuid && ownerGuid.startsWith("Player-")) {
+        unit.ownerId = ownerGuid;
+      }
+    }
+  }
+
+  return { ownerId, recorderIds, units };
 }

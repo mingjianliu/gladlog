@@ -52,11 +52,17 @@ import {
   immunitySchoolWords,
   limitedImmunitySchoolMask,
   petRemovalEvents,
+  pressMatchesAuraStart,
   renderedObservedSeconds,
   riderShieldFoldNote,
   riderShieldFolds,
   wallTableIdOfAura,
 } from "../../utils/enemyDefensives";
+import {
+  EVASION_SPELL_ID,
+  type IRangedIntoEvasion,
+  rangedIntoEvasionClause,
+} from "../../utils/evasionRangedShots";
 import {
   externalDamageForApplication,
   formatDuringExternal,
@@ -85,6 +91,7 @@ import {
   selfDefensiveLabelWords,
   selfDefensiveMechanism,
 } from "../../utils/selfDefensiveMechanism";
+import { CARRIER_TAGS } from "../promptCarrierGrammar";
 import { isChannelledPress } from "../timelineHelpers";
 import type { TimelineCtx } from "./ctx";
 
@@ -163,6 +170,8 @@ export function emitEnemyDefEntries(
        * unit tests. */
       extendEnemyCdLine?: (head: string, text: string) => boolean;
       defensiveState?: DefensiveState;
+      /** our ranged attacks into an Evasion (`buildOffensiveWasteSummary`) */
+      rangedIntoEvasion?: readonly IRangedIntoEvasion[];
     },
 ): void {
   const {
@@ -529,6 +538,19 @@ export function emitEnemyDefEntries(
         );
         line = `${d.spellName} (${dur ? `${strength}, ${dur}` : withEarly(strength)}${alsoStr})${fromStr}${noPress}${lateAura}${burstStr}${hpStr}${wallTableIdOfAura(d.spellId) === CLOAK_OF_SHADOWS_ID ? baitAndSwitchClause(enemy) : ""}`;
       }
+      // what became of our ranged attacks fired into this Evasion (user
+      // ruling C, 2026-12-26) — a fact, no verdict
+      if (d.spellId === EVASION_SPELL_ID)
+        line += rangedIntoEvasionClause(
+          (ctx.rangedIntoEvasion ?? []).filter(
+            (r) =>
+              r.targetId === enemy.id &&
+              // the line stands at the press, the shots at the aura: two rows,
+              // milliseconds apart in either order (fresh184 round 6, 1:21)
+              pressMatchesAuraStart(d.atSeconds, r.fromSeconds),
+          ),
+          pid,
+        );
       // Ultimate Penitence is an offensive cooldown (user 2026-10-28) that
       // also shields its caster: one press, one line, the `[ENEMY CD]` one
       // (user 2026-11-02, GH #173: 137 same-second pairs on 605 files)
@@ -540,7 +562,7 @@ export function emitEnemyDefEntries(
         continue;
       addEntry(
         d.atSeconds,
-        `${fmtTime(d.atSeconds)}  [ENEMY DEF]   ${who}: ${line}`,
+        `${fmtTime(d.atSeconds)}  ${CARRIER_TAGS.defense}   ${who}: ${line}`,
       );
     }
     // fact11 D34: an immunity pressed with no aura the log shows
@@ -554,7 +576,7 @@ export function emitEnemyDefEntries(
       const who = `${enemyPid(enemy.name)} (${specToString(enemy.spec)})`;
       addEntry(
         p.atSeconds,
-        `${fmtTime(p.atSeconds)}  [ENEMY DEF]   ${who}: ${p.spellName} (${immuneLabelOf(p.auraId)}, ${ENEMY_DEF_NO_AURA_LOGGED})${burstTagAt(p.atSeconds)}`,
+        `${fmtTime(p.atSeconds)}  ${CARRIER_TAGS.defense}   ${who}: ${p.spellName} (${immuneLabelOf(p.auraId)}, ${ENEMY_DEF_NO_AURA_LOGGED})${burstTagAt(p.atSeconds)}`,
       );
     }
   }

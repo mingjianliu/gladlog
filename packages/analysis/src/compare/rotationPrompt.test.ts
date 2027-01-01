@@ -62,6 +62,7 @@ describe("rotation section in the exemplar-led prompt", () => {
 
   it("prompt version is bumped so stale cohort caches invalidate", () => {
     // 4: the metrics' span moved to the analysed round (T507, R139)
-    expect(COMPARE_PROMPT_VERSION).toBe(4);
+    // 5: tiny numbers no longer read "0.00" in a stored report
+    expect(COMPARE_PROMPT_VERSION).toBe(5);
   });
 });

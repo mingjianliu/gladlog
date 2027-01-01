@@ -37,7 +37,9 @@ HEALER OFFENSE (each line states the condition it holds under):
 
 <player_loadout>
   NOTE: each unit's kit below lists only abilities there is evidence this player actually has THIS round (talent selection, PvP talents, casts, or a defensive or a silence every player of that spec owns without a talent). Do not base coaching on class/spec abilities absent from these lists — talents differ per player and, in Solo Shuffle, per round.
-  <unit id="1" name="Player3-Test" spec="Discipline Priest" role="log owner">
+  NOTE: `[UNUSED]` on a kit = no successful cast of that cooldown is logged this round. It does not mean the player did nothing with it: the game logs refused presses only for the player who recorded the log, so of anyone else say `no successful cast logged`, never that they did not press it.
+  NOTE: `refused_presses` on a unit = the presses the game refused that player are not in this log (`unknown` = it cannot be told whether they are). Never infer that they did not press or try something. Report successful casts as logged. If none is logged in a stated window, say only that no successful cast is logged in that window.
+  <unit id="1" name="Player3-Test" spec="Discipline Priest" role="log owner" refused_presses="unknown">
     <cooldowns>Pain Suppression [123–180s, 2 Charges, lasts 8s], Desperate Prayer [70s, lasts 20s] [UNUSED], Power Infusion [120s], Psychic Scream [30s] [UNUSED], Ultimate Penitence [240s, lasts 6.5s] [UNUSED], Evangelism [45s]</cooldowns>
     <pvp_toolkit>Phase Shift (Fade → ~1s untargetable / CC dodge)</pvp_toolkit>
   </unit>
@@ -161,7 +163,7 @@ MATCH TIMELINE
     `X + N% copy → unit` = X stayed on its caster at full strength; a talent put an N% copy on that ally.
     `X → unit` = an external put on that unit; one with no duration is an instant heal (Lay on Hands) or a grip /
     redirect (Leap of Faith, Intervene, Roar of Sacrifice); `(area)` = an area save pressed at that
-    second (Anti-Magic Zone, Darkness, Rallying Cry, Spirit Link Totem, Power Word: Barrier) — who was inside it is not stated. Absent = not pressed.
+    second (Anti-Magic Zone, Darkness, Rallying Cry, Spirit Link Totem, Power Word: Barrier) — who was inside it is not stated. Absent = no successful cast logged.
     Any other word in that parenthesis = what the ability does, from the game's data — not why it was pressed, and not
     that it saved anyone.
     `(heal)` = it heals the unit that pressed it, at once or over a few seconds — no damage is reduced;

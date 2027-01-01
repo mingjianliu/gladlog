@@ -1,11 +1,19 @@
 import { measureGroup } from "@gladlog/analysis/src/learning/patternScan";
 import type { RulesDoc } from "@gladlog/analysis/src/learning/types";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { describe, expect, it } from "vitest";
 
 import type { AnthropicLike } from "./ai";
+import { listAiDebug } from "./aiDebugLog";
 import { createLearningService, ledgerWin } from "./learning";
 import { createLearningLedger } from "./learningLedger";
 
@@ -172,7 +180,9 @@ describe("learning 服务", () => {
     seedMatches(root, 20);
     const throwingClient: AnthropicLike = {
       stream() {
-        throw new Error("simulated 429 rate limit");
+        throw new Error(
+          "simulated 429 rate limit: UNCHECKED_MARKER. Resets in 4h2m0s.",
+        );
       },
     };
     const events: Array<{ ch: string; payload: unknown }> = [];
@@ -202,9 +212,179 @@ describe("learning 服务", () => {
     expect(r?.description.zh).toBeUndefined();
     const done = events.find((e) => e.ch === "gladlog:learning:done");
     expect(done).toBeDefined();
-    expect((done?.payload as { distillError?: string }).distillError).toContain(
-      "simulated 429",
+    // which kind of failure, in fixed words: a backend may quote the reply
+    expect(done?.payload).toMatchObject({
+      distillError: {
+        message: expect.stringContaining("额度"),
+        resetAt: expect.any(Number),
+      },
+    });
+    expect(JSON.stringify(events)).not.toMatch(/UNCHECKED_MARKER|simulated|4h2m/);
+    expect(
+      listAiDebug().some((e) => e.raw.includes("UNCHECKED_MARKER")),
+    ).toBe(true);
+  });
+
+  it("类别里的一句话不随规则出去:规则和它的编号都换成固定值,盘上不变", async () => {
+    const root = mkdtempSync(join(tmpdir(), "gl-learn-"));
+    const matches = seedMatches(root, 20);
+    for (const m of readdirSync(matches)) {
+      const f = join(matches, m, "analysis-v2.zh.json");
+      const raw = readFileSync(f, "utf-8");
+      writeFileSync(f, raw.replace('"survival"', '"MARK-CAT 你总是不按"'));
+    }
+    const { svc, events } = mkService(root, "[]");
+    svc.init();
+    for (let i = 0; i < 100; i++) {
+      await flush();
+      const st = await svc.getState();
+      if (!st.backfill?.running && !st.consolidating) break;
+    }
+    const doc = (await svc.getRules()) as RulesDoc;
+    expect(doc.rules).toMatchObject([
+      { category: "other", ruleId: "other#0", stats: { hits: 10 } },
+    ]);
+    expect(JSON.stringify([doc, events])).not.toMatch(/MARK-/);
+    expect(
+      readFileSync(join(root, "learning", "rules.json"), "utf-8"),
+    ).toContain("cat:MARK-CAT 你总是不按");
+  });
+
+  // 第 5 单复审 #4
+  it("新分析进台账:别名先归一,认不得的类别和级别写成固定值", async () => {
+    const root = mkdtempSync(join(tmpdir(), "gl-learn-"));
+    seedMatches(root, 1);
+    const { svc } = mkService(root, "[]");
+    const f = (category: string, severity: string) =>
+      ({ eventIds: ["e1"], severity, category, title: "t", explanation: "x" }) as never;
+    svc.recordAnalysis({
+      matchId: "m0",
+      findings: [
+        f("MARK-CAT 你总是不按", "MARK-SEV"),
+        f("目标选择", "high"),
+        f("constructor", "med"),
+      ],
+      candidates: [
+        { id: "e1", type: "death", t: 30, unitNames: ["A"], facts: {} },
+      ],
+    });
+    await flush();
+    const row = JSON.parse(
+      readFileSync(join(root, "learning", "ledger.ndjson"), "utf-8"),
     );
+    const eventTypes = ["death"];
+    expect(row.findings).toEqual([
+      { category: "other", severity: "low", eventTypes },
+      { category: "target-selection", severity: "high", eventTypes },
+      { category: "other", severity: "med", eventTypes },
+    ]);
+  });
+
+  // 第 5 单第 3 轮复审 #5
+  it("「其他」不成规律:五种认不得的类别不并成一条新规则,也不拿去提炼", async () => {
+    const root = mkdtempSync(join(tmpdir(), "gl-learn-"));
+    const matches = seedMatches(root, 6);
+    for (const m of readdirSync(matches))
+      rmSync(join(matches, m, "analysis-v2.zh.json"));
+    mkdirSync(join(root, "learning"), { recursive: true });
+    const old = {
+      ruleId: "cat:other",
+      status: "active",
+      category: "other",
+      eventTypes: [],
+      condition: null,
+      stats: {},
+      description: {},
+      advice: {},
+      evidence: [],
+    };
+    writeFileSync(
+      join(root, "learning", "rules.json"),
+      JSON.stringify({ schemaVersion: 1, ledgerMatches: 0, rules: [old] }),
+    );
+    const prompts: string[] = [];
+    const svc = createLearningService({
+      getSettings: () => ({
+        anthropicApiKey: "k",
+        aiModels: null,
+        wowDirectory: null,
+        language: "zh" as const,
+      }),
+      clientFactory: () => ({
+        async *stream(p) {
+          prompts.push(p.messages[0]!.content);
+          yield { delta: "[]" };
+        },
+      }),
+      matchesDir: matches,
+      learningDir: join(root, "learning"),
+      emit: () => {},
+    });
+    const record = (i: number, category: string) =>
+      svc.recordAnalysis({
+        matchId: `m${i}`,
+        findings: [
+          { eventIds: ["e1"], severity: "high", category, title: "t", explanation: "x" },
+        ],
+        candidates: [
+          { id: "e1", type: "death", t: 30, unitNames: ["A"], facts: {} },
+        ],
+      });
+    const ids = async () =>
+      ((await svc.getRules()) as RulesDoc).rules.map((r) => r.ruleId);
+    for (let i = 0; i < 5; i++) record(i, `unknown-${i}`);
+    await svc.consolidate();
+    expect(await ids()).toEqual(["other#0"]); // the one already on file
+    expect(prompts).toEqual([]);
+    const rows = readFileSync(join(root, "learning", "ledger.ndjson"), "utf-8");
+    expect(rows.match(/"category":"other"/g)).toHaveLength(5);
+    // the same five matches under one known category do make a rule
+    for (let i = 0; i < 5; i++) record(i, "生存");
+    await svc.consolidate();
+    expect(await ids()).toContain("cat:survival|type:death");
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).not.toContain("other");
+  });
+
+  it("规则文件里坏了一条:只丢那一条", async () => {
+    const root = mkdtempSync(join(tmpdir(), "gl-learn-"));
+    mkdirSync(join(root, "learning"), { recursive: true });
+    const rule = { ruleId: "cat:cc", category: "cc", evidence: [] };
+    writeFileSync(
+      join(root, "learning", "rules.json"),
+      JSON.stringify({
+        schemaVersion: 1,
+        rules: [null, "MARK-TEXT", { ...rule, category: ["MARK-CAT"] }, rule],
+      }),
+    );
+    const doc = (await mkService(root, "[]").svc.getRules()) as RulesDoc;
+    expect(doc.rules).toEqual([
+      { ...rule, category: "other", ruleId: "other#0" },
+      rule,
+    ]);
+  });
+
+  it("回填旧缓存:坏了一条只丢那一条,那一场照样进台账", async () => {
+    const root = mkdtempSync(join(tmpdir(), "gl-learn-"));
+    const matches = seedMatches(root, 1);
+    const file = join(matches, "m0", "analysis-v2.zh.json");
+    const cache = JSON.parse(readFileSync(file, "utf-8"));
+    const good = cache.result.findings[0];
+    cache.result.findings = [null, { ...good, category: ["cc"] }, good];
+    writeFileSync(file, JSON.stringify(cache));
+    const { svc } = mkService(root, "[]");
+    svc.init();
+    for (let i = 0; i < 100; i++) {
+      await flush();
+      if (!(await svc.getState()).backfill?.running) break;
+    }
+    const row = JSON.parse(
+      readFileSync(join(root, "learning", "ledger.ndjson"), "utf-8"),
+    );
+    expect(row.findings).toEqual([
+      { category: "", severity: "high", eventTypes: [] },
+      { category: "survival", severity: "high", eventTypes: [] },
+    ]);
   });
 
   it("既有 improved 规则缺文本也补(死角回归):曾限定 status==='active' 会让提炼失败后频次降回 improved 的规则永远拿不到文本", async () => {

@@ -10,7 +10,8 @@
  *
  * It refuses rather than papers over the two ways a merge can silently corrupt
  * the result:
- *   - inputs built at different rating floors or game builds — the merged file
+ *   - inputs built at different rating floors or game builds, or with their
+ *     metrics counted differently (`metricRevisions`) — the merged file
  *     would claim one provenance for cells that do not share it;
  *   - inputs whose brackets overlap — the same cohort would appear twice.
  *
@@ -19,7 +20,7 @@
  *     /tmp/rv_3v3.json /tmp/rv_2v2.json /tmp/rv_ss.json
  */
 import type { ReferenceCorpus } from "@gladlog/analysis";
-import { REFERENCE_CELL_N_FLOOR } from "@gladlog/analysis";
+import { metricRevisionsText, REFERENCE_CELL_N_FLOOR } from "@gladlog/analysis";
 import fs from "fs-extra";
 import path from "path";
 
@@ -60,6 +61,13 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
+  if (new Set(parts.map(metricRevisionsText)).size > 1) {
+    console.error(
+      `refusing: inputs disagree on how the metrics are counted (${parts.map(metricRevisionsText).join(" / ")})`,
+    );
+    process.exit(1);
+  }
+
   const seen = new Map<string, string>();
   for (const [i, part] of parts.entries()) {
     for (const b of new Set(part.cells.map((c) => c.bracket))) {
@@ -76,6 +84,9 @@ async function main(): Promise<void> {
 
   const merged: ReferenceCorpus = {
     wowPatchVersion: [...builds][0]!,
+    ...(parts[0]!.metricRevisions
+      ? { metricRevisions: parts[0]!.metricRevisions }
+      : {}),
     builtAt: new Date().toISOString(),
     sourceFloor: [...floors][0]!,
     buildGroups: Object.assign({}, ...parts.map((p) => p.buildGroups)),

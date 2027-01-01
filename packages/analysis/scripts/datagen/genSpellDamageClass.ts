@@ -1,7 +1,10 @@
 /**
  * A spell's damage class (official data, DB2 SpellCategories.DefenseType: 1
- * Magic, 2 Melee, 3 Ranged), restricted to the observed universe
- * (observedSpellIdsGenerated) like spellParryGenerated. The class, not the
+ * Magic, 2 Melee, 3 Ranged), restricted to the observed universe: the shared
+ * list (observedSpellIdsGenerated) and the ids direct hits were logged under
+ * (observedDamageSpellIdsGenerated — a hit's id is often neither an aura nor a
+ * cast, and the shared list is older than the build: Divine Arbiter 1306923).
+ * `damageClassAsked` is that universe at runtime. The class, not the
  * school, is what a proc's "taken melee / ranged" flags read
  * (SpellAuraOptions.ProcTypeMask: 0x20 taken melee-class spell, 0x200 taken
  * ranged-class spell): Final Verdict is Holy and class 2, Flurry Strikes is
@@ -32,18 +35,18 @@ const SUPPRESS_TARGET_PROCS_BIT = 17; // Attributes_3
 async function main() {
   const build = await resolveBuild(process.argv[2]);
   const cacheDir = process.env.DATAGEN_CACHE ?? undefined;
+  const readData = (file: string): unknown =>
+    JSON.parse(
+      fs.readFileSync(
+        new URL(`../../src/data/${file}`, import.meta.url).pathname,
+        "utf8",
+      ),
+    );
   const observed = new Set(
-    (
-      JSON.parse(
-        fs.readFileSync(
-          new URL(
-            "../../src/data/observedSpellIdsGenerated.json",
-            import.meta.url,
-          ).pathname,
-          "utf8",
-        ),
-      ) as number[]
-    ).map(String),
+    [
+      ...(readData("observedSpellIdsGenerated.json") as number[]),
+      ...(readData("observedDamageSpellIdsGenerated.json") as number[]),
+    ].map(String),
   );
   const cats = parseCsv(await fetchTable("SpellCategories", build, cacheDir));
   assertColumns(
@@ -87,7 +90,7 @@ async function main() {
     "../../src/data/spellDamageClassGenerated.ts",
     import.meta.url,
   ).pathname;
-  const header = `/**\n * Generated at: ${new Date().toISOString()}\n * Build: ${build}\n * Source: SpellCategories.DefenseType (2 Melee, 3 Ranged) and SpellMisc\n *   Attributes_3 bit 17 (Suppress Target Procs), restricted to the observed\n *   universe\n * ids: ${melee.length + ranged.length + suppress.length}\n */\n\n`;
+  const header = `/**\n * Generated at: ${new Date().toISOString()}\n * Build: ${build}\n * Source: SpellCategories.DefenseType (2 Melee, 3 Ranged) and SpellMisc\n *   Attributes_3 bit 17 (Suppress Target Procs), restricted to the observed\n *   universe (observedSpellIds and observedDamageSpellIds)\n * ids: ${melee.length + ranged.length + suppress.length}\n */\n\n`;
   writeArtifact(
     outPath,
     header +

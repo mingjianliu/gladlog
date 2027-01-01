@@ -66,6 +66,11 @@ import { NO_PRESS_SUFFIX } from "../utils/offensiveAuraOccurrences";
 import { offensiveCooldownIdAt } from "../utils/overrideVariantEra";
 import { ownerPetGoneAt, PET_COMMAND_SPELL_IDS } from "../utils/petPresence";
 import type { CastFailedEvent } from "../utils/rawStreams";
+import {
+  REFUSED_PRESSES_LEGEND,
+  refusedPressesRosterAttr,
+  refusedPressesVisible,
+} from "../utils/refusedPressVisibility";
 import { fmtTime, toRenderSecond } from "../utils/renderGrid";
 import { affordableAt, type ManaFallback } from "../utils/resourceAt";
 import type { RosterSides } from "../utils/rosterSide";
@@ -77,7 +82,9 @@ import { DEATH_CASCADE_MS, isDeadAt } from "../utils/unitDeath";
 import {
   formatKitUnusedNote,
   KIT_REFUSED_PRESS_LEGEND,
+  KIT_UNUSED_LEGEND,
   kitRefusedPressesOf,
+  kitUnusedNeedsLegend,
 } from "./kitUnusedNote";
 import { resCcRemainingOf, resCcRemainingText } from "./resLedgerPrune";
 
@@ -250,7 +257,19 @@ export function buildPlayerLoadout(
   // stays never spent for every reader of the ledger; only this tag's text
   // changes.
   let refusedNotePrinted = false;
+  // an [UNUSED] that needs KIT_UNUSED_LEGEND
+  let unseenUnusedPrinted = false;
+  const refusalsOf = (unitId: string) =>
+    refusedPressesVisible(
+      ownerRefused && {
+        available: true,
+        castFailed: ownerRefused.castFailed,
+      },
+      unitId,
+    );
   const triedNote = (cd: IMajorCooldownInfo, caster?: ICombatUnit): string => {
+    if (kitUnusedNeedsLegend(caster?.id === owner.id, refusalsOf(owner.id)))
+      unseenUnusedPrinted = true;
     if (!caster) return "";
     // inside the round only, as the cooldown ledger's casts are — a Shuffle
     // round's units keep the lines that follow it (codex review: a Hex
@@ -477,8 +496,12 @@ export function buildPlayerLoadout(
       : "none tracked";
   if (refusedNotePrinted) lines.push(KIT_REFUSED_PRESS_LEGEND);
 
+  // where KIT_UNUSED_LEGEND goes once every kit is rendered
+  const legendAt = lines.length;
+  const refusals = refusalsOf(owner.id);
+  if (refusals !== "yes") lines.push(REFUSED_PRESSES_LEGEND);
   lines.push(
-    `  <unit id="${ownerId}" name="${owner.name}" spec="${ownerSpec}" role="log owner">`,
+    `  <unit id="${ownerId}" name="${owner.name}" spec="${ownerSpec}" role="log owner"${refusedPressesRosterAttr(refusals)}>`,
   );
   lines.push(`    <cooldowns>${ownerCDStr}</cooldowns>`);
   // B139: surface the owner's talent-granted PvP toolkit (CC / immunity / dispel / mobility tools) so the
@@ -502,6 +525,11 @@ export function buildPlayerLoadout(
     ownerCastIds,
     logEpochMs,
   );
+  if (
+    kitUnusedNeedsLegend(true, refusals) &&
+    toolkit.some((t) => t.used === false)
+  )
+    unseenUnusedPrinted = true;
   if (toolkit.length > 0) {
     const toolkitStr = toolkit
       .map((t) => (t.used === false ? `${t.label} [UNUSED]` : t.label))
@@ -638,6 +666,7 @@ export function buildPlayerLoadout(
   }
 
   if (shortenedPrinted) lines.push(KIT_SHORTENED_CD_LEGEND);
+  if (unseenUnusedPrinted) lines.splice(legendAt, 0, KIT_UNUSED_LEGEND);
   lines.push("</player_loadout>");
 
   // playerIdMap carries only friendly (owner + teammate) name→ID entries; pid() in
@@ -1619,7 +1648,7 @@ function buildResourceSnapshotOnce({
       if (a && !a.affordable)
         noManaTag.set(
           kitSpellNameOf(cd, ownerUnit),
-          `(no mana ${k(a.mana)}/${k(a.cost)})`,
+          a.mana === null ? "(no mana)" : `(no mana ${k(a.mana)}/${k(a.cost)})`,
         );
     }
   }

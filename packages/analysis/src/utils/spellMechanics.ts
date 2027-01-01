@@ -50,6 +50,11 @@ export function ccMechanicOf(spellId: string): number | undefined {
   return SPELLS[spellId]?.mech;
 }
 
+/** The spells DB2 labels `CHARMED_MECHANIC`. */
+export const CHARM_SPELL_IDS: readonly string[] = Object.keys(SPELLS).filter(
+  (id) => ccMechanicOf(id) === CHARMED_MECHANIC,
+);
+
 /** The spell's OWN DB2 mechanic (SpellCategories / SpellEffect of the id
  * itself), never one `ccMechanicOf` inherits through its EffectTriggerSpell
  * or a same-named spell (T448, codex 85-tk-L2-T448-1 #4: Solar Beam 78675

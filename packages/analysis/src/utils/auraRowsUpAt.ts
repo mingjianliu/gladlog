@@ -1,6 +1,7 @@
 import { type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 
 import { spellEffectData } from "../data/spellEffectData";
+import { recordProductionFailure } from "./productionDiagnostics";
 
 /** Is `auraId` up on `victim` at `atMs`: its latest APPLIED / REFRESH /
  * REMOVED row at or before that instant (a REMOVED in the instant's own
@@ -21,6 +22,7 @@ export function auraRowsUpAt(
     );
     up = Array.isArray(initial) && initial.some((x) => String(x) === auraId);
   } catch {
+    recordProductionFailure("auraRowsUpAt.startList");
     // unreadable start list: nothing up at the start
   }
   let lastMs = -Infinity;

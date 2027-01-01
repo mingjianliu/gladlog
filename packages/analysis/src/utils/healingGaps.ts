@@ -5,7 +5,7 @@ import {
   coveredMsWithin,
   enemySourceIds,
 } from "./cannotCastIntervals";
-import { isCompanionCastRow } from "./castPress";
+import { isCompanionCastRow, noPressForUnit } from "./castPress";
 import { isHealerSpec, isPassiveProcCast, specToString } from "./cooldowns";
 import { isRedistributedDamageRow } from "./incomingPressure";
 import { getLowestHpPercentInWindow } from "./killWindowTargetSelection";
@@ -175,6 +175,7 @@ export function detectHealingGaps(
 
   // All timestamps where the healer produced a heal event or successfully cast a spell, sorted ascending
   const healTimestamps = healer.healOut.map((h) => h.logLine.timestamp);
+  const noPress = noPressForUnit(healer, healer.spellCastEvents, matchEndMs, isCompanionCastRow);
   const castTimestamps = healer.spellCastEvents
     // GH #108: a passive proc is not the healer acting; GH #188: nor the
     // companion row of another press
@@ -182,7 +183,7 @@ export function detectHealingGaps(
       (e) =>
         e.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
         !isPassiveProcCast(e) &&
-        !isCompanionCastRow(e, healer.spellCastEvents),
+        !noPress(e),
     )
     .map((e) => e.logLine.timestamp);
 

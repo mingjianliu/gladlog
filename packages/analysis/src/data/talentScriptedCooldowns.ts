@@ -568,7 +568,7 @@ export const STORM_CONDUIT_HOTFIX_EPOCH_MS = Date.UTC(2026, 7, 18, 0, 0, 0);
  * totem. Stone Bulwark 108270 and Mana Tide 16191 are Nature too but have
  * zero corpus casts (observedSpellIdsGenerated) — left out, a dead id only
  * looks authoritative (Curated-List Completeness Rule). */
-const SHAMAN_TOTEM_IDS = [
+export const SHAMAN_TOTEM_IDS = [
   "192058", // Capacitor Totem
   "108280", // Healing Tide Totem
   "98008", // Spirit Link Totem
@@ -602,7 +602,7 @@ const DEVASTATION_4PC_CAUSALITY: ISetBonusEventCredit = {
 /** Brewmaster's "Brews" (pipeline T270): Celestial Brew, Celestial
  * Infusion, Purifying Brew, Fortifying Brew, Black Ox Brew — the set Keg
  * Smash / Tiger Palm / Blackout Combo reduce (no DB2 label of its own). */
-const BREWS = ["322507", "1241059", "119582", "115203", "115399"] as const;
+export const BREWS = ["322507", "1241059", "119582", "115203", "115399"] as const;
 /** Blackout Combo 228563's REMOVED by the Keg Smash it empowers sits in the
  * cast's own millisecond (0–1 ms, 125/125 in 41243fd2); wider would take a
  * buff that ran out beside the cast (codex 85-tk-L6-T270-1 #5). */
@@ -614,7 +614,7 @@ const FREEZING_SHATTER_STACK_LOSS = {
 } as const;
 
 const THERMAL_VOID_AURA_ID = "1247730";
-const THERMAL_FINGERS_TALENTS = ["1247729", "1247799", "1261082"] as const;
+export const THERMAL_FINGERS_TALENTS = ["1247729", "1247799", "1261082"] as const;
 const THERMAL_FINGERS_SPEND_MS = 1;
 // White Out's double-spend evidence stops at the 12.1.7 maintenance.
 // Midnight UTC would drop the confirmed 194.992 s Orb re-press played
@@ -5179,7 +5179,7 @@ export interface IAllyCastCooldownReduction {
   note: string;
 }
 /** Time Spiral class rows verified in full for Lead the Charge. */
-const LEAD_THE_CHARGE_CLASS_ROWS = [
+export const LEAD_THE_CHARGE_CLASS_ROWS = [
   "375229",
   "375234",
   "375240",

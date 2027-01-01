@@ -1,3 +1,4 @@
+import { readFileSync } from "fs";
 import { join } from "path";
 
 import {
@@ -67,4 +68,12 @@ describe("applyE2eEnv(pipeline T198:E2E 不得写开发者真实的 main.log)", 
     expect(paths).toEqual({});
     expect(file.resolvePathFn()).toBe(REAL_LOG);
   });
+});
+
+it("开启 → 不自动找这台机器上的魔兽目录(真机上读到过真实对局)", () => {
+  const src = readFileSync(join(__dirname, "index.ts"), "utf8");
+  const start = src.slice(src.indexOf("function startMonitoring("));
+  const guard = start.indexOf('process.env["GLADLOG_E2E"] === "1") return;');
+  expect(guard).toBeGreaterThan(0);
+  expect(guard).toBeLessThan(start.indexOf("detectWowDirCandidates("));
 });

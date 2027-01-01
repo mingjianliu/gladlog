@@ -8,6 +8,7 @@ import {
 import { CAST_PARAM_DURATIONS } from "../data/castParamDurations";
 import { CURATED_ABILITY_FACTS } from "../data/curatedAbilityFacts";
 import { PASSIVE_HASTE_TALENTS, ratingHasteFactorOf } from "../data/hasteRating";
+import { reviewedBuild } from "../data/mechanismBuilds";
 import { spellSchoolMask } from "../data/spellSchools";
 import inventory from "../data/talentEffectInventoryGenerated.json";
 import { buffFullDurationForCaster } from "../utils/buffDuration";
@@ -84,7 +85,7 @@ const positiveCastPct = new Map<string, number>();
 // Single-rank direct passives reviewed against 12.1.7 descriptions and
 // masks. Do not infer unconditional activation from the passive flag alone
 // (Unwavering Will, for example, also requires a health threshold).
-const directCastRows = new Map([
+export const directCastRows = new Map([
   ["1322570", "1298779"], // Grim Deliverance, +300 ms
   ["1073099", "390685"], // Enduring Luminescence, -30%
   ["1283344", "1270916"], // Divine Favor, -15%
@@ -92,7 +93,7 @@ const directCastRows = new Map([
 ]);
 // Verified unconditional cast-time effects on the selected spell only.
 // These do not schedule a heal or imply that any target receives it.
-const selectedInstants = [
+export const selectedInstantRules = [
   {
     spec: 105, spell: "48438", talent: "203624", effect: "300375",
     aura: 108, route: "mask", nodes: [[82205, 103283]], pvp: 203624,
@@ -101,7 +102,8 @@ const selectedInstants = [
     spec: 270, spell: "399491", talent: "471761", effect: "1189515",
     aura: 218, route: "label", nodes: [[101120, 124904], [101118, 128344]],
   },
-].filter((rule) => inventory._meta.build === "12.1.7.71319" && rows.some((r) =>
+];
+const selectedInstants = selectedInstantRules.filter((rule) => reviewedBuild("selectedInstants", inventory._meta.build) && rows.some((r) =>
   r.rowId === rule.effect && r.spellId === rule.talent && r.aura === rule.aura &&
   r.effect === 6 && r.misc0 === 10 && r.basePoints === -100 && r.pvpMultiplier === 1 &&
   r.activation === "passive" && r.targets.some((t) => t.spellId === rule.spell && t.via === rule.route),
@@ -191,7 +193,7 @@ const INCARNATION = "117679";
 const REGROWTH = "8936";
 // A durationless aura is normally a point observation. Extend only the
 // selected next-use effect when both raw activation and unspent use survive.
-const natureInstant = inventory._meta.build === "12.1.7.71319" && rows.find((r) =>
+const natureInstant = reviewedBuild("naturesSwiftness", inventory._meta.build) && rows.find((r) =>
   r.rowId === "170811" && r.spellId === naturesSwiftness.aura &&
   r.effect === SPELL_EFFECT_APPLY_AURA && r.aura === 108 && r.misc0 === SPELLMOD_CAST_TIME &&
   r.basePoints === -100 && r.pvpMultiplier === 1 &&
@@ -207,7 +209,7 @@ const instantSources = natureInstant ? [...procs.sources, {
 const TREE_SNAPSHOT_MAX_MS = 8000;
 const SPIRITFONT = "1260565";
 const ENVELOPING_MIST = "124682";
-const spiritfontEffect = inventory._meta.build === "12.1.7.71319" && rows.find((r) =>
+const spiritfontEffect = reviewedBuild("spiritfont", inventory._meta.build) && rows.find((r) =>
   r.rowId === "1313044" && r.spellId === SPIRITFONT && r.aura === 108 &&
   r.effect === SPELL_EFFECT_APPLY_AURA && r.activation === "whileAura" &&
   r.misc0 === SPELLMOD_CAST_TIME && r.basePoints === -50 && r.pvpMultiplier === 1 &&
@@ -217,7 +219,7 @@ const spiritfontEffect = inventory._meta.build === "12.1.7.71319" && rows.find((
 // TraitDefinition 108852 curves 59107 and 59106 give -5/-10% at rank
 // one/two, both with the same strict >75% threshold (build 71319).
 const UNWAVERING_WILL = "373456";
-const willEffect = inventory._meta.build === "12.1.7.71319" && rows.find((r) =>
+const willEffect = reviewedBuild("unwaveringWill", inventory._meta.build) && rows.find((r) =>
   r.rowId === "998678" && r.spellId === UNWAVERING_WILL && r.aura === 108 &&
   r.effect === SPELL_EFFECT_APPLY_AURA && r.activation === "passive" &&
   r.misc0 === SPELLMOD_CAST_TIME && r.basePoints === -5 && r.pvpMultiplier === 1);
@@ -379,7 +381,7 @@ export function buildActionTiming(
   }
   for (const aura of auraById.values()) aura.sort(order);
   function ownTreeProof(atMs: number) {
-    if (spec !== 105 || inventory._meta.build !== "12.1.7.71319") return;
+    if (spec !== 105 || !reviewedBuild("treeOfLife", inventory._meta.build)) return;
     const roster = uniqueOpeningRoster(combat, u, atMs);
     if (roster?.info.specId !== spec) return;
     function marker(id: string) {

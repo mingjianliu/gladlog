@@ -55,6 +55,7 @@ import {
   isDeferralWall,
   sumIncomingPressure,
 } from "../utils/incomingPressure";
+import { recordProductionFailure } from "../utils/productionDiagnostics";
 import { buildRosterSides } from "../utils/rosterSide";
 import { roundEndMs } from "../utils/roundEnd";
 import { splitSmokeScreenMitigation } from "../utils/survivalOfTheFittest";
@@ -313,6 +314,7 @@ export function stackedDefensivePairs(
     try {
       ivs = stackedWallIntervals(target, combat, byId, friendNames, defensiveState);
     } catch {
+      recordProductionFailure("stackedDefensives.wallIntervals");
       continue;
     }
     for (let i = 0; i < ivs.length; i++) {

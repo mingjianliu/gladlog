@@ -1,6 +1,5 @@
 import { CombatUnitSpec, type ICombatUnit } from "@gladlog/parser-compat";
 
-import { ZONE_EXTERNAL_RADIUS_YD } from "../analysis/candidates/death";
 import {
   AURA_MASTERY_ID,
   DEVOTION_AURA_ID,
@@ -11,6 +10,7 @@ import {
   isPlaceholderReach,
   spellRadiusForCaster,
   spellRangeForCaster,
+  zoneExternalRadiusYd,
 } from "../utils/spellRange";
 import {
   choiceSelectionResolved,
@@ -24,7 +24,7 @@ import { allyHealTalent } from "./actionAllyHeal";
 // and friendly footprint. Do not generalise from an arbitrary DB2 radius:
 // Divine Storm's 8 yd row, for instance, belongs to its hostile effect.
 const HOLY_NOVA_HEAL = "281265";
-const routes: ReadonlyMap<string, readonly [Centre, string, CombatUnitSpec?]> = new Map([
+export const routes: ReadonlyMap<string, readonly [Centre, string, CombatUnitSpec?]> = new Map([
   // Caster area (22/30, 22/56 or 56). The radius may live on the pulse.
   [AURA_MASTERY_ID, ["caster", DEVOTION_AURA_ID]], // T213, Devotion branch only
   ["363534", ["caster", "363534"]], // Rewind 902963, not range + radius
@@ -94,9 +94,7 @@ export function areaRoute(
     ) return;
   }
   const radius =
-    spellId === "196718"
-      ? darknessRadius(unit).minimum
-      : spellRadiusForCaster(loadout, effect);
+    zoneExternalRadiusYd(spellId) ?? spellRadiusForCaster(loadout, effect);
   if (!radius || radius <= 0) return;
   const cast =
     centre !== "caster" && !isPlaceholderReach(spellId)
@@ -106,18 +104,6 @@ export function areaRoute(
   return {
     centre, effect, radius, cast,
     ...(passiveTalent ? { passiveTalent } : spec ? { activeTalent: spellId } : {}),
-  };
-}
-
-// Cover of Darkness 357419, SpellEffect 891975, +4 yd (the 196718
-// tooltip switches from 8 to 12). Missing PvP slots cannot prove absence.
-export function darknessRadius(unit: ICombatUnit) {
-  const base = ZONE_EXTERNAL_RADIUS_YD["196718"]!;
-  const slots = unit.info?.pvpTalents;
-  const held = slots?.includes("357419");
-  return {
-    minimum: held ? base + 4 : base,
-    maximum: held || !slots ? base + 4 : base,
   };
 }
 

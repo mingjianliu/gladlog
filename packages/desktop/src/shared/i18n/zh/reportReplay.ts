@@ -36,6 +36,7 @@ export const zhReportReplay = {
   "report.gcd.noteMissed": "{spell} 可用，没交",
   "report.gcd.noteBlocked": "{spell} 被控，交不了",
   "report.gcd.noteUnpressed": "{spell} 可用未按",
+  "report.gcd.noteUnseen": "{spell} 可用，未见成功施放",
   "report.gcd.scrollAria": "GCD 泳道(可滚动)",
 
   // ── ReplayView.tsx ──

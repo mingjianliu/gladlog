@@ -2,7 +2,48 @@ import type { MessageParams } from "../index";
 
 // English dictionary for the `errors.*` namespace. Must mirror zh/errors.ts
 // key-for-key (enforced by `satisfies Messages` in en/index.ts).
+const CLI_LOGIN: Record<string, string> = {
+  claude: "claude auth login",
+  codex: "codex login",
+};
+
+const detailEn = (p: MessageParams): string => {
+  const parts = [
+    p.exit === undefined ? "" : `exit code ${p.exit}`,
+    p.version === undefined ? "" : `version ${p.version}`,
+  ].filter(Boolean);
+  return parts.length > 0 ? ` (${parts.join(", ")})` : "";
+};
+
 export const enErrors = {
+  "errors.ai.public.notLoggedIn": (p: MessageParams) =>
+    `${p.tool} is not signed in, or the sign-in has expired. Run ${CLI_LOGIN[p.tool] ?? p.tool} in a terminal to sign in, then try again.`,
+  "errors.ai.public.keyRejected":
+    "The API key is wrong or lacks permission. Check it under Settings → AI analysis.",
+  "errors.ai.public.quota":
+    "The AI backend is out of quota, or requests are too frequent. Try again once the quota is back, or switch model or backend.",
+  // appended to the line above it
+  "errors.ai.public.quotaBack": " The quota should be back {time}.",
+  "errors.ai.public.cliFailed": (p: MessageParams) =>
+    `${p.tool} failed${detailEn(p)}. Run ${p.tool} once in a terminal to check that it answers, then try again.`,
+  "errors.ai.public.unsafeArg":
+    "A command-line argument contains a character Windows cannot handle safely (most likely from the user name or the temp folder path), so nothing was run. Switch to an API backend.",
+  "errors.ai.public.modelUnavailable":
+    "This account cannot use the selected model. Pick another one under Settings → AI analysis.",
+  "errors.ai.public.timeout":
+    "The AI backend took too long to give a complete answer, so waiting stopped. Try again, or pick a faster model.",
+  "errors.ai.public.cutOff":
+    "The AI backend disconnected midway and the answer is incomplete. Try again.",
+  "errors.ai.public.busy":
+    "The AI service is unavailable or too busy right now. Try again in a while.",
+  "errors.ai.public.network":
+    "Cannot reach the AI service. Check your network or proxy, then try again.",
+  "errors.ai.public.rejected":
+    "The AI service rejected this request (status {status}). Try again, or switch model or backend.",
+  "errors.ai.public.noCorpus":
+    "The cohort reference data did not load, so there is nothing to compare with. Restart the app and try again.",
+  "errors.ai.public.unknown":
+    "This run did not finish, and the reason is unknown. Try again; if it keeps failing, use the bug-report button to create a report package, which includes the full error record.",
   "errors.ai.nodeNotFound":
     "node not found (the .mjs wrapper-script mode needs Node.js): install Node.js, or clear the command path to call the auto-detected agy directly",
   "errors.ai.cliNotFound":

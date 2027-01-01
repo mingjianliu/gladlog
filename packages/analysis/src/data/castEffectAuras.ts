@@ -407,17 +407,36 @@ export function nominatedEffectAurasOfCast(
   castSpellId: string,
   opts: { classOwned?: boolean } = {},
 ): readonly string[] {
-  return (
-    (
-      nominations as unknown as {
-        nominations: Record<
-          string,
-          { aura: string; via: string; cls?: number }[]
-        >;
-      }
-    ).nominations[castSpellId] ?? []
-  )
+  return (NOMINATIONS[castSpellId] ?? [])
     .filter((r) => r.via !== "talent")
     .filter((r) => !opts.classOwned || r.cls !== undefined)
     .map((r) => r.aura);
 }
+const NOMINATIONS = (
+  nominations as unknown as {
+    nominations: Record<string, { aura: string; via: string; cls?: number }[]>;
+  }
+).nominations;
+
+/** The class casts DB2 says leave this class aura under their own NAME
+ * (`via` holds "name"), corpus or no corpus: the scan keeps a pair only from
+ * its 10th hit on, and a rarely played spell never gets there (Temporal
+ * Anomaly 373861 → its shield 373862: 3 applications in 687 logs). A
+ * nomination and no more — the reader needs the round's own cast row beside
+ * the aura before it says the one came from the other. */
+export function castsNominatingAuraByName(
+  auraSpellId: string,
+): readonly string[] {
+  if (!nominatorsByName) {
+    nominatorsByName = new Map();
+    for (const [cast, rows] of Object.entries(NOMINATIONS))
+      for (const r of rows)
+        if (r.cls !== undefined && r.via.includes("name"))
+          nominatorsByName.set(r.aura, [
+            ...(nominatorsByName.get(r.aura) ?? []),
+            cast,
+          ]);
+  }
+  return nominatorsByName.get(auraSpellId) ?? NONE;
+}
+let nominatorsByName: Map<string, string[]> | undefined;

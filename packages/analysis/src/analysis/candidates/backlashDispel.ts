@@ -48,23 +48,20 @@ import {
 import { getEnglishSpellName } from "../../data/spellEffectData";
 import { dropAuraRebroadcasts } from "../../utils/auraIntervals";
 import {
-  chargeStateAt,
   gridHpPct,
   isHealerSpec,
-  playerTalentIdSets,
 } from "../../utils/cooldowns";
 import {
   canDefensiveCleanse,
   castPricedRemovalBackAtMs,
-  cleanseRecoveryOf,
   DISPEL_COOLDOWNS_BY_SPELL,
   DISPEL_PENALTY_SPELLS,
   dispelBacklashAuraId,
   type DispelPriority,
-  distinctDispelPressSeconds,
   getDispelType,
   type IDispelEvent,
   isCastPricedRemoval,
+  ordinaryCleanseBackAt,
   reconstructDispelSummary,
   removalSpellIdsFor,
   reverseMagicIsTheRemoval,
@@ -72,6 +69,7 @@ import {
 import { isDeliberateDispel } from "../../utils/dispelKind";
 import { getDRCategory } from "../../utils/drAnalysis";
 import { analyzeOutgoingCCChains } from "../../utils/outgoingCcChains";
+import { recordProductionFailure } from "../../utils/productionDiagnostics";
 import { roundEndMs } from "../../utils/roundEnd";
 import {
   backAtMs,
@@ -273,6 +271,7 @@ export function backlashDispelDecisionPoints(
       enemyPets as never,
     );
   } catch {
+    recordProductionFailure("backlashDispel.dispelSummary");
     return out;
   }
   const cleanses: IDispelEvent[] = summary.allyCleanse;
@@ -302,6 +301,7 @@ export function backlashDispelDecisionPoints(
           drLevel: String(app.drInfo.level),
         });
   } catch {
+    recordProductionFailure("backlashDispel.controlChains");
     incoming = [];
   }
   // Reverse Magic is not a cleanse here: ruling R242 credits it in
@@ -368,24 +368,7 @@ export function backlashDispelDecisionPoints(
     }
     let back = -Infinity;
     for (const [spellId, times] of bySpell) {
-      const { cooldownSeconds, charges } = cleanseRecoveryOf(
-        spellId,
-        new Set(
-          (
-            (f.info as { pvpTalents?: unknown[] } | undefined)?.pvpTalents ?? []
-          ).map(String),
-        ),
-        String(f.spec),
-        playerTalentIdSets(f as never),
-      );
-      if (!(cooldownSeconds > 0)) continue;
-      const st = chargeStateAt(
-        distinctDispelPressSeconds(times),
-        cooldownSeconds,
-        charges,
-        atRel,
-      );
-      if (st.charges === 0) back = Math.max(back, st.nextRecharge);
+      back = Math.max(back, ordinaryCleanseBackAt(f as never, spellId, times, atRel));
     }
     const ordinary = held.filter((id) => !isCastPricedRemoval(id));
     const ordinaryBack = stackReads("cooldown")

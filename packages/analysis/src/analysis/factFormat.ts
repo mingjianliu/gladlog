@@ -1,3 +1,4 @@
+import { FIELD_SEPARATOR } from "../context/promptCarrierGrammar";
 /**
  * facts number rendering (single-source).
  *
@@ -70,5 +71,5 @@ export const fmtFactTime = (seconds: number): string =>
 export const FACTS_BLOCK_SEP = ", ";
 export const serializeFactsBlock = (facts: Record<string, unknown>): string =>
   Object.entries(facts)
-    .map(([k, v]) => `${k}=${String(v).replace(/, /g, ",\u00a0")}`)
+    .map(([k, v]) => `${k}${FIELD_SEPARATOR}${String(v).replace(/, /g, ",\u00a0")}`)
     .join(FACTS_BLOCK_SEP);

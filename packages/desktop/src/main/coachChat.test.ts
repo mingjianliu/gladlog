@@ -6,25 +6,34 @@ import { SELF_REVIEW_PROMPT_VERSION } from "@gladlog/analysis/src/analysis/selfR
 import { expect, it, vi } from "vitest";
 
 import type { ChatEvidence } from "../shared/chatProtocol";
+import { translate } from "../shared/i18n";
 import { PROMPT_VERSION } from "../shared/promptVersion";
+import { CliExitError } from "./aiErrors";
 import { createCoachChatService } from "./coachChat";
 import { withAnalysisBlockInstruction } from "./coachChatAnalysis";
+import { continueCliChat } from "./localAiBackends";
 import { readMatchRecord, writeMatchAudit } from "./matchRecord";
 
 function seedAnalysisCache(
   dir: string,
   matchId: string,
-  opts?: { sessionId?: string; selfReview?: unknown; emptySession?: boolean },
+  opts?: {
+    sessionId?: string;
+    selfReview?: unknown;
+    emptySession?: boolean;
+    slotKey?: string;
+  },
 ) {
+  const slotKey = opts?.slotKey ?? "claudeCli:claude-sonnet-5";
   mkdirSync(join(dir, matchId), { recursive: true });
   writeFileSync(
     join(dir, matchId, "analysis-v2.zh.json"),
     JSON.stringify({
       schemaVersion: 2,
       language: "zh",
-      lastSlotKey: "claudeCli:claude-sonnet-5",
+      lastSlotKey: slotKey,
       slots: {
-        "claudeCli:claude-sonnet-5": {
+        [slotKey]: {
           promptVersion: PROMPT_VERSION,
           createdAt: 1,
           result: {
@@ -100,6 +109,38 @@ it("send:resume 成功,消息追加并落盘;重开服务能读回(续聊)", asy
   });
   const st = (await svc2.getState("m1")) as { messages: unknown[] };
   expect(st.messages).toHaveLength(2);
+});
+
+// 真的错误转换和真的判断:只有命令行本身是假的(第 6 轮复审 #2)
+it("续聊超时(agy 自己的时限到了),问题可能已经付过钱:报错,不让页面重新播种再问一次", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "chat-"));
+  seedAnalysisCache(dir, "m1", {
+    sessionId: "0f8fad5b-d9cb-469f-a165-70867728950e",
+    slotKey: "agy:gemini-4-carbon-high",
+  });
+  const ask = async (stderr: string) => {
+    const run = vi.fn(async () => {
+      throw new CliExitError("agy", 1, stderr);
+    });
+    const got = await createCoachChatService({
+      getSettings: () => ({
+        ...settings(),
+        aiBackend: "agy" as const,
+        aiBackendCommand: "/fake/agy",
+      }),
+      matchesDir: dir,
+      chatRunner: (p) => continueCliChat({ ...p, run }),
+    }).send({ matchId: "m1", question: "问", lang: "zh" });
+    expect(run).toHaveBeenCalledOnce();
+    return got;
+  };
+  const status = (s: string) => `AGY_ERROR: ${JSON.stringify({ status: s })}`;
+  expect(await ask(status("DEADLINE_EXCEEDED"))).toEqual({
+    status: "error",
+    message: translate("zh", "errors.ai.agyTimeout"),
+  });
+  expect(await ask("no such conversation")).toEqual({ status: "need-reseed" });
+  expect(await ask(status("NOT_FOUND"))).toEqual({ status: "need-reseed" });
 });
 
 it("send:resume 失败且无 seed → need-reseed;带 seed → 播种新 session 后重问", async () => {
@@ -515,3 +556,45 @@ it("每场记录(#262):问题不是文字(IPC 不带类型)→ 拒绝,不调后�
     "一",
   ]);
 });
+
+// 第 5 单第 3 轮复审 #4:盘上存的模型名会进命令行
+it.each(["--help", "claude-retired-1"])(
+  "存着的模型名不在列表里(%s):不拿它续聊,用当前设置的模型开新会话,聊天记录还在",
+  async (model) => {
+    const dir = mkdtempSync(join(tmpdir(), "chat-"));
+    mkdirSync(join(dir, "m1"), { recursive: true });
+    const old = [{ role: "user", content: "早先问的", at: 1 }];
+    writeFileSync(
+      join(dir, "m1", "coachChat.zh.json"),
+      JSON.stringify({
+        version: 1,
+        threads: { claudeCli: { sessionId: "sid-a", model, messages: old } },
+      }),
+    );
+    const chatRunner = vi.fn();
+    const asked: Array<{ model: string; prompt: string }> = [];
+    const svc = createCoachChatService({
+      getSettings: settings,
+      matchesDir: dir,
+      chatRunner: chatRunner as never,
+      seedClient: () => ({
+        async *stream(p) {
+          asked.push({ model: p.model, prompt: p.messages[0]!.content });
+          yield { delta: "答", sessionId: "sid-b" };
+        },
+      }),
+    });
+    const q = { matchId: "m1", question: "问", lang: "zh" as const };
+    expect(await svc.send(q)).toEqual({ status: "need-reseed" });
+    const seed = { spec: "x", findingsSummary: "f", richContext: "c" };
+    expect(await svc.send({ ...q, seed })).toMatchObject({ status: "ok" });
+    expect(chatRunner).not.toHaveBeenCalled();
+    expect(asked).toHaveLength(1);
+    expect(asked[0]!.model).toBe("claude-opus-5-5");
+    expect(asked[0]!.prompt).toContain("早先问的");
+    expect(await svc.getState("m1")).toMatchObject({
+      model: "claude-opus-5-5",
+      messages: [{ content: "早先问的" }, {}, {}],
+    });
+  },
+);

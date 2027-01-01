@@ -13,7 +13,8 @@
  * magic, 5.0s` said none of it was possible.
  *
  * Wording only: the mask every predicate reads (`limitedImmunitySchoolMask`)
- * is unchanged, and so is KILL ATTEMPTS.
+ * is unchanged. KILL ATTEMPTS keeps that mask too, less the magic that landed
+ * through the aura after its first second (`cloakLandedMagic.ts`).
  */
 import type { ICombatUnit } from "@gladlog/parser-compat";
 

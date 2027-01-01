@@ -213,6 +213,49 @@ const everyKindPack: DeepDivePack = {
 
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 
+describe("「没按」只在日志能证实时说(用户 2026-12-31 裁决)", () => {
+  const label = (castFailed: object[] | null, lang: "zh" | "en" = "zh") =>
+    buildDeepDivePack(
+      mkCombat(),
+      finding,
+      0,
+      candidates,
+      "Owner-Area52",
+      undefined,
+      lang,
+      castFailed && ({ available: true, castFailed } as never),
+    )!.items.find((i) => i.kind === "immunity-available")!.label;
+  const refused = (unitGuid: string, spellId: number, tSeconds: number) => ({
+    unitGuid,
+    spellId,
+    spellName: "x",
+    tSeconds,
+    reason: "Not yet recovered",
+  });
+
+  it("死者就是录制者、死前没有这个技能的被拒行 → 未按", () => {
+    expect(label([refused("w", 100, 99)])).toBe("Divine Shield 可用未按(Warr)");
+    expect(label([refused("w", 642, 60)])).toBe("Divine Shield 可用未按(Warr)");
+    expect(label([refused("w", 100, 99)], "en")).toBe(
+      "Divine Shield ready, not pressed (Warr)",
+    );
+  });
+
+  it("死前按过被拒、日志是别人录的、没有流 → 只说未见成功施放", () => {
+    for (const rows of [
+      [refused("w", 642, 97)],
+      [refused("o", 642, 97)],
+      [],
+      null,
+    ]) {
+      expect(label(rows)).toBe("Divine Shield 可用，未见成功施放(Warr)");
+      expect(label(rows, "en")).toBe(
+        "Divine Shield ready, no successful cast logged (Warr)",
+      );
+    }
+  });
+});
+
 describe("deepDive 中文输出钉死(界面语言改造前)", () => {
   it("生存包:每类条目的 label(中文)", () => {
     const p = buildDeepDivePack(
@@ -236,7 +279,7 @@ describe("deepDive 中文输出钉死(界面语言改造前)", () => {
         "position | 走位:Avenging Wrath空放",
         "position | 走位:大招空放",
         "hp | Warr HP 42%",
-        "immunity-available | Divine Shield 可用未按(Warr)",
+        "immunity-available | Divine Shield 可用，未见成功施放(Warr)",
         "external-available | Blessing of Sacrifice 可用未给(Owner→Warr)",
       ]
     `);
@@ -258,7 +301,7 @@ describe("deepDive 中文输出钉死(界面语言改造前)", () => {
         "走位:脱节",
         "走位:Avenging Wrath空放",
         "走位:大招空放",
-        "Divine Shield 可用未按(Warr)",
+        "Divine Shield 可用，未见成功施放(Warr)",
         "Blessing of Sacrifice 可用未给(Owner→Warr)",
       ]
     `);
@@ -304,7 +347,7 @@ describe("deepDive 中文输出钉死(界面语言改造前)", () => {
       `"SELECTED WINDOW 0: 用户选段 1:10–1:45 — 该窗口由用户手动选取。窗口内证据:受控×1、敌方进攻 CD×1、防御施放×1、HP 轨迹×3、驱散×1、走位×4、免疫可用×1、外置可用×1。"`,
     );
     expect(sha(windowPrompt)).toMatchInlineSnapshot(
-      `"641473e9870426077ab94746a6dab3986cc3f0f95cf14738a627a1a427445715"`,
+      `"53dd6fd5341c8facd1c76fc8a74190d3d0669c856ff92a48c0f05497f79c0d50"`,
     );
     const everyKindPrompt = buildDeepDivePrompt(
       [everyKindPack],
@@ -314,7 +357,7 @@ describe("deepDive 中文输出钉死(界面语言改造前)", () => {
       "window",
     );
     expect(sha(everyKindPrompt)).toMatchInlineSnapshot(
-      `"546d923ef200ae899dbe074d447a7e79dcf22c2b1642be7a6446fd1c0764a96e"`,
+      `"96e4df24c8cc467529d6c799338d0ca4e0b60f2d9b5dbff820b79cac431e50b6"`,
     );
     const deepenPrompt = buildDeepDivePrompt(
       [p],
@@ -323,7 +366,7 @@ describe("deepDive 中文输出钉死(界面语言改造前)", () => {
       "Owner-Area52",
     );
     expect(sha(deepenPrompt)).toMatchInlineSnapshot(
-      `"2aca7b47084866102b720b351b702d68da3d242b245c20ef90a0929b056cf928"`,
+      `"58e63286f24532f3179509653b2d09d5fe0974635451bf1764e0eda09310cbee"`,
     );
   });
 });
@@ -366,7 +409,7 @@ describe("deepDive 跟随界面语言(en)", () => {
           "position | Positioning: Avenging Wrath out of range",
           "position | Positioning: cooldown out of range",
           "hp | Warr HP 42%",
-          "immunity-available | Divine Shield ready, not pressed (Warr)",
+          "immunity-available | Divine Shield ready, no successful cast logged (Warr)",
           "external-available | Blessing of Sacrifice ready, not given (Owner→Warr)",
         ]
       `);

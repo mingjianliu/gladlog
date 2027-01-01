@@ -103,6 +103,17 @@
 // Advice repair 03 (C16, 2026-12-28): the perspective note under the legend
 // (`(You are the … in this match …)`) now gives the owner's label and says
 // which lines carry [YOU] — changed in place in the same two goldens.
+//
+// Refused-press visibility (2026-12-30): the fixture has no raw stream, so
+// whether the owner's refused presses can be read is unknown, and the log
+// owner's roster line says so — ` refused_presses="unknown"` added in place to
+// the goldens that carry the line, nothing regenerated. The one-line legend
+// that explains the attribute (`REFUSED_PRESSES_LEGEND`) went in above that
+// line the same way.
+//
+// User ruling 2026-12-31 ("not pressed" → "no successful cast logged"): in
+// the same two goldens `Absent = not pressed.` reworded in place and
+// `KIT_UNUSED_LEGEND` added above the refused-presses legend — nothing else.
 import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

@@ -1153,3 +1153,57 @@ describe("Reversion periodic healing critical evidence", () => {
       .toEqual([true, true, undefined, undefined, undefined]);
   });
 });
+
+describe("the recorder's evidence passes through; an old document has none", () => {
+  const { matches, shuffles } = parseLines([
+    "ARENA_MATCH_START,1825,41,3v3,1",
+    CI("Player-2-B", 1, 71, 2380),
+    CI("Player-1-A", 0, 257, 2400),
+    DMG("Player-1-A", "Alice-X", "Player-2-B", "Bob-Y"),
+    "ARENA_MATCH_END,0,30,1500,1501",
+    "ARENA_MATCH_START,1504,40,Rated Solo Shuffle,0",
+    CI("Player-2-B", 1, 71, 2380),
+    CI("Player-1-A", 0, 257, 2400),
+    "ARENA_MATCH_START,1504,40,Rated Solo Shuffle,0",
+    CI("Player-2-B", 1, 71, 2380),
+    CI("Player-1-A", 0, 257, 2400),
+    DMG("Player-1-A", "Alice-X", "Player-2-B", "Bob-Y"),
+    "ARENA_MATCH_END,0,155,1729,1730",
+  ]);
+  /** the document as it was stored before the parser kept the two fields */
+  const old = <T,>(doc: T): T =>
+    JSON.parse(
+      JSON.stringify(doc, (k, v) =>
+        k === "recorderSource" || k === "recorderConflict" ? undefined : v,
+      ),
+    ) as T;
+
+  it("a new document: both fields as the parser wrote them", () => {
+    const m = toLegacyMatch(matches[0]!);
+    expect([m.playerId, m.recorderSource]).toEqual(["Player-1-A", "flag"]);
+    expect("recorderConflict" in m).toBe(false);
+    // the second round names the recorder; `playerId` is still the first
+    // round's first name listed
+    expect(
+      toLegacyShuffle(shuffles[0]!).rounds.map((r) => [
+        r.playerId,
+        r.recorderSource,
+        r.recorderConflict,
+      ]),
+    ).toEqual([
+      ["Player-2-B", "fallback", true],
+      ["Player-2-B", "fallback", true],
+    ]);
+  });
+
+  it("an old document: not recorded — no key, no guess, everything else the same", () => {
+    const m = toLegacyMatch(old(matches[0]!));
+    const s = toLegacyShuffle(old(shuffles[0]!));
+    for (const c of [m, ...s.rounds]) {
+      expect("recorderSource" in c).toBe(false);
+      expect("recorderConflict" in c).toBe(false);
+    }
+    expect(m).toEqual(old(toLegacyMatch(matches[0]!)));
+    expect(s).toEqual(old(toLegacyShuffle(shuffles[0]!)));
+  });
+});

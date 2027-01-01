@@ -10,6 +10,7 @@ export {
   decodeArenaStart,
   decodeAura,
   decodeBaseUnits,
+  decodeCastCosts,
   decodeDamage,
   decodeExtraSpell,
   decodeHeal,
@@ -42,6 +43,7 @@ export type {
   GladUnit,
   MatchResult,
   Reaction,
+  RecorderSource,
   UnitKind,
 } from "./l3/model";
 export { isRealmFormOf, type SettledUnit } from "./l3/roster";

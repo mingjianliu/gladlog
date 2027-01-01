@@ -8,6 +8,7 @@ import { MatchReport } from "../src/renderer/src/report/components/MatchReport";
 import {
   DEATH_RECAP_WINDOW_S,
   DeathRecap,
+  deathRecapsOfLegacy,
   deriveDeathRecaps,
 } from "../src/renderer/src/report/derive/deathRecap";
 import { toLegacySafe } from "../src/renderer/src/report/derive/legacySource";
@@ -1337,6 +1338,39 @@ describe("#10 T5: 恐慌性使用 + 更省替代", () => {
       );
       expect(block).toBeTruthy();
       expect(block!.cheaperAlternatives).toContain("Divine Protection");
+    });
+
+    // user ruling 2026-12-31: "not pressed" only where the log can show it
+    it("死者的被拒按键看得到、死前窗口里没有这个技能的 → 证实没按;按过被拒或看不到 → 不说", () => {
+      const src = buildSource();
+      const victim = "hunter1";
+      const proven = (
+        rows: [unitGuid: string, spellId: number, tSeconds: number][] | null,
+      ) =>
+        deathRecapsOfLegacy(
+          toLegacySafe(src),
+          "zh",
+          rows === null
+            ? undefined
+            : {
+                available: true,
+                manaSamples: [],
+                castFailed: rows.map(([unitGuid, spellId, tSeconds]) => ({
+                  unitGuid,
+                  spellId,
+                  spellName: "x",
+                  tSeconds,
+                  reason: "Out of range",
+                })),
+              },
+        )[0]!.availableImmunities.find((i) => i.spellId === "642")!
+          .provenNotPressed;
+      expect(proven([[victim, 1, 5]])).toBe(true);
+      expect(proven([[victim, 642, DEATH_T / 1000 - 60]])).toBe(true);
+      expect(proven([[victim, 642, DEATH_T / 1000 - 5]])).toBeUndefined();
+      expect(proven([["enemy1", 1, 5]])).toBeUndefined();
+      expect(proven([])).toBeUndefined();
+      expect(proven(null)).toBeUndefined();
     });
 
     it("DeathRecapCard: absorb 行渲染实测吸收量,不再套用「转移/反弹」机制文案", () => {

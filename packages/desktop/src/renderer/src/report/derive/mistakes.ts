@@ -3,7 +3,7 @@ import {
   annotateMissedPurgesWithKillWindows,
   type CandidateEvent,
   CARD_TYPES,
-  dropsUnknown,
+  fmtTime,
   getEnglishSpellName,
   isTimedCandidate,
   killWindowsTold,
@@ -19,7 +19,7 @@ import {
 import {
   CD_HOARD_RESPONSE_S,
   parseSyncReadyCdEntry,
-  syncReadyCdEntry,
+  refusedInLockPresses,
 } from "@gladlog/analysis/src/analysis/candidates/cooldownTiming";
 import type { FactParts } from "@gladlog/analysis/src/analysis/phraseParts";
 import { CombatUnitReaction } from "@gladlog/parser-compat";
@@ -30,7 +30,7 @@ import {
   translate,
 } from "../../../../shared/i18n";
 import { analysedEndSeconds } from "./analysedSpan";
-import { resolveOwner } from "./analysisInput";
+import { resolveRecorder } from "./analysisInput";
 import { dispelSummaryOf } from "./dispelSummary";
 import { idMemo } from "./idMemo";
 import { kickKindLabel } from "./kickText";
@@ -39,6 +39,7 @@ import { factText } from "./phraseText";
 import { getRawStreamsSync } from "./rawStreamsCache";
 import { reportCandidates } from "./reportCandidates";
 import { sourceMemo, sourceMemoWith } from "./sourceMemo";
+import { shortUnitName } from "./teamSide";
 import { type TimeRange, tInRange } from "./timeRange";
 import type { ReportSource } from "./types";
 
@@ -303,7 +304,11 @@ export const IGNORED_CANDIDATE_TYPES: ReadonlySet<string> = new Set(
 
 export interface Mistake {
   tS: number;
+  /** who the row is headed with — the first of `mistakeActors` */
   unitName: string;
+  /** every unit the row is headed with, when that is more than one
+   * (read through `mistakeActors`) */
+  actors?: string[];
   type: string;
   label: string;
   severity: MistakeSeverity;
@@ -317,8 +322,9 @@ export interface Mistake {
    * 全部来自 mistakes.ts 对每个友方各跑一遍候选提取;position-mistake 更是被
    * 放大 8.2×。收敛到 owner 视角后每回合 9.9 条。
    *
-   * 归属判定走共享谓词 `resolveOwner`(docs/predicate-index.md 已登记),
-   * 不另起一套「谁是本场主角」的判断。
+   * 归属判定走共享谓词 `resolveRecorder`(docs/predicate-index.md 已登记),
+   * 不另起一套「谁是本场主角」的判断。哪一行算谁的由 `mistakeAttribution`
+   * 一处定;卡片计数、「你本人未检出失误」、KPI、导出都读它的结果。
    */
   isOwner: boolean;
   /**
@@ -360,6 +366,13 @@ export type MistakeText =
       /** the facts that are phrases, structured (`CandidateEvent.factParts`,
        * GH #229) — absent on a round cached before they existed */
       parts?: FactParts;
+      /** `CandidateEvent.provenNotPressed` — absent (a teammate, someone
+       * else's log, a cached round): only "no successful cast" is said */
+      provenNotPressed?: true;
+      /** the friendly this row was derived for, when that is not the page
+       * owner: the sentence names them where it would say "you". Absent = the
+       * page owner's row (or one cached before the field existed) */
+      derivedFor?: string;
     }
   | {
       kind: "kick";
@@ -427,6 +440,136 @@ function mistakeLabel(
   return translate(lang, rule.labelKey);
 }
 
+/** Whose mistake a row is: the units it is headed with (at least one, the
+ * first is `Mistake.unitName`) and whether it goes in the recorder's own part
+ * of the card. */
+export interface MistakeAttribution {
+  actors: [string, ...string[]];
+  isOwner: boolean;
+  /** the recorder's own row already says it: the page leaves this one out */
+  duplicate?: true;
+}
+
+/** A friendly as the attribution tells them apart: by GUID. Two players of
+ * one team can carry the same stored name. */
+type Friend = { id: string; name: string };
+
+/** Who a candidate's id names — the player it was made for (`type:GUID:…`),
+ * or the caster of a questionable external. */
+const idHolder = (
+  c: Pick<CandidateEvent, "id">,
+  friends: readonly Friend[],
+): Friend | undefined => {
+  const guid = c.id.split(":")[1];
+  return friends.find((f) => f.id === guid);
+};
+
+/** One enemy cast, as the two kick-priority rows name it: when it started,
+ * who cast it, what it was. */
+const castKey = (c: CandidateEvent): string =>
+  `${c.t}|${c.unitNames[0] ?? ""}|${c.spellId ?? c.spell ?? ""}`;
+
+/**
+ * The one place that decides it, for every source of rows (user rulings
+ * 2026-12-31, nos. 19 and 20). A candidate's `unitNames` is the unit the
+ * EVENT is about, which for five types is not who should have acted:
+ *  - a kick not pressed, a dispel (made or left): the player the row was
+ *    derived for. They named the enemy healer or the dispelled unit, so the
+ *    recorder's own rows sat folded away with the teammates', and a
+ *    teammate's dispel off the recorder read as the recorder's;
+ *  - "a teammate could have kicked": the teammates who could. Never the
+ *    recorder's row: it exists because its player could not kick. When the
+ *    only one who could is the recorder and their own part has the "not
+ *    kicked" row of that cast, it is that row said twice (`duplicate`);
+ *  - a lock nobody bursted into keeps the locked healer, and is the
+ *    recorder's only when one of the ready cooldowns is theirs.
+ */
+export function mistakeAttribution(
+  row:
+    | {
+        source: "candidate";
+        id: string;
+        type: CandidateEvent["type"];
+        unitNames: readonly string[];
+        facts: Readonly<Record<string, string | undefined>>;
+        parts?: FactParts;
+        /** the friendly the row was derived for */
+        derivedFor: Friend;
+        /** the recorder has a kick-priority-missed row of the same cast */
+        ownerMissedSameCast?: boolean;
+      }
+    | { source: "kick"; kicker: Friend }
+    | { source: "dispel"; enemy: string },
+  /** our side, the recorder among them */
+  friends: readonly Friend[],
+  /** `resolveRecorder`'s GUID; undefined = the log does not say who recorded
+   * it, and no row is theirs */
+  recorderId: string | undefined,
+): MistakeAttribution {
+  const of = (who: Friend): MistakeAttribution => ({
+    actors: [who.name],
+    isOwner: recorderId !== undefined && who.id === recorderId,
+  });
+  if (row.source === "kick") return of(row.kicker);
+  // 漏剥离是整队责任、不归属某个友方 —— 归到 owner 侧,否则它会掉进
+  // 「队友」折叠区里消失(行首是敌人名,不是任何友方)。
+  if (row.source === "dispel")
+    return { actors: [row.enemy], isOwner: recorderId !== undefined };
+  const subject = row.unitNames[0] ?? row.derivedFor.name;
+  /** a name a fact gives for somebody other than the row's own player */
+  const isRecorder = (name: string | null | undefined): boolean => {
+    const named = friends.filter(
+      (f) => f.name === name && f.id !== row.derivedFor.id,
+    );
+    return named.length === 1 && named[0]!.id === recorderId;
+  };
+  switch (row.type) {
+    case "kick-priority-missed":
+    case "backlash-dispel":
+    case "backlash-dispel-window":
+      return of(row.derivedFor);
+    case "kick-priority-team": {
+      const part = row.parts?.teammates;
+      const [first, ...rest] =
+        part?.kind === "teammates" ? part.params.items.map((i) => i.name) : [];
+      return {
+        actors: [first ?? subject, ...rest],
+        isOwner: false,
+        ...(row.ownerMissedSameCast && isRecorder(first) && !rest.length
+          ? { duplicate: true as const }
+          : {}),
+      };
+    }
+    case "missed-sync-window":
+      return {
+        actors: [subject],
+        isOwner: (row.facts.readyCds ?? "").split("、").some((entry) => {
+          const e = parseSyncReadyCdEntry(entry);
+          return e.yours ? of(row.derivedFor).isOwner : isRecorder(e.holder);
+        }),
+      };
+    default: {
+      const holder = idHolder(row, friends);
+      return {
+        actors: [subject],
+        isOwner: holder !== undefined && of(holder).isOwner,
+      };
+    }
+  }
+}
+
+/** The names a row is headed with, in order. */
+export const mistakeActors = (
+  mk: Pick<Mistake, "unitName" | "actors">,
+): readonly string[] => mk.actors ?? [mk.unitName];
+
+/** An attribution as the row's fields. */
+const attributed = ({ actors, isOwner }: MistakeAttribution) => ({
+  unitName: actors[0],
+  ...(actors.length > 1 ? { actors } : {}),
+  isOwner,
+});
+
 /** A row's detail sentence in `lang`. */
 function mistakeDetail(
   type: string,
@@ -436,7 +579,13 @@ function mistakeDetail(
   switch (text.kind) {
     case "candidate":
       return candidateDetail(
-        { type, facts: text.facts, parts: text.parts },
+        {
+          type,
+          facts: text.facts,
+          parts: text.parts,
+          provenNotPressed: text.provenNotPressed,
+          derivedFor: text.derivedFor,
+        },
         lang,
       );
     case "kick":
@@ -476,10 +625,15 @@ const healCastsNote = (
  * own `parseSyncReadyCdEntry` and the holder said in the card's language. The
  * spell and the unit name stay as the row has them, like every other name on
  * these cards; an entry that states no holder is the bare name.
+ *
+ * `(yours)` is the player the row was derived for. On a teammate's row
+ * (`derivedFor`) that is not the reader: the entry names the teammate, and the
+ * row's holders are all said by the page's short name.
  */
 export function syncReadyCdsText(
   readyCds: string | undefined,
   lang: Language = "zh",
+  derivedFor?: string,
 ): string {
   if (!readyCds) return "";
   return (
@@ -488,43 +642,21 @@ export function syncReadyCdsText(
       .split("、")
       .map((entry) => {
         const e = parseSyncReadyCdEntry(entry);
-        if (e.yours)
+        if (e.yours && derivedFor === undefined)
           return translate(lang, "report.mistakes.syncYours", {
             spell: e.spell,
           });
-        return e.holder
+        const holder = e.yours ? derivedFor : e.holder;
+        return holder
           ? translate(lang, "report.mistakes.syncHolder", {
               spell: e.spell,
-              holder: e.holder,
+              holder:
+                derivedFor === undefined ? holder : shortUnitName(holder),
             })
           : e.spell;
       })
       .join(translate(lang, "report.mistakes.listSep"))
   );
-}
-
-/** missed-sync-window's `readyCds` as the recorder reads it. A row is of the
- * healer in the lock and comes from the menu of whichever friend had it first,
- * so its "yours" is that friend. With the buttons nothing is said of left out
- * (`dropsUnknown`) that is another friend than with them, and the holders are
- * said by name; otherwise the row is printed as it is. */
-function syncHoldersAs(
-  c: CandidateEvent,
-  menuOf: string,
-  recorder: string | undefined,
-): { readyCds?: string } {
-  const said = (c.facts as Record<string, string | undefined>).readyCds;
-  if (c.type !== "missed-sync-window" || !said || !dropsUnknown()) return {};
-  return {
-    readyCds: said
-      .split("、")
-      .map((entry) => {
-        const e = parseSyncReadyCdEntry(entry);
-        const holder = e.yours ? menuOf : (e.holder ?? undefined);
-        return syncReadyCdEntry(e.spell, holder, holder === recorder);
-      })
-      .join("、"),
-  };
 }
 
 /**
@@ -540,10 +672,14 @@ export function candidateDetail(
     type: CandidateEvent["type"];
     facts: Readonly<Record<string, string | undefined>>;
     parts?: FactParts;
+    provenNotPressed?: true;
+    derivedFor?: string;
   },
   lang: Language = "zh",
 ): string {
-  if (!c.parts) return candidateSentence(c.type, c.facts, lang);
+  const proven = c.provenNotPressed === true;
+  if (!c.parts)
+    return candidateSentence(c.type, c.facts, lang, proven, c.derivedFor);
   // the phrase facts in `lang`; every other fact as it is
   const worded = Object.keys(c.parts).map(
     (k) => [k, factText(c.facts, c.parts, k, lang)] as const,
@@ -552,6 +688,8 @@ export function candidateDetail(
     c.type,
     { ...c.facts, ...Object.fromEntries(worded) },
     lang,
+    proven,
+    c.derivedFor,
   );
   if (lang !== "zh") return sentence;
   // A zh phrase that closes on its own note — `Mindgames(未见按键)`,
@@ -581,9 +719,18 @@ function candidateSentence(
   type: CandidateEvent["type"],
   f: Readonly<Record<string, string | undefined>>,
   lang: Language,
+  provenNotPressed: boolean,
+  derivedFor: string | undefined,
 ): string {
   const t = (key: MessageKey, params?: Record<string, string | number>) =>
     translate(lang, key, params);
+  // "you" on this page is the recorder: a teammate's row says their name
+  const mate =
+    derivedFor === undefined ? undefined : shortUnitName(derivedFor);
+  const who =
+    mate === undefined
+      ? t("report.mistakes.whoYou")
+      : t("report.mistakes.whoMate", { name: mate });
   switch (type) {
     case "burst-into-mitigation":
       return t("report.mistakes.burstIntoMitigation", {
@@ -598,7 +745,14 @@ function candidateSentence(
         betterTarget: f.betterTarget ?? "",
       });
     case "cd-waste":
-      return t("report.mistakes.cdWaste", { spell: f.spell ?? "" });
+      return t(
+        provenNotPressed
+          ? "report.mistakes.cdWaste"
+          : f.attempted
+            ? "report.mistakes.cdWasteRefused"
+            : "report.mistakes.cdWasteUnseen",
+        { spell: f.spell ?? "" },
+      );
     case "crisis-no-response": {
       // spec §1c: Solo Shuffle's reference counts ANY friendly death within
       // 15 s; everything else counts the owner's own death within 10 s —
@@ -663,19 +817,50 @@ function candidateSentence(
         died: f.diedInWindow === "yes" ? t("report.mistakes.diedInWindow") : "",
       });
     case "missed-sync-window":
-      return t("report.mistakes.missedSyncWindow", {
-        healer: f.healer ?? "",
-        cc: f.cc ?? "",
-        durationS: f.durationS ?? "?",
-        readyCds: syncReadyCdsText(f.readyCds, lang),
-      });
+      return (
+        t(
+          provenNotPressed
+            ? "report.mistakes.missedSyncWindow"
+            : "report.mistakes.missedSyncWindowUnseen",
+          {
+            healer: f.healer ?? "",
+            cc: f.cc ?? "",
+            durationS: f.durationS ?? "?",
+            readyCds: syncReadyCdsText(f.readyCds, lang, derivedFor),
+          },
+        ) +
+        (f.refusedInLock
+          ? t("report.mistakes.syncRefused", {
+              // a press in a later lock of `alsoHeldAt` is not one in the
+              // lock this card is about
+              presses: refusedInLockPresses(f.refusedInLock)
+                .map(({ lockS, presses }) => {
+                  const list = presses.join(t("report.mistakes.listSep"));
+                  return String(lockS) === f.t
+                    ? list
+                    : t("report.mistakes.syncRefusedLater", {
+                        at: fmtTime(lockS),
+                        presses: list,
+                      });
+                })
+                .join(t("report.mistakes.clauseSep")),
+            })
+          : "")
+      );
     case "cd-hoarded": {
       const parts = [
         t("report.mistakes.cdHoarded", {
           crisisUnit: f.crisisUnit ?? "",
           t: f.t ?? "?",
           hpPct: f.crisisHpPct ?? "?",
-          own: f.own === "yes" ? t("report.mistakes.ownSelf") : "",
+          own:
+            f.own !== "yes"
+              ? ""
+              : t(
+                  mate === undefined
+                    ? "report.mistakes.ownSelf"
+                    : "report.mistakes.ownSelfMate",
+                ),
           readyCds: f.readyCds ?? "",
           seconds: f.windowS ?? CD_HOARD_RESPONSE_S,
         }),
@@ -751,7 +936,10 @@ function candidateSentence(
         target: f.target ?? "",
         healK: f.healK ?? "?",
         healCasts: healCastsNote(f, lang),
-        kick: f.kick ?? "",
+        kick:
+          mate === undefined
+            ? t("report.mistakes.kickYours", { kick: f.kick ?? "" })
+            : t("report.mistakes.kickMates", { name: mate, kick: f.kick ?? "" }),
         // A melee kick is let through on "could run into range during the
         // cast", not on standing in range (triage kick-priority F-P3); a
         // pet's kick (Spell Lock) has the pet's distance (T26 codex B10 #4).
@@ -781,6 +969,7 @@ function candidateSentence(
         target: f.target ?? "",
         healK: f.healK ?? "?",
         healCasts: healCastsNote(f, lang),
+        who,
         ownerWhy: f.ownerWhy ?? "",
         teammates: f.teammates ?? "",
       });
@@ -791,6 +980,7 @@ function candidateSentence(
             target: f.target ?? "",
             targetHpPct: f.targetHpPct ?? "?",
             debuff: f.debuff ?? "",
+            who,
             immuneBuff: f.immuneBuff ?? "",
           })
         : t("report.mistakes.backlashWindowWorth", {
@@ -847,35 +1037,67 @@ export function deriveMistakesUncached(
     );
     if (friends.length === 0 || enemies.length === 0) return [];
     // 共享谓词(docs/predicate-index.md 已登记),不另起一套主角判断。
-    const ownerName = resolveOwner(legacy)?.name;
+    // By GUID from here on; undefined when the log does not say.
+    const recorderId = resolveRecorder(legacy)?.id;
     const out: Mistake[] = [];
     const seen = new Set<string>();
 
-    // candidate source: run once per friendly as the owner; dedup by candidate id
+    // candidate source: run once per friendly as the owner; dedup by candidate
+    // id. A missed-sync-window row has one id whoever it was derived for, and
+    // only the page owner's version says "yours" of the owner's cooldowns and
+    // carries their refused presses, so that version stands in for the others.
+    // Every other row was derived with a teammate as "you" (`derivedFor`).
+    const owner = friends.find((p) => p.id === recorderId);
+    const ownerRows = new Map(
+      owner
+        ? reportCandidates(source, owner.id, rawStreams).map((c) => [c.id, c])
+        : [],
+    );
+    const ownerMissedCasts = new Set(
+      [...ownerRows.values()]
+        .filter((c) => c.type === "kick-priority-missed")
+        .map(castKey),
+    );
     for (const p of friends) {
-      for (const c of reportCandidates(source, p.id, rawStreams)) {
+      for (const row of reportCandidates(source, p.id, rawStreams)) {
+        const c = ownerRows.get(row.id) ?? row;
         const rule = RULE_BY_TYPE.get(c.type);
         if (!rule || rule.source !== "candidate") continue;
         if (seen.has(c.id)) continue;
         seen.add(c.id);
+        const whose = mistakeAttribution(
+          {
+            source: "candidate",
+            id: c.id,
+            type: c.type,
+            unitNames: c.unitNames,
+            facts: c.facts,
+            parts: c.factParts,
+            derivedFor: owner && ownerRows.has(row.id) ? owner : p,
+            ownerMissedSameCast: ownerMissedCasts.has(castKey(c)),
+          },
+          friends,
+          recorderId,
+        );
+        if (whose.duplicate) continue;
         const text: MistakeText = {
           kind: "candidate",
           facts: {
             ...(c.facts as Record<string, string | undefined>),
-            ...syncHoldersAs(c, p.name, ownerName),
             ...saveAllocationFacts(c),
           },
           ...(c.factParts ? { parts: c.factParts } : {}),
+          ...(c.provenNotPressed ? { provenNotPressed: true as const } : {}),
+          ...(ownerRows.has(row.id) ? {} : { derivedFor: p.name }),
         };
         out.push({
           tS: c.t,
-          unitName: c.unitNames[0] ?? p.name,
+          ...attributed(whose),
           type: c.type,
           label: mistakeLabel(rule, text, lang),
           severity: rule.severity,
           detail: mistakeDetail(c.type, text, lang),
           seekNames: c.unitNames.slice(0, 1),
-          isOwner: (c.unitNames[0] ?? p.name) === ownerName,
           timed: isTimedCandidate(c),
           text,
         });
@@ -906,13 +1128,14 @@ export function deriveMistakesUncached(
         };
         out.push({
           tS: k.atSeconds,
-          unitName: p.name,
+          ...attributed(
+            mistakeAttribution({ source: "kick", kicker: p }, friends, recorderId),
+          ),
           type: rule.type,
           label: mistakeLabel(rule, text, lang),
           severity: rule.severity,
           detail: mistakeDetail(rule.type, text, lang),
           seekNames: [p.name],
-          isOwner: p.name === ownerName,
           timed: true, // an interrupt happens at a specific instant, not over the whole round
           text,
         });
@@ -951,16 +1174,19 @@ export function deriveMistakesUncached(
       };
       out.push({
         tS: w.timeSeconds,
-        unitName: w.enemyName,
+        ...attributed(
+          mistakeAttribution(
+            { source: "dispel", enemy: w.enemyName },
+            friends,
+            recorderId,
+          ),
+        ),
         type: rule.type,
         label: mistakeLabel(rule, text, lang),
         severity: rule.severity,
         detail: mistakeDetail(rule.type, text, lang),
         text,
         seekNames: [w.enemyName],
-        // 漏剥离是整队责任、不归属某个友方 —— 归到 owner 侧,否则它会掉进
-        // 「队友」折叠区里消失(unitName 是敌人名,不是任何友方)。
-        isOwner: true,
         ...charge,
         timed: true, // a missed purge happens at a specific instant, not over the whole round
       });
@@ -1111,6 +1337,24 @@ export function splitMistakesByOwner(mistakes: readonly Mistake[]): {
   return {
     own: mistakes.filter((m) => m.isOwner),
     teammates: mistakes.filter((m) => !m.isOwner),
+  };
+}
+
+/**
+ * The moments a surface counts, filters and lists first, and the teammates'
+ * moments it folds away. Without a recorder (`resolveRecorder`) there is no
+ * "own" and no "teammates": one list of the whole side.
+ */
+export function mistakeMomentLists(
+  mistakes: readonly Mistake[],
+  recorderKnown: boolean,
+): { main: MistakeMoment[]; mates: MistakeMoment[] } {
+  if (!recorderKnown)
+    return { main: groupMistakesByMoment(mistakes), mates: [] };
+  const { own, teammates } = splitMistakesByOwner(mistakes);
+  return {
+    main: groupMistakesByMoment(own),
+    mates: groupMistakesByMoment(teammates),
   };
 }
 

@@ -260,6 +260,7 @@ describe("i18n: 战报 derive 层英文模式不出中文", () => {
         "interrupts",
         "dispels",
         "offense",
+        "other",
       ].map((c) => categoryLabel(c, "en")),
       ...["death", "cd-waste", "kick-priority-team", "backlash-dispel"].map(
         (type) =>

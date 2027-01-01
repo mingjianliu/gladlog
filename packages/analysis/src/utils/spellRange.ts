@@ -70,6 +70,18 @@ const SPELLS = (
  * successful casts (`healReachGroundTruth.ts`, 2026-09-23). */
 export const RANGE_HITBOX_SLACK_YD = 2;
 
+/** Caster-centred zones. Darkness uses the historical 8 yd tooltip
+ * (196718, 2026-09-26). Generated reach for 12.1.7.71319 is 0/0/0.
+ * User ruling 2026-12-31: use exactly 8 yd on both sides, without
+ * hitbox slack or Cover of Darkness (+4 yd, 357419 / effect 891975). */
+export const ZONE_EXTERNAL_RADIUS_YD: Readonly<Record<string, number>> = {
+  "196718": 8, // Darkness
+};
+
+export function zoneExternalRadiusYd(spellId: string): number | undefined {
+  return ZONE_EXTERNAL_RADIUS_YD[spellId];
+}
+
 type Caster = Pick<ICombatUnit, "spec" | "info" | "spellCastEvents">;
 
 const held = new WeakMap<object, Map<string, boolean>>();

@@ -243,6 +243,26 @@ describe("category-cooldown and label SpellMods (GH #96 M6)", () => {
     ).toBe(false);
   });
 
+  it("keeps a positive percentage cooldown increase as a negative reduction", () => {
+    const inv = buildTalentInventory({
+      ...base,
+      spellEffectRows: [
+        effect("810003", "13", {
+          EffectAura: "218",
+          EffectMiscValue_0: "11",
+          EffectMiscValue_1: "3002",
+          EffectBasePointsF: "10",
+          EffectSpellClassMask_0: "0",
+        }),
+      ],
+      spellCategoriesRows: [],
+      spellLabelRows: [{ SpellID: "900002", LabelID: "3002" }],
+    });
+    expect(compileCooldownModifiers(inv, base.trackedSpellIds)["900002"]).toEqual([
+      { talentSpellId: "810003", effect: "reduce_cd_pct", value: -10, sourceRowId: "13" },
+    ]);
+  });
+
   it("a label row with an op other than 11 compiles no cooldown modifier", () => {
     const inv = buildTalentInventory({
       ...base,
@@ -337,4 +357,35 @@ it("extends the Misery amount only for its verified row, never Silence", () => {
   expect(compile("999999")["207684"]).toMatchObject([
     { onlySpecIds: ["577", "1480"], value: 30 },
   ]);
+});
+
+it("retains fractional SpellEffect base points with either sign", () => {
+  const inv = buildTalentInventory({
+    talentTrees: [tree(4, 259, ["800001"])],
+    pvpPool: {},
+    spellEffectRows: ["0.5", "-0.5", "11.60000038147"].map((n, i) =>
+      effect("800001", String(i + 1), { EffectBasePointsF: n })),
+    spellClassOptionsRows: [target],
+    spellCategoriesRows: [],
+    trackedSpellIds: new Set(["900001"]),
+  });
+  expect(inv.rows.map((row) => row.basePoints)).toEqual([0.5, -0.5, 11.60000038147]);
+});
+
+it("preserves a charge loss for each category 1627 button", () => {
+  const buttons = ["35395", "407480", "1279187"];
+  const trackedSpellIds = new Set(buttons);
+  const inv = buildTalentInventory({
+    talentTrees: [tree(2, 70, ["406646"])],
+    pvpPool: {},
+    spellEffectRows: [effect("406646", "1073914", {
+      EffectAura: "411", EffectBasePointsF: "-1", EffectMiscValue_0: "1627",
+      EffectSpellClassMask_0: "0",
+    })],
+    spellClassOptionsRows: [],
+    spellCategoriesRows: buttons.map((SpellID) => ({ SpellID, ChargeCategory: "1627" })),
+    trackedSpellIds,
+  });
+  const compiled = compileCooldownModifiers(inv, trackedSpellIds);
+  expect(buttons.map((id) => compiled[id]?.[0]?.value)).toEqual([-1, -1, -1]);
 });

@@ -17,16 +17,18 @@
  *    the deferral rows players put on the other side (rows, signed sum,
  *    negative rows). Kind = the shield.
  */
+import { isHealerSpec } from "@gladlog/analysis/src/utils/cooldowns";
+import { computeHealerMetrics } from "@gladlog/analysis/src/utils/healerMetrics";
 import {
   damageSentAmount,
   DEFERRAL_SHIELD_DAMAGE_IDS,
+  deferredTickIdOfRow,
   isDeferralDamageRow,
-  isDeferredTickId,
 } from "@gladlog/analysis/src/utils/incomingPressure";
 
 import { type IRoundCtx, nameOf } from "./ctx";
 
-export const CHECKS = ["deferredTickSent", "deferralRowsSent"] as const;
+export const CHECKS = ["deferredTickSent", "deferralRowsSent", "deferredHealerOffense"] as const;
 
 export const OUT_OF_TOTAL: ReadonlySet<string> = new Set(
   Object.keys(DEFERRAL_SHIELD_DAMAGE_IDS).map(
@@ -35,6 +37,36 @@ export const OUT_OF_TOTAL: ReadonlySet<string> = new Set(
 );
 
 export function run(ctx: IRoundCtx): void {
+  // T589: removing self ticks must leave the healer's offensive index
+  // unchanged. Recompute only for affected owners, keeping every other row.
+  const h = ctx.owner;
+  if (h && isHealerSpec(h.spec)) {
+    const damageOut = h.damageOut.filter(
+      (d: any) =>
+        d.srcUnitId !== h.id ||
+        d.destUnitId !== h.id ||
+        deferredTickIdOfRow(d) === undefined,
+    );
+    if (damageOut.length !== h.damageOut.length) {
+      ctx.bump("deferredHealerOffense");
+      const actual = computeHealerMetrics(ctx.legacy, h.name).offensiveIndex;
+      const clean = computeHealerMetrics(
+        {
+          ...ctx.legacy,
+          units: { ...ctx.legacy.units, [h.id]: { ...h, damageOut } },
+        },
+        h.name,
+      ).offensiveIndex;
+      if (actual !== clean)
+        ctx.violate(
+          "deferredHealerOffense",
+          "index",
+          ctx.start,
+          h.id,
+          `offensive index ${actual} becomes ${clean} without self ticks`,
+        );
+    }
+  }
   if (!ctx.firstOwnerOfRound) return;
   const sideOf = new Map<string, unknown>(
     ctx.players.map((p: any) => [p.id, p.reaction]),
@@ -48,12 +80,7 @@ export function run(ctx: IRoundCtx): void {
       // a tick that landed carries its id as `spellId`; one a shield ate
       // is an absorb row whose `attackSpellId` is the tick (T283 review 1b
       // #5)
-      const tickId = isDeferredTickId(d.spellId)
-        ? d.spellId
-        : (d.logLine?.event as string) === "SPELL_ABSORBED" &&
-            isDeferredTickId(d.attackSpellId)
-          ? d.attackSpellId
-          : undefined;
+      const tickId = deferredTickIdOfRow(d);
       if (tickId !== undefined) {
         ctx.bump("deferredTickSent");
         if (across)

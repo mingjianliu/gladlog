@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, webFrame } from "electron";
 
+import type { AnalysisStageEvent } from "../shared/analysisStage";
 import type { Language } from "../shared/i18n/index";
 import { OPEN_TRACE_CHANNEL, type OpenTraceIo } from "../shared/openTrace";
 // Consumer-side parsing of the direct doc-bytes path: implementation and notes
@@ -106,7 +107,12 @@ const api: GladlogApi = {
         (buf) => (buf as Uint8Array | null) ?? null,
       ),
     getActionReview: (storageId, roundId, startMs) =>
-      ipcRenderer.invoke("gladlog:matches:getActionReview", storageId, roundId, startMs),
+      ipcRenderer.invoke(
+        "gladlog:matches:getActionReview",
+        storageId,
+        roundId,
+        startMs,
+      ),
     prefetch: (id) => ipcRenderer.invoke("gladlog:matches:prefetch", id),
     page: (opts) => ipcRenderer.invoke("gladlog:matches:page", opts),
     rebuildIndex: () => ipcRenderer.invoke("gladlog:matches:rebuildIndex"),
@@ -151,18 +157,23 @@ const api: GladlogApi = {
       ipcRenderer.invoke("gladlog:compare:getCached", matchId),
     getState: (matchId) =>
       ipcRenderer.invoke("gladlog:compare:getState", matchId),
-    onDelta: sub<{ matchId: string; text: string }>("gladlog:compare:delta"),
+    onDelta: sub<{ matchId: string }>("gladlog:compare:delta"),
     onDone: sub<{ matchId: string; result: unknown; contentLang?: Language }>(
       "gladlog:compare:done",
     ),
-    onError: sub<{ matchId: string; message: string; contentLang?: Language }>(
-      "gladlog:compare:error",
-    ),
+    onError: sub<{
+      matchId: string;
+      code: string;
+      message: string;
+      resetAt?: number;
+      contentLang?: Language;
+    }>("gladlog:compare:error"),
   },
   analysis: {
-    run: (input) => ipcRenderer.invoke("gladlog:analysis:run", input),
-    cancel: (matchId?: string) =>
-      ipcRenderer.invoke("gladlog:analysis:cancel", matchId),
+    run: (input, batch) =>
+      ipcRenderer.invoke("gladlog:analysis:run", input, batch),
+    cancel: (matchId, batch) =>
+      ipcRenderer.invoke("gladlog:analysis:cancel", matchId, batch),
     getState: (matchId) =>
       ipcRenderer.invoke("gladlog:analysis:getState", matchId),
     getCached: (matchId, slotKey) =>
@@ -172,19 +183,25 @@ const api: GladlogApi = {
     aggregate: () => ipcRenderer.invoke("gladlog:analysis:aggregate"),
     listAnalyzed: () => ipcRenderer.invoke("gladlog:analysis:listAnalyzed"),
     notebook: () => ipcRenderer.invoke("gladlog:analysis:notebook"),
-    deepen: (input) => ipcRenderer.invoke("gladlog:analysis:deepen", input),
+    deepen: (input, batch) =>
+      ipcRenderer.invoke("gladlog:analysis:deepen", input, batch),
     analyzeWindow: (input) =>
       ipcRenderer.invoke("gladlog:analysis:analyzeWindow", input),
     setFlag: (matchId, key, flag) =>
       ipcRenderer.invoke("gladlog:analysis:setFlag", matchId, key, flag),
-    onRetry: sub<{ matchId: string }>("gladlog:analysis:retry"),
-    onReviewing: sub<{ matchId: string }>("gladlog:analysis:reviewing"),
+    onStage: sub<AnalysisStageEvent>("gladlog:analysis:stage"),
+    onCancelled: sub<{ matchId: string; unstopped?: true }>(
+      "gladlog:analysis:cancelled",
+    ),
     onDone: sub<{ matchId: string; result: unknown; slotKey?: string }>(
       "gladlog:analysis:done",
     ),
-    onError: sub<{ matchId: string; message: string }>(
-      "gladlog:analysis:error",
-    ),
+    onError: sub<{
+      matchId: string;
+      code: string;
+      message: string;
+      resetAt?: number;
+    }>("gladlog:analysis:error"),
   },
   chat: {
     getState: (matchId) => ipcRenderer.invoke("gladlog:chat:getState", matchId),
@@ -203,7 +220,7 @@ const api: GladlogApi = {
       rules: number;
       distilled: number;
       dropped: number;
-      distillError?: string;
+      distillError?: { message: string; resetAt?: number };
     }>("gladlog:learning:done"),
     onError: sub<{ message: string }>("gladlog:learning:error"),
   },

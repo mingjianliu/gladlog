@@ -3,7 +3,7 @@
  * corpus. Fault injection as in the review: context generation throws on the
  * second round of a real two-match log. Without `strict` buildCorpus warns
  * and keeps 1 entry (what `realLogGates` used to accept); with `strict` the
- * build fails, and `expectedCorpusRoundIds` sees the missing round either
+ * build fails, and `expectedCorpusRounds` sees the missing round either
  * way. Needs `GLADLOG_FIXTURES` (as buildCorpus.test.ts); vi.mock — never
  * list this file in vitest.shared.json.
  */
@@ -13,7 +13,7 @@ import { join } from "path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { buildCorpus } from "../src/corpus/buildCorpus";
-import { expectedCorpusRoundIds } from "./helpers/corpusRounds";
+import { expectedCorpusRounds } from "./helpers/corpusRounds";
 
 const fault = vi.hoisted(() => ({ calls: 0, throwOn: 2 }));
 vi.mock("@gladlog/analysis", async (orig) => {
@@ -38,7 +38,7 @@ d("buildCorpus — a generation error cannot silently drop rounds", () => {
   });
 
   it("the log has two recorder rounds to lose", () => {
-    expect(expectedCorpusRoundIds(log, "recorder")).toHaveLength(2);
+    expect(expectedCorpusRounds(log, "recorder")).toHaveLength(2);
   });
 
   it("strict: an error on round 2 fails the build", async () => {
@@ -61,7 +61,7 @@ d("buildCorpus — a generation error cannot silently drop rounds", () => {
     });
     warn.mockRestore();
     expect(entries.map((e) => e.matchId)).not.toEqual(
-      expectedCorpusRoundIds(log, "recorder"),
+      expectedCorpusRounds(log, "recorder").map((r) => r.id),
     );
   });
 });

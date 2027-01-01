@@ -8953,6 +8953,17 @@ machine; 605 | 1215, contexts 3,519 | 2,955): changed contexts 555 | 595; scan5
 in-total violations on 605 28,377 -> 28,363; one kind rose on each corpus,
 resEnemySameSecondPressMissing / noAura (inventory) 205 -> 221 | 176 -> 194,
 T260's own exemption as in B212; gates identical on both.
+Correction (T433, GH #254 B258 F1; pipeline T681): T269 asked for two legs and
+only one was coded. The coded leg is the cut empower hold's cast row (Dream
+Breath / Fire Breath `back`, above). The other leg was Hover refused "Not yet
+recovered" while the model still held a charge back. It was never coded: T269's
+commits change only `cutHolds` / `rowIsCutHold` in cooldowns.ts, and Hover's
+charge model is untouched in this batch. scan5 t137 hoverRefusedAfterBack
+stays 0 | 6 (1215 7b14969f, a Devastation round). The Hover leg was split off:
+T449 (investigated from DB2, record-only; the Time Stop pause T454 is held),
+then the 0.3.1 fixes d7310cd7c (Time Skip × Blessing of the Bronze) and
+3efb70fe6 (Flow State × Blessing of the Bronze). Hover under Time Stop is
+still open on GH #254.
 
 v678 (pipeline batch B259, Mac eval-only bundle E1: T277 T304; the first bundle
 on the user's 2026-11-26 eval-only check). No prompt line changes: the
@@ -10220,3 +10231,11 @@ v756（2026-12-30）是对局建议这一批。爆发应答从起手的原始毫
 v757 (2026-12-30) adds the existing demon-form explanation to a cast line when its first immune effect is not a control but the same tag also covers a refused control from that cast on the same target. The first such control supplies the timestamp for the one-second window. This can explain the immunity without establishing its cause.
 
 v757（2026-12-30）同一次施法对同一目标产生多条免疫记录时，如果施法行最先记录的效果不属于控制，现会检查这行所代表的第一条控制免疫记录。若该控制发生在恶魔猎手变形开始后不足一秒内，施法行会补上已有的变形说明。时间吻合只能提示一种可能的原因。
+
+v758 (2026-12-31) is the first batch of the next-round fixes. An Evasion line now states what became of the ranged attacks fired into it, read shot by shot from each shot's own rows, when at least two were fired. A Grounding Totem is credited once for each control it took, and a control that an expired press no longer covers is not credited. A kill attempt's Cloak of Shadows coverage counts only magic the Cloak could stop: each hit is paired with its own absorb rows logged before it, and damage that DB2 classes as melee, ranged or exempt from target effects is left out. Every roster line of a player whose refused presses are not in the log carries `refused_presses`, explained once in the legend; the candidate for a kick followed by no cast no longer claims that the player waited. When only a `[CONSEQ]` line states that the round ended, the round-end legend is printed. The pro comparison rounds a number the way its prose does and keeps two significant digits for a non-zero value that would read 0.00.
+
+v758（2026-12-31）是下一轮修复的第一批。闪避行在至少两发远程攻击打进去时，按每一发自己的日志行写明结果。根基图腾每吃掉一次控制记一次；按键已过期、盖不到的控制不记。击杀尝试里暗影斗篷的覆盖率只算斗篷挡得住的魔法：每次命中只配它之前记录的吸收行，官方数据归为近战、远程或不触发目标特效的伤害不计。日志里看不到其被拒按键的玩家，名单行带 `refused_presses`，图例解释一次；被打断后没有施法的候选不再说玩家在等。只有 `[CONSEQ]` 行写到回合结束时，也印回合结束的图例。高手对比的数字与解说同样取整，非零而会显示成 0.00 的值保留两位有效数字。
+
+v759 (2026-12-31) adds a timeline line and legend when a friendly shield lands on a mind-controlled enemy. When the recording cannot show refused presses, the prompt describes which successful casts were logged. Touch of Karma distinguishes damage that cannot be traced to a cast from individual shares below 1k. Darkness uses an eight-yard radius. When even the highest possible mana balance falls short, the resource line and legend use `(no mana)` without guessing a balance. The 0.3.2 corrections and team cleanse replay also change which casts and dispel charges count in a given window.
+
+v759（2026-12-31）己方护盾落在被心灵控制的敌人身上时，时间线会补一行记录和对应图例。录制无法显示被拒按键时，提示只说明日志中能否查到成功施法。业报之触区分无法追溯到施法的伤害与每人不足 1k 的伤害。黑暗按八码半径判定。法力余额上界仍不足以施法时，资源行和图例用 `(no mana)` 表示，不推测具体余额。继承自 0.3.2 的修正和团队驱散充能回放也会改变特定窗口中计入的施法和可用驱散次数。

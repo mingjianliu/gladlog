@@ -95,6 +95,10 @@ export interface CandidateEvent {
   unverified?: { buttons: string[]; facts?: string[] };
   /** A delayed follow-up or another, later lock is reported for this kick. */
   postKickTiming?: boolean;
+  /** The log shows the player pressed none of the row's cooldowns
+   * (`provenNotPressed`). Absent = say only that no successful cast is logged.
+   * Card wording only; never printed in the menu. */
+  provenNotPressed?: true;
   /** Non-accusatory context belonging only to this menu event. */
   decisionEvidence?: DecisionEvidence[];
   /** Multiple distinct applications on this healer-lock chain. */

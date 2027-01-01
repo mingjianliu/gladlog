@@ -7,7 +7,7 @@ import {
 import { OFF_GCD_SPELL_IDS, ON_GCD_SPELL_IDS } from "../data/offGcdGenerated";
 import { getEnglishSpellName } from "../data/spellEffectData";
 import { isButtonPress } from "../utils/castCommitSpans";
-import { isNoPressRow } from "../utils/castPress";
+import { noPressForUnit } from "../utils/castPress";
 import { isStasisReplayCast } from "../utils/combatStates";
 import { rendersOnCaster } from "../utils/cooldowns";
 import { castFailedInWindow, type RawStreams } from "../utils/rawStreams";
@@ -111,6 +111,7 @@ export function externalStretchDecisions(
           c.logLine.lineIndex,
         ),
     );
+    const noPress = noPressForUnit(owner, presses);
     // An external off the global cooldown is not held back by another
     // press's global cooldown: nothing is listed against it.
     const casts =
@@ -125,7 +126,7 @@ export function externalStretchDecisions(
                 Math.round(c.logLine.timestamp) <= w1 &&
                 isButtonPress(c.spellId) &&
                 // a row a press brings with it is no second press
-                !isNoPressRow(c, presses) &&
+                !noPress(c) &&
                 (gcd === "on"
                   ? ON_GCD_SPELL_IDS.has(c.spellId)
                   : !OFF_GCD_SPELL_IDS.has(c.spellId)),

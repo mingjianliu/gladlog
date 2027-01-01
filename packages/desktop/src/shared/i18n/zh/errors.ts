@@ -1,7 +1,49 @@
+import type { MessageParams } from "../index";
+
 // Baseline (zh) dictionary for the `errors.*` namespace: error text the main
 // process hands to the renderer (thrown AI-client errors, recorder status,
 // update state, OBS auto-config hints).
+const detailZh = (p: MessageParams): string => {
+  const parts = [
+    p.exit === undefined ? "" : `退出码 ${p.exit}`,
+    p.version === undefined ? "" : `版本 ${p.version}`,
+  ].filter(Boolean);
+  return parts.length > 0 ? `(${parts.join(",")})` : "";
+};
+
+const CLI_LOGIN: Record<string, string> = {
+  claude: "claude auth login",
+  codex: "codex login",
+};
+
 export const zhErrors = {
+  // What a failed AI call shows (main/aiErrors.ts). Fixed text: only a tool
+  // name, a number or a version goes in, never the backend's own words.
+  "errors.ai.public.notLoggedIn": (p: MessageParams) =>
+    `${p.tool} 没有登录,或登录已过期。请在终端运行 ${CLI_LOGIN[p.tool] ?? p.tool} 登录,再重试。`,
+  "errors.ai.public.keyRejected":
+    "API key 不对或没有权限。请到 设置 → AI 分析 检查 key。",
+  "errors.ai.public.quota":
+    "AI 后端的额度用完了,或请求太频繁。请等额度恢复后重试,也可以换一个模型或后端。",
+  // appended to the line above it
+  "errors.ai.public.quotaBack": "额度预计 {time} 恢复。",
+  "errors.ai.public.cliFailed": (p: MessageParams) =>
+    `${p.tool} 运行出错${detailZh(p)}。请在终端里运行一次 ${p.tool},确认它能正常回答,再重试。`,
+  "errors.ai.public.unsafeArg":
+    "命令行参数里有 Windows 不能安全处理的字符(多半来自用户名或临时目录的路径),所以没有运行。请换用 API 后端。",
+  "errors.ai.public.modelUnavailable":
+    "当前账户用不了选中的模型。请到 设置 → AI 分析 换一个模型。",
+  "errors.ai.public.timeout":
+    "AI 后端太久没有给出完整回答,已停止等待。请重试,也可以换一个更快的模型。",
+  "errors.ai.public.cutOff": "AI 后端中途断开,回答不完整。请重试。",
+  "errors.ai.public.busy": "AI 服务暂时不可用或太忙。请过一会儿重试。",
+  "errors.ai.public.network": "连不上 AI 服务。请检查网络或代理,再重试。",
+  "errors.ai.public.rejected":
+    "AI 服务拒绝了这次请求(状态码 {status})。请重试,也可以换一个模型或后端。",
+  "errors.ai.public.noCorpus":
+    "没有载入高手参照数据,暂时不能对比。请重启应用后再试。",
+  "errors.ai.public.unknown":
+    "这次没有完成,原因不明。请重试;还是不行的话,点「报告问题」生成报告包,里面有完整的错误记录。",
   "errors.ai.nodeNotFound":
     "未检测到 node(.mjs 包装脚本模式需要 Node.js):请安装 Node.js,或清空命令路径改用自动检测的 agy 直调",
   "errors.ai.cliNotFound":

@@ -63,6 +63,7 @@ export const zhReportCards = {
   "report.cohortTable.scoreTitle":
     "评分 {score}(方向修正)· p10 {p10} · p50 {p50} · p90 {p90}",
   "report.cohortTable.measured": "实测 {value}",
+  "report.cohortTable.pending": "该项的参照数据待更新,暂不比较",
 
   // ── kick outcomes (BurstLedgerCard.tsx / KickDashboard.tsx) ──
   "report.kicks.landed": "打断 {spell}",
@@ -157,6 +158,7 @@ export const zhReportCards = {
   "report.deathCard.showAll": "显示全部",
   "report.deathCard.replayHere": "▶ 回放此刻",
   "report.deathCard.unpressed": "死亡时可用而未按:",
+  "report.deathCard.unseen": "死亡时可用，未见成功施放:",
   "report.deathCard.wasInCc": "(当时被控)",
   "report.deathCard.cheaper": " · 更省替代:{list}",
   "report.deathCard.missedExternals": "队友可给未给:",
@@ -206,6 +208,8 @@ export const zhReportCards = {
   "report.mistakesCard.allN": "全部 {n}",
   "report.mistakesCard.source": "确定性规则直出",
   "report.mistakesCard.emptyOwn": "你本人未检出失误。",
+  "report.mistakesCard.recorderUnknown":
+    "这份日志认不出是谁录的，失误按我方队员列出。",
   "report.mistakesCard.emptyOwnWindow": "所选时间窗内你本人未检出失误。",
   "report.mistakesCard.folded": "+{n} 个时刻已折叠 —— 点击展开",
   "report.mistakesCard.mates": "队友 {n} 个时刻 {toggle}",
@@ -220,6 +224,7 @@ export const zhReportCards = {
   "report.verdict.whose": "{name} 的",
   "report.verdict.castSpell": "{caster} {spell}",
   "report.verdict.lblUnpressed": "可用未按",
+  "report.verdict.lblUnseen": "可用未见施放",
   "report.verdict.lblMissed": "可给未给",
   "report.verdict.lblBlocked": "想给给不了",
   "report.verdict.open": "看完整死亡回顾",

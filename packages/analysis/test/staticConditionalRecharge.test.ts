@@ -149,3 +149,15 @@ it("requires a unique purchased entry and a legal rank on each priced loadout", 
   expect(read([grant, tiered, tiered])).toBeUndefined();
   expect(read([grant, { ...tiered, count: 3 }])).toBeUndefined();
 });
+
+it("applies the signed Templar Strikes (406646) charge loss from the shipped table", () => {
+  const spec = CombatUnitSpec.Paladin_Retribution;
+  const templar = unit(spec, [[109374, 115473]]);
+  const crusading = unit(spec, [[109374, 136809]]);
+  const unknown = unit(spec);
+  for (const id of ["35395", "407480", "1279187"]) {
+    expect.soft(unitCooldownOf(templar, id)?.charges, id).toBe(1);
+    expect.soft(unitCooldownOf(crusading, id)?.charges, id).toBe(2);
+    expect.soft(unitCooldownOf(unknown, id)?.charges, id).toBe(2);
+  }
+});

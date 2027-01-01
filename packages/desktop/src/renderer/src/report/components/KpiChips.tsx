@@ -1,11 +1,7 @@
 import { useT } from "../../i18n/LangProvider";
 import type { DispelDash } from "../derive/dispelDash";
 import type { KickDashRow } from "../derive/kickDash";
-import {
-  groupMistakesByMoment,
-  type Mistake,
-  splitMistakesByOwner,
-} from "../derive/mistakes";
+import { type Mistake, mistakeMomentLists } from "../derive/mistakes";
 import type { VulnBand } from "../derive/vulnWindows";
 
 /**
@@ -21,6 +17,7 @@ export function KpiChips({
   bands,
   kickRows,
   dispelDash,
+  recorderKnown = true,
 }: {
   /** Whole-match mistakes (not filtered by window). */
   mistakes: Mistake[];
@@ -29,16 +26,25 @@ export function KpiChips({
   kickRows: KickDashRow[];
   /** Whole-match dispels (deriveDispelDash(source) without a range). */
   dispelDash: DispelDash;
+  /** false: the log does not say who recorded it (`resolveRecorder`) */
+  recorderKnown?: boolean;
 }) {
   const { t } = useT();
   // The same count the mistakes card leads with: your own mistakes, merged
   // into moments (groupMistakesByMoment). Counting every teammate's raw items
   // here read "1 重大 · 3 一般" above a card saying "全部 0 · 你本人未检出失误".
-  const { own, teammates } = splitMistakesByOwner(mistakes);
-  const ownMoments = groupMistakesByMoment(own);
-  const mateMoments = groupMistakesByMoment(teammates).length;
-  const major = ownMoments.filter((m) => m.severity === "major").length;
-  const rest = ownMoments.length - major;
+  // Without a recorder: every moment of our side, and no "teammates".
+  const { main, mates } = mistakeMomentLists(mistakes, recorderKnown);
+  const mateMoments = mates.length;
+  const major = main.filter((m) => m.severity === "major").length;
+  const rest = main.length - major;
+  // That list stands above the card's own three-way filter: one number per
+  // severity, in its labels. (With a recorder the chip keeps its two parts.)
+  const bySeverity = (["major", "average", "minor"] as const)
+    .map((s) => ({ s, n: main.filter((m) => m.severity === s).length }))
+    .filter(({ n }) => n > 0)
+    .map(({ s, n }) => `${n} ${t(`report.mistakeSev.${s}`)}`)
+    .join(" · ");
 
   const bursts = bands.filter((b) => b.kind === "burst");
   const converted = bursts.filter((b) => b.targetDied).length;
@@ -55,13 +61,19 @@ export function KpiChips({
       <span className="rpt-kpi">
         <span className="rpt-kpi-k">{t("report.kpi.findings")}</span>
         <span className="rpt-kpi-v">
-          {major > 0 && (
-            <span className="rpt-kpi-major">
-              {t("report.kpi.majorN", { n: major })}
-            </span>
+          {!recorderKnown && main.length > 0 ? (
+            bySeverity
+          ) : (
+            <>
+              {major > 0 && (
+                <span className="rpt-kpi-major">
+                  {t("report.kpi.majorN", { n: major })}
+                </span>
+              )}
+              {major > 0 && rest > 0 && " · "}
+              {(rest > 0 || major === 0) && t("report.kpi.restN", { n: rest })}
+            </>
           )}
-          {major > 0 && rest > 0 && " · "}
-          {(rest > 0 || major === 0) && t("report.kpi.restN", { n: rest })}
           {mateMoments > 0 && (
             <span className="rpt-kpi-passive">
               {t("report.kpi.matesN", { n: mateMoments })}

@@ -118,13 +118,14 @@ import {
   formatPositionEventsForContext,
   POSITIONING_BURST_ANSWERED_XREF,
 } from "../utils/positionAnalysis";
+import { recordProductionFailure } from "../utils/productionDiagnostics";
 import type { RawStreams } from "../utils/rawStreams";
 import { fmtTime, toRenderSecond } from "../utils/renderGrid";
 import {
   computeRootReachability,
   formatRootReachabilityEntries,
 } from "../utils/rootReachability";
-import { playableEndMs, roundEndMs } from "../utils/roundEnd";
+import { playableEndMs, roundEndMs, statesRoundEnd } from "../utils/roundEnd";
 import {
   benchmarks,
   formatDTPSBaselines,
@@ -496,6 +497,7 @@ export function buildMatchContext(
           });
       }
     } catch {
+      recordProductionFailure("buildMatchContext.crisisAnchors");
       /* no crisis points for this unit → no extra ticks */
     }
   }
@@ -883,7 +885,7 @@ export function buildMatchContext(
       // put it up (`ownPressedShieldSpansMs`); a passive talent absorb does not.
       // User ruling 2026-10-30 (fact7 D37): so does an ally's pressed shield.
       tLines.push(
-        `  \`defenseless a–b\` = nothing of these was up on the target: its own wall, immunity or absorb shield (a Power Word: Shield / Void Shield it put on itself too, and a talent's shield that came with one of its presses — not a passive talent absorb such as Divine Aegis or Soul Leech), an absorb shield an ally pressed on it, an ally's external on it, an Intervene, Roar of Sacrifice, Mass Invisibility or Phase Shift on it while its aura was up (not one under the ${MITIGATION_AURA_MIN_PCT}% wall floor — ${allyCopyLegendPhrase()} does not count), an area save it carried; and every major defensive it held was on cooldown — each one it pressed this round, a rewind (Alter Time) counting while it is back. A unit whose kit holds a major defensive it never pressed ([UNUSED]) — not a heal, not one it can only give an ally — has it in hand all round and is never defenseless. A heal is not counted.`,
+        `  \`defenseless a–b\` = nothing of these was up on the target: its own wall, immunity or absorb shield (a Power Word: Shield / Void Shield it put on itself too, and a talent's shield that came with one of its presses — not a passive talent absorb such as Divine Aegis or Soul Leech), an absorb shield an ally pressed on it, an ally's external on it, an Intervene, Roar of Sacrifice, Mass Invisibility or Phase Shift on it while its aura was up (not one under the ${MITIGATION_AURA_MIN_PCT}% wall floor — ${allyCopyLegendPhrase()} does not count), an area save it carried; and every major defensive it held was on cooldown — each one it pressed this round, a rewind (Alter Time) counting while it is back. A unit whose kit holds a major defensive with no successful cast logged this round ([UNUSED]) — not a heal, not one it can only give an ally — has it in hand all round and is never defenseless. A heal is not counted.`,
       );
       if (kwLines.some(hasTeamAbsorbedClause))
         tLines.push(TEAM_DAMAGE_ABSORBED_LEGEND);
@@ -1118,6 +1120,7 @@ export function buildMatchContext(
       friendlyReaction: owner?.reaction,
     });
   } catch {
+    recordProductionFailure("buildMatchContext.burstWindows");
     /* no burst windows → no [BURST ANSWERED] lines */
   }
 
@@ -1143,6 +1146,7 @@ export function buildMatchContext(
         ),
       );
     } catch {
+      recordProductionFailure("buildMatchContext.cooldownPrior");
       /* no cohort reference → no [CD PRIOR] lines */
     }
   }
@@ -1154,6 +1158,7 @@ export function buildMatchContext(
   try {
     stackedDefensives = stackedDefensivePairs(owner, combat, defensiveState);
   } catch {
+    recordProductionFailure("buildMatchContext.stackedDefensives");
     /* no aura intervals → no [STACKED DEFENSIVES] lines */
   }
 
@@ -1193,9 +1198,28 @@ export function buildMatchContext(
       Object.values(combat.units) as ICombatUnit[],
     );
   } catch {
+    recordProductionFailure("buildMatchContext.rootReach");
     /* no positions → no root facts */
   }
+  // GH #70 (2026-09-24): what a team's HP did while its healer was kicked or
+  // CC'd — observable consequences the findings prompt may now state. Printed
+  // after the timeline, computed before it so its legend knows whether one of
+  // these lines says the round ended.
+  const conseqLines = formatObservedConsequences({
+    combat,
+    friends: friends as ICombatUnit[],
+    enemies: enemies as ICombatUnit[],
+    friendlyCC: ccTrinketSummaries,
+    enemyCC: enemyCCSummaries,
+    labels: unitLabeler(
+      [...friends, ...enemies] as ICombatUnit[],
+      playerIdMap,
+      enemyIdMap,
+    ),
+  });
   const timelineTextRaw = buildMatchTimeline({
+    rangedIntoEvasion: offensiveWaste.rangedIntoEvasion,
+    roundEndStatedOutsideTimeline: conseqLines.some(statesRoundEnd),
     // GH #225 R4: the legend line of the exposure label
     healerExposureLinesRendered: exposureInRound.length > 0,
     // question 20 (B): the legend of a [ROOT] line's `in N sampled seconds`
@@ -1318,6 +1342,7 @@ export function buildMatchContext(
       line: `${fmtTime(entry.atSeconds)}  ${entry.line}`,
     }));
   } catch {
+    recordProductionFailure("buildMatchContext.rootEntries");
     /* no positions → no root facts */
   }
   // (the round-end cut: `insertRoundEndS` above)
@@ -1383,25 +1408,10 @@ export function buildMatchContext(
     }
   }
 
-  // GH #70 (2026-09-24): what a team's HP did while its healer was kicked or
-  // CC'd — observable consequences the findings prompt may now state.
-  {
-    const conseqLines = formatObservedConsequences({
-      combat,
-      friends: friends as ICombatUnit[],
-      enemies: enemies as ICombatUnit[],
-      friendlyCC: ccTrinketSummaries,
-      enemyCC: enemyCCSummaries,
-      labels: unitLabeler(
-        [...friends, ...enemies] as ICombatUnit[],
-        playerIdMap,
-        enemyIdMap,
-      ),
-    });
-    if (conseqLines.length > 0) {
-      tLines.push("");
-      conseqLines.forEach((l) => tLines.push(l));
-    }
+  // the [CONSEQ] section (`conseqLines`, computed before the timeline)
+  if (conseqLines.length > 0) {
+    tLines.push("");
+    conseqLines.forEach((l) => tLines.push(l));
   }
 
   // GH #77 (2026-09-24): an instant CC a teammate (or the victim) had ready

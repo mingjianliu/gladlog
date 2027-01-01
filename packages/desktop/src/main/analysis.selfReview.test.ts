@@ -80,6 +80,16 @@ const reviewed = (over: Partial<Record<string, unknown>>[] = []) =>
     ],
   });
 
+/** The self-review record as stored; the page gets only part of it (the rest
+ * is in uncheckedText.test.ts). */
+const savedResult = (dir: string) => {
+  const doc = JSON.parse(
+    readFileSync(analysisCachePath(dir, "m1", "zh"), "utf-8"),
+  );
+  return doc.slots[doc.lastSlotKey].result;
+};
+const savedReview = (dir: string) => savedResult(dir).selfReview;
+
 type Step = { delta?: string; sessionId?: string } | "throw" | "hang";
 
 function setup(
@@ -130,7 +140,7 @@ describe("AI 自查:开关", () => {
       "You died at 30s with nobody helping.",
     );
     expect(
-      t.emitted.find((e) => e.ch === "gladlog:analysis:reviewing"),
+      t.emitted.find((e) => e.p.stage === "reviewing"),
     ).toBeUndefined();
   });
 
@@ -149,7 +159,7 @@ describe("AI 自查:开关", () => {
       "You died at 30s.",
       "Pain Suppression was never pressed.",
     ]);
-    expect(r.selfReview).toMatchObject({
+    expect(savedReview(t.dir)).toMatchObject({
       version: SELF_REVIEW_PROMPT_VERSION,
       status: "reviewed",
       changes: [{ finding: 1, action: "weakened" }],
@@ -158,14 +168,19 @@ describe("AI 自查:开关", () => {
       "You died at 30s with nobody helping.",
     );
     expect(
-      t.emitted.filter((e) => e.ch === "gladlog:analysis:reviewing"),
-    ).toEqual([{ ch: "gladlog:analysis:reviewing", p: { matchId: "m1" } }]);
+      t.emitted.filter((e) => e.p.stage === "reviewing"),
+    ).toEqual([
+      {
+        ch: "gladlog:analysis:stage",
+        p: { matchId: "m1", stage: "reviewing", attempt: 1 },
+      },
+    ]);
     expect(await t.s.getCached("m1")).toMatchObject({
       selfReview: { status: "reviewed" },
     });
   });
 
-  it("自查进行中 getState 的 runningMeta.reviewing=true(重挂载的面板也知道在自查)", async () => {
+  it("自查进行中 getState 的当前一步是自查(重挂载的面板也知道在自查)", async () => {
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
     let calls = 0;
@@ -191,7 +206,10 @@ describe("AI 自查:开关", () => {
     });
     const p = s.run(input);
     await vi.waitFor(() => expect(calls).toBe(2));
-    expect((await s.getState("m1")).runningMeta?.reviewing).toBe(true);
+    expect((await s.getState("m1")).runningMeta?.steps).toEqual([
+      { stage: "writing", attempt: 1 },
+      { stage: "reviewing", attempt: 1 },
+    ]);
     release();
     await p;
     expect((await s.getState("m1")).runningMeta).toBeNull();
@@ -266,7 +284,8 @@ describe("AI 自查:失败一律显示原结果,标「未自查」,不挡结果"
     await t.s.run(input);
     const r = t.done();
     expect(r.findings.map((f: any) => f.explanation)).toEqual(original);
-    expect(r.selfReview).toEqual({
+    expect(r.selfReview.status).toBe("failed");
+    expect(savedReview(t.dir)).toEqual({
       version: SELF_REVIEW_PROMPT_VERSION,
       status: "failed",
       failure,
@@ -280,6 +299,7 @@ describe("AI 自查:失败一律显示原结果,标「未自查」,不挡结果"
   it("后端在创建流时就同步抛错:同样是未自查,不是分析错误", async () => {
     let calls = 0;
     const emitted: Array<{ ch: string; p: any }> = [];
+    const dir = mkdtempSync(join(tmpdir(), "gladlog-sr-"));
     const s = createAnalysisService({
       getSettings: () => ({
         anthropicApiKey: "k",
@@ -294,12 +314,12 @@ describe("AI 自查:失败一律显示原结果,标「未自查」,不挡结果"
           })();
         },
       }),
-      matchesDir: mkdtempSync(join(tmpdir(), "gladlog-sr-")),
+      matchesDir: dir,
       emit: (ch, p) => emitted.push({ ch, p }),
     });
     await s.run(input);
     const done = emitted.find((e) => e.ch === "gladlog:analysis:done")!;
-    expect(done.p.result.selfReview).toMatchObject({
+    expect(savedReview(dir)).toMatchObject({
       status: "failed",
       failure: "error",
     });
@@ -315,7 +335,7 @@ describe("AI 自查:失败一律显示原结果,标「未自查」,不挡结果"
     const p = t.s.run(input);
     await vi.advanceTimersByTimeAsync(300_000);
     await p;
-    expect(t.done().selfReview).toMatchObject({
+    expect(savedReview(t.dir)).toMatchObject({
       status: "failed",
       failure: "timeout",
     });
@@ -347,7 +367,7 @@ describe("AI 自查:失败一律显示原结果,标「未自查」,不挡结果"
       ["Pain Suppression stayed unused.", "med"],
     ]);
     expect(r.selfReview.status).toBe("reviewed");
-    expect(r.selfReview.reverted).toEqual([
+    expect(savedReview(t.dir).reverted).toEqual([
       { index: 0, reason: "numeric: 45 not in the cited facts" },
     ]);
   });
@@ -391,7 +411,7 @@ describe("AI 自查:问教练续接哪个会话", () => {
       { selfReview: true },
     );
     await ok.s.run(input);
-    expect(ok.done().sessionId).toBe("s-review");
+    expect(savedResult(ok.dir).sessionId).toBe("s-review");
 
     // 自查成功但没抓到自己的会话(agy / codex 可能不给):不留首轮会话,
     // 让问教练从显示的结论重新播种(codex 50-SR-01 #3)
@@ -401,7 +421,7 @@ describe("AI 自查:问教练续接哪个会话", () => {
     );
     await noCapture.s.run(input);
     expect(noCapture.done().selfReview.status).toBe("reviewed");
-    expect(noCapture.done().sessionId).toBeUndefined();
+    expect(savedResult(noCapture.dir).sessionId).toBeUndefined();
 
     const bad = setup(
       [
@@ -411,7 +431,7 @@ describe("AI 自查:问教练续接哪个会话", () => {
       { selfReview: true },
     );
     await bad.s.run(input);
-    expect(bad.done().sessionId).toBe("s-first");
+    expect(savedResult(bad.dir).sessionId).toBe("s-first");
   });
 });
 

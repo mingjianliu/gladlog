@@ -26,6 +26,7 @@ import {
   COPY_CAST_IDS,
   isCompanionCastRow,
   isFormReshiftCast,
+  noPressForUnit,
 } from "../../utils/castPress";
 import { isControlledPlayerFlags } from "../../utils/charmedPlayer";
 import { isStasisReplayCast } from "../../utils/combatStates";
@@ -152,6 +153,10 @@ export function purgePressRemovalCount(
 /** The longest gap a folded `[YOU] [CAST]` line bridges between two casts
  * — the spam fold's, and since T554 the F151 run's; scan5/t554 reads it. */
 export const SPAM_FOLD_MAX_GAP_SECONDS = 30;
+/** A spell the owner cast this many times in the round folds into run lines
+ * (T-noise A/B 2026-07-15; the count leaves out what is no press — the
+ * Overgrowth bundle row, T674). */
+export const SPAM_FOLD_THRESHOLD = 12;
 
 /** B21: a same-name cast at the same target this close to a kept one is the
  * same press logged twice (a cast id and its copy's, a re-logged row) and
@@ -349,7 +354,6 @@ export function emitHealerCastGapFillerEntries(
   // into windowed run-lines that survive interleaved entries and critical
   // windows (entries are time-sorted at assembly, so a fold line emitted at
   // its start second renders chronologically).
-  const SPAM_FOLD_THRESHOLD = 12;
   // GH #97: friendly-death windows (death − DEATH_WINDOW_S … death) where
   // the spam fold steps aside, the per-window unfold budget, and the
   // target-HP tag a per-cast line carries — the [STATE] tick's sampler at
@@ -454,11 +458,25 @@ export function emitHealerCastGapFillerEntries(
       e.logLine.lineIndex,
     );
 
+  // Pipeline T674 (codex research candres-1 C1): an Overgrowth bundle's
+  // Rejuvenation row is no press — neither counted toward the fold nor
+  // printed (4da68e83 r2: the 0:28.172 Germination tipped Rejuvenation to
+  // the threshold and printed `(x12 over 79s) → various`)
+  const noPress = noPressForUnit(owner, owner.spellCastEvents ?? [], Infinity, isCompanionCastRow);
+
   const ownerCastCountByName = new Map<string, number>();
   for (const e of owner.spellCastEvents ?? []) {
     if (e.logLine.event !== LogEvent.SPELL_CAST_SUCCESS || !e.spellId) continue;
     if (!inRound(e)) continue;
     if (isReplayRow(e)) continue;
+    if (noPress.isBundle(e)) continue;
+    // the threshold is a noise heuristic (T-noise A/B 2026-07-15), and it
+    // keeps counting the copy / companion / proc rows the emission loop
+    // does not print: the fold's own xN counts presses only, so no printed
+    // number is wrong either way, and leaving them out unfolds ~2,000 lines
+    // on 605 + 1215 (check T674-2; codex 85-tk-L22-T674-1 #4 recorded,
+    // 4da68e83 r2 0:20 `Rejuvenation (x9 over 86s)`). Only the Overgrowth
+    // bundle row (R204) is left out.
     const n =
       HEALER_CAST_SPELL_ID_TO_NAME[e.spellId] ??
       getEnglishSpellName(e.spellId, e.spellName);
@@ -532,7 +550,7 @@ export function emitHealerCastGapFillerEntries(
     if (COPY_CAST_IDS.has(e.spellId)) continue;
     // a companion row of another press (Germination's 774, fact4 D47;
     // Evangelism's own Radiance, GH #187)
-    if (isCompanionCastRow(e, owner.spellCastEvents ?? [])) continue;
+    if (noPress(e)) continue;
     if (isReplayRow(e)) continue;
 
     const displayName = HEALER_CAST_SPELL_ID_TO_NAME[e.spellId] ?? englishName;

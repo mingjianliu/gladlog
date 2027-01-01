@@ -325,8 +325,20 @@ npx tsx packages/analysis/scripts/datagen/genSpellStateAttrs.ts
 npx tsx packages/analysis/scripts/datagen/genSpellParry.ts
 # 6f1-2. a spell's damage class (SpellCategories.DefenseType 2 Melee / 3 Ranged) and the spells that fire no
 #      target procs (SpellMisc Attributes_3 bit 17). Observed universe. What a "taken melee / ranged attack" proc
-#      reads, whatever the school (`isWeaponClassAttackRow`, `hostileTakenTriggers`; Impish Instincts, T266).
+#      reads, whatever the school (`isWeaponClassAttackRow`, `hostileTakenTriggers`; Impish Instincts, T266), and what
+#      lands through Cloak of Shadows (`cloakLandedThroughRows`). Its universe is the shared list plus the ids direct
+#      hits were logged under inside an arena round; refresh those first, on logs of the build being refreshed to
+#      (all three standing corpora: 605, 1215, wide). `--from` keeps the ids already there. The `--check` run is a
+#      gate (§7b 3a'): read it on logs the ids did NOT come from.
+npx tsx packages/eval/scripts/observedDamageSpellIds.ts --check --manifest <fresh manifest>
+npx tsx packages/eval/scripts/observedDamageSpellIds.ts --manifest <manifest> \
+  --from packages/analysis/src/data/observedDamageSpellIdsGenerated.json > /tmp/observedDamage.json \
+  && cp /tmp/observedDamage.json packages/analysis/src/data/observedDamageSpellIdsGenerated.json
 npx tsx packages/analysis/scripts/datagen/genSpellDamageClass.ts
+#      The table against DB2 itself, at the build the table names (exit 1 on any difference). Its readers and scan5
+#      t380 share the table, so a row lost from it shows nowhere else. The snapshot holds ids only: which manifests
+#      went in is printed, keep that in the private run record.
+npx tsx packages/analysis/scripts/datagen/verifySpellDamageClass.ts
 # 6f1a. spells that cannot target their caster (SpellMisc Attributes_1 bit 19 "Exclude Caster", observed
 #      universe) — the forward check of SELF_CAST_NOOP_EXTERNAL_IDS (test/selfCastNoopForward.test.ts, GH #167).
 npx tsx packages/analysis/scripts/datagen/genExcludeCaster.ts
@@ -476,8 +488,13 @@ npx tsx packages/analysis/scripts/datagen/genAbilityEffects.ts
 #      the manifest records artifacts, only this file drives regeneration, same trap as 6g2 in 69382):
 #      spell mana cost ([MANA] context), the parser-compat spec/class enums, and the spec icon table.
 npx tsx packages/analysis/scripts/datagen/genSpellManaCost.ts
+# Regenerate the conservative spend set from both inventories before the manifest (§7b).
+npx tsx packages/analysis/scripts/datagen/auditManaSources.ts --write
 npx tsx packages/analysis/scripts/datagen/genCombatUnitEnums.ts
 npx tsx packages/analysis/scripts/datagen/genSpecIcons.ts
+
+# Action windows and replay recharge. Prepare ACTION_INPUTS first (section 7b.1).
+python3 packages/analysis/scripts/datagen/actionWindows/refresh.py "$ACTION_INPUTS"
 # 7. Manifest summary
 npx tsx packages/analysis/scripts/datagen/writeManifest.ts
 ```
@@ -533,6 +550,14 @@ Must be all green. If step 4a data calibration assertions fail due to new data: 
 
 ### 7b. Reverse Pass — Curated Lists vs. the Current Season's Corpus (2026-08-21)
 
+The §7b mana scan only covers sources in talentEffectInventoryGenerated. Effects outside that inventory, including 53390 and 54149, require a separate spend check. The generated uncertainty set combines priced targets of missing reductions with UNEXPLAINED_MANA_DEBITS. A cost between possible balances yields unknown. Run `node --import tsx packages/analysis/scripts/datagen/auditManaSources.ts --write` after review to rebuild uncertainManaDebitsGenerated.json. Run the command again without `--write` to check for drift.
+
+§7b 法力扫描仅覆盖 talentEffectInventoryGenerated 中的来源。53390、54149 等清单外效果须另查实扣。缺失减耗行的定价目标与 UNEXPLAINED_MANA_DEBITS 合并为生成的不确定清单。可能余额跨过下一笔价格时返回未知。 核完来源后加 `--write` 重建生成表，再去掉参数复跑校验。
+
+Run `node --import tsx packages/analysis/scripts/datagen/auditManaSources.ts` offline after regenerating both inventories. Compare negative SpellPower effects with MANA_COST_SOURCES and generated effect IDs. Review each missing source by spec, slot, tooltip, activation and observed debit. The last column lists priced mask or label matches before slot filtering, a school marker or a dash for no priced target. Nonnegative rows are explicitly unmodeled, including Divine Overload 1271077 (+20% Holy Light). Track unexplained Rejuvenation 774 and Holy Light 82326 net costs separately. Do not infer a discount from the mask alone.
+
+离线重跑上面的命令，按专精、费用槽、说明、激活条件与实扣复核负值缺项。正值与零值另列为未建模，含 1271077 的圣光术加价。774 与 82326 的净消耗仍待解释。
+
 Step 7 and the completeness check in the Notes are the **forward** direction (the corpus uses an id no list
 knows). The reverse direction — a list asserts an id the corpus **never shows** — is the GH #23 shape (a patch
 renumbered Unstable Affliction; `DISPEL_PENALTY_SPELLS` kept the dead ids looking authoritative for a whole
@@ -544,11 +569,15 @@ expansion). It is one set intersection per table, and it is now a standing tool:
 npx tsx packages/eval/scripts/observedSpellIds.ts \
   --manifest $GLADLOG_EVAL_HOME/corpus/manifest-archive-<date>.txt \
   > $GLADLOG_EVAL_HOME/corpus/observedSpellIds-S<n>-archive-<date>.json
-# 2. Every hand-maintained spell-id table (data/curatedIdRegistry.ts, 60 tables) against that set
+# 2. Every hand-maintained spell-id table (data/curatedIdRegistry.ts) against that set
 npx tsx packages/eval/scripts/curatedRotScan.ts \
   --observed $GLADLOG_EVAL_HOME/corpus/observedSpellIds-S<n>-archive-<date>.json \
   --baseline packages/analysis/src/data/observedSpellIdsGenerated.json \
+  --observed-damage /tmp/season-damage.json \
   --md $GLADLOG_EVAL_HOME/reports/curated-rot-<date>.md
+#    The damage snapshot (`OBSERVED_SNAPSHOTS`) only grows; it is judged by the season's own damage ids, not by the
+#    shared observed set: `observedDamageSpellIds.ts --manifest <season> > /tmp/season-damage.json` first (no --from).
+#    What the report lists there is retired spells. They stay in the snapshot: older logs still hold them.
 # 3. Forward checks with the same observed set: CC ids the official DR table has and the corpus shows, but
 #    SPELL_CATEGORIES doesn't classify (→ [CC] labels / cc-cooldown candidates blind); and the dispel
 #    ground truth vs getDispelType (the awk extraction from the Notes below, over .gz via gzip -dc).
@@ -559,6 +588,14 @@ npx tsx packages/eval/scripts/dispelCompletenessScan.ts <dispel-counts.txt>
 #    the 08-19 skip / timing gates. Corpus leg always; the archive leg (--manifest) counts their windows and menu
 #    items. After A41-签: 22 unsigned ids (Earthgrab ×11,359 first) — the next drafting batch.
 npx tsx packages/eval/scripts/dispelVerdictForwardScan.ts --manifest <newseason manifest> --every 30
+# 3a'. Damage ids the class table was never asked about (2026-12-31): a direct hit inside an arena round whose id is
+#    in neither observed list reads as "no weapon class" (Divine Arbiter 1306923 through Cloak of Shadows). GATE: the
+#    number of such ids must be 0, exit 1 otherwise; so must a log that cannot be read, holds no round that ends in it,
+#    or has a match the parser cannot build or an arena boundary it cannot read. The rounds and hits are the parser's
+#    own (`GladLogParser`); what is outside them (dungeons, the open world) is not counted. Run it on every standing
+#    corpus and on the season's fresh logs (2 min for 126 logs, 20 for the wide corpus: a tenth of its capture);
+#    `verify/cycle.ts --manifest` runs it before each capture. Not 0: add the ids and regenerate the table (6f1-2).
+npx tsx packages/eval/scripts/observedDamageSpellIds.ts --check --manifest <605> --manifest <1215> --manifest <wide>
 #    Purger roster (2026-09-30, triage missed-cleanse F-P5): specs that removed an enemy buff in the corpus but
 #    canOffensivePurge rejects (the Devourer DH and all Hunters were missing). Since 2026-10-01 (ruling P-P5b = C)
 #    it is per removal: explained by the Magic-purge roster, by a scoped tool covering the removed aura
@@ -756,6 +793,51 @@ npx tsx packages/eval/scripts/npcRosterScan.ts \
 ```
 
 In the reverse direction, inspect `reverse_listedButNeverSummoned` (listed npcIds with zero `SPELL_SUMMON` in the slice) as a lead rather than a verdict: look for the same unit name under a different npcId in `forward_unlistedAttacked` before deleting anything (e.g. on 2026-09-20, Psyfiend was listed as 121111 with 0 occurrences while the live 101398 was summoned 305 times and killed 146 times; Static Field Totem 179867 was absent from the 600-file slice but present in another sample, so absence alone was not proof). In the forward direction, review `forward_unlistedAttacked` sorted by `killedByOverkill`: an unlisted unit that enemy players actually kill is a candidate for the list, whereas one merely hit incidentally (damage guardians, `killedByOverkillShare` around 0.01) is not. For kill evidence, 12.x logs write no `UNIT_DIED` for totems/guardians; a kill is a damage event with `overkill > 0` (see `nonPlayerUnitKill`), and a summon with neither is `END UNKNOWN`, never 'survived'.
+
+
+### 7b.1 Action windows and recharge verification
+
+Run the generation step before writing the manifest. Prepare `ACTION_INPUTS` in private storage
+for the pinned live build. Use separate main and holdout archives, with no repeated archive
+between cohorts. Start with four absent output directories. The aggregate readers hash archives
+and emit counts only. Do not commit the aggregates or the SimC query.
+
+```bash
+T=packages/eval/scripts/roundState
+npx tsx "$T/paymentCensus.mts" "$ACTION_INPUTS/census-main" "${archives[@]}"
+npx tsx "$T/paymentCensus.mts" "$ACTION_INPUTS/census-held" "${holdouts[@]}"
+npx tsx "$T/powerWitness.mts" "$ACTION_INPUTS/witness-main" "${archives[@]}"
+npx tsx "$T/powerWitness.mts" "$ACTION_INPUTS/witness-held" "${holdouts[@]}"
+"$SIMC" 'spell_query=spell.id>0' | gzip > "$ACTION_INPUTS/simc-$DATAGEN_BUILD.gz"
+```
+
+After writing the manifest, run the same generator in read-only mode on a runner provisioned
+with those inputs. Missing inputs, mixed builds or any byte difference fail the check.
+
+```bash
+python3 packages/analysis/scripts/datagen/actionWindows/refresh.py --check "$ACTION_INPUTS"
+npx vitest run packages/analysis/test/mechanismBuilds.test.ts
+```
+
+| Generator | Main inputs | Output under analysis/src/actionWindows |
+| --- | --- | --- |
+| generate_gcd_timers.py | offGcdGenerated, observed spell IDs, SpellCooldowns | actionGcdTimers.json |
+| generate_base_timers.py | observed cast IDs, SpellCooldowns, SpellCategories | baseTimers.json |
+| generate_action_overrides.py | base timers, SpellEffect and override relations | actionOverrides.json |
+| generate_gcd_categories.py | GCD timers, SpellCategory, SpellCategories | actionGcdCategories.json |
+| generate_gcd_spell_haste.py | GCD timers, ally targeting, class, trait, effect, power and label rows | actionGcdSpellHaste.json |
+| generate_action_effects.py | GCD timers, channel and ability data, SpellEffect, SpellMisc | actionEffects.json |
+| recharge_sources.py | observed spell IDs, talent inventory, spell durations, SpellEffect, SpellMisc | ../data/rechargeSources.json |
+| generate_action_power.py | census cohorts, observed casts, SpellPower, SpellCooldowns | actionPower.json |
+| generateStepCosts.mts | witness cohorts, costs, durations, channels and effects | stepCosts.json |
+| generateSimcModifiers.mts | witness cohorts, live SimC query, talent inventory, DB2 masks and durations | instantProcs.json |
+
+On a runner with only the pinned DB2 cache, `--check --db2-only` verifies the first seven outputs.
+The full ten-output check above is still required for a refresh.
+
+The hand-reviewed `actionAreaReceipts.json` is covered by the reverse scan. Recheck each expired
+mechanism in `data/mechanismBuilds.ts` against DB2 and real cases before extending its inclusive
+range. Keep the upper bound at the last verified build. Never advance all rows by substitution.
 
 ### 7c. Standing Prompt-Level Scans (Shared-Predicate Audits)
 

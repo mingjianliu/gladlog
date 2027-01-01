@@ -87,6 +87,7 @@ import { outgoingCcChainsWithDrHistory } from "../../utils/outgoingCcChains";
 import { offensiveCooldownIdAt } from "../../utils/overrideVariantEra";
 import { cdOutOfRangeReachYards, isDeadAt } from "../../utils/positionAnalysis";
 import { INTERP_MAX_GAP_MS } from "../../utils/positionSampling";
+import { recordProductionFailure } from "../../utils/productionDiagnostics";
 import {
   type CastFailedEvent,
   castFailedInWindow,
@@ -736,6 +737,7 @@ export function syncWindowCdFor<T extends object>(
           ]),
         );
     } catch {
+      recordProductionFailure("cooldownTiming.castTiming");
       castEndS = undefined;
       refusedAt = undefined;
     }
@@ -917,6 +919,7 @@ export function evaluateSyncWindow(
       // through does not stop it (`pressBlockedIntervalsForSpells`)
       blocked = syncBlockedIntervals(cd, say);
     } catch {
+      recordProductionFailure("cooldownTiming.eligibility");
       return true;
     }
     const fromMs = cd.matchStartMs + readyAtS * 1000;
@@ -1125,6 +1128,7 @@ export function syncReadyTimingFacts(
         // (a cooldown the pet casts) is not printed here.
         blocked = syncBlockedIntervals(cd).filter((iv) => iv.onPetId === undefined);
       } catch {
+        recordProductionFailure("cooldownTiming.blockedIntervals");
         blocked = [];
       }
       const fromMs = cd.matchStartMs + w.fromSeconds * 1000;
@@ -1198,6 +1202,22 @@ export function syncReadyCdEntry(
 ): string {
   if (isOwner) return `${spellName} (${SYNC_READY_CD_YOURS})`;
   return holderName ? `${spellName} (${holderName}'s)` : spellName;
+}
+
+/** `facts.refusedInLock` read back for the card: the presses with their
+ * offsets ("Volley +2.4s"), without the reason, under the second their lock
+ * started — the row's own lock, or a later one of `alsoHeldAt`. */
+export function refusedInLockPresses(
+  fact: string,
+): { lockS: number; presses: string[] }[] {
+  const locks = new Map<number, string[]>();
+  for (const e of fact.split(/; (?=\d+: )/)) {
+    const m = /^(\d+): (.*?)(?: \([^()]*\))?$/.exec(e);
+    if (!m) continue;
+    const at = Number(m[1]);
+    locks.set(at, [...(locks.get(at) ?? []), m[2]!]);
+  }
+  return [...locks].map(([lockS, presses]) => ({ lockS, presses }));
 }
 
 /** `syncReadyCdEntry` read back: the cooldown, and its holder — `yours`, a
@@ -1368,6 +1388,12 @@ export function missedSyncWindowEvents(
       fromS: number,
       toS: number,
     ) => Array<{ spellName: string; tS: number; why: string }>;
+    /** `provenNotPressed` for the owner; absent ⇒ never proven. */
+    ownerProvenNotPressed?: (
+      spells: readonly { spellId: string; spellName: string }[],
+      fromS: number,
+      toS: number,
+    ) => boolean;
     /** The bracket's reference cell, or null when the bracket has no cell,
      * misses the n floor, or fails the min-contrast door — null silences
      * the type for the whole round (the resurrection's bracket gate). */
@@ -1564,7 +1590,7 @@ export function missedSyncWindowEvents(
                           `+${(Math.floor(o * 10 + 1e-9) / 10).toFixed(1)}`,
                       )
                       .join("/");
-                    return `${toRenderSecond(l.fromSeconds)}: ${spell}${n} ${at}s (${why})`;
+                    return `${toRenderSecond(l.fromSeconds)}: ${spell}${n} ${at}s (${why})`; // read back by `refusedInLockPresses`
                   });
                 })
                 .join("; ")
@@ -1585,6 +1611,18 @@ export function missedSyncWindowEvents(
           };
         };
         const { enteredNextLock, ...timing } = heldFacts(readyCds);
+        // "none pressed" needs every ready cooldown to be the owner's: nobody
+        // else's refused presses are in the log
+        const notPressed =
+          ownReadyIds.length === readyCds.length &&
+          [w, ...alsoHeldWins].every(
+            (l) =>
+              probes.ownerProvenNotPressed?.(
+                readyCds,
+                l.fromSeconds,
+                Math.min(l.toSeconds, probes.roundEndS ?? Infinity),
+              ) === true,
+          );
         const followUp = probes.ownerName
           ? merged.find(
               (n) =>
@@ -1658,6 +1696,7 @@ export function missedSyncWindowEvents(
           // adoption attribution, not just cosmetics.
           id: `missed-sync-window:${w.healerName}:${w.spellId}:${t}`,
           type: "missed-sync-window",
+          ...(notPressed ? { provenNotPressed: true as const } : {}),
           ...(overlapped ? {
             decisionEvidence: [{
               kind: "opener" as const,

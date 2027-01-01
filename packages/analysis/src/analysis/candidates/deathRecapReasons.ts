@@ -19,6 +19,7 @@ import { LogEvent } from "@gladlog/parser-compat";
 
 import { buildAuraIntervals } from "../../utils/auraIntervals";
 import type { IMajorCooldownInfo } from "../../utils/cooldowns";
+import { recordProductionFailure } from "../../utils/productionDiagnostics";
 import type { RawStreams } from "../../utils/rawStreams";
 import { isPastRoundEnd } from "../../utils/roundEnd";
 import { type Say, STANDING } from "../../utils/stackReadiness";
@@ -140,6 +141,7 @@ export function couldHaveGivenExternal(
       say,
     ).some((g) => g.cd.spellId === p.spellId);
   } catch {
+    recordProductionFailure("deathRecapReasons.externalGiven");
     return false;
   }
 }

@@ -20,6 +20,11 @@
  */
 import { type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 
+import {
+  KARMA_FEED,
+  KARMA_FEED_LABELS,
+  KARMA_PART_SEPARATOR,
+} from "../context/promptCarrierGrammar";
 import { AURA_BEFORE_CAST_ROW_MAX_MS } from "./castRowLag";
 import { REACTION_WINDOW_S } from "./cooldowns";
 import {
@@ -261,6 +266,13 @@ export function karmaFeedOf(
 
 const k = (n: number): string => `${Math.round(n / 1000)}k`;
 
+/** The clause's head when nothing it absorbed is tied to a late press: said
+ * of the damage, not of the players — the log holds neither their refused
+ * presses nor the casts that fed nothing (`provenNotPressed`). */
+export const KARMA_NOT_FED_HEAD = `${KARMA_FEED}: ${KARMA_FEED_LABELS.untraced}`;
+/** … and when something is, but every player's share rounds to 0k. */
+export const KARMA_FED_UNDER_1K = KARMA_FEED_LABELS.under1k;
+
 /**
  * The clause a `[ENEMY DEF] … Touch of Karma (absorb)` line gains, or ""
  * when Touch of Karma absorbed nothing from our side and sent nothing back.
@@ -277,12 +289,12 @@ export function karmaFeedClause(
   const back = feed.sentBack.filter((b) => Math.round(b.amount / 1000) > 0);
   if (totalK <= 0 && back.length === 0) return "";
   const fed = feed.fed.filter((f) => Math.round(f.amount / 1000) > 0);
-  const who = fed.length
-    ? `fed by (pressed ${REACTION_WINDOW_S} s or more after it went up): ${fed.map((f) => `${label(f.playerName)} ${k(f.amount)}`).join(" · ")}`
-    : `fed by: nobody pressed into it ${REACTION_WINDOW_S} s or more after it went up`;
+  const who = feed.fed.some((f) => f.amount > 0)
+    ? `${KARMA_FEED} (pressed ${REACTION_WINDOW_S} s or more after it went up): ${fed.map((f) => `${label(f.playerName)} ${k(f.amount)}`).join(KARMA_PART_SEPARATOR) || KARMA_FED_UNDER_1K}`
+    : `${KARMA_NOT_FED_HEAD} ${REACTION_WINDOW_S} s or more after it went up`;
   const dots =
     Math.round(feed.dotsAlreadyTicking / 1000) > 0
-      ? ` · DoTs already ticking: ${k(feed.dotsAlreadyTicking)}`
+      ? `${KARMA_PART_SEPARATOR}${KARMA_FEED_LABELS.dots}: ${k(feed.dotsAlreadyTicking)}`
       : "";
   // what the per-player figures leave out, stated so they are not read as
   // everything that went in — in two parts (user ruling 2026-10-07, option
@@ -290,7 +302,7 @@ export function karmaFeedClause(
   // what has no press at all
   const before =
     Math.round(feed.pressedBefore / 1000) > 0
-      ? ` · pressed before that: ${k(feed.pressedBefore)}`
+      ? `${KARMA_PART_SEPARATOR}${KARMA_FEED_LABELS.before}: ${k(feed.pressedBefore)}`
       : "";
   const fedSum = feed.fed.reduce((n, f) => n + f.amount, 0);
   const restK = Math.round(
@@ -300,13 +312,13 @@ export function karmaFeedClause(
       feed.pressedBefore) /
       1000,
   );
-  const rest = restK > 0 ? ` · procs / auto-attacks / pets: ${restK}k` : "";
+  const rest = restK > 0 ? `${KARMA_PART_SEPARATOR}${KARMA_FEED_LABELS.rest}: ${restK}k` : "";
   const total =
     feed.lastAbsorbS !== null && totalK > 0
-      ? ` · absorbed ${totalK}k in all by ${fmt(feed.lastAbsorbS)}`
+      ? `${KARMA_PART_SEPARATOR}absorbed ${totalK}k in all by ${fmt(feed.lastAbsorbS)}`
       : "";
   const sent = back.length
-    ? ` · sent back: ${back.map((b) => `${k(b.amount)} onto ${label(b.unitName)}`).join(", ")}`
-    : " · sent back: 0";
+    ? `${KARMA_PART_SEPARATOR}sent back: ${back.map((b) => `${k(b.amount)} onto ${label(b.unitName)}`).join(", ")}`
+    : `${KARMA_PART_SEPARATOR}sent back: 0`;
   return ` | ${who}${dots}${before}${rest}${total}${sent}`;
 }

@@ -86,6 +86,7 @@ function aura(
 function render(
   over: {
     isHealer?: boolean;
+    druidOwner?: ReturnType<typeof makeUnit>;
     ownerCDs?: any[];
     pressureWindows?: any[];
     pressureWindowsNotListed?: any[];
@@ -99,7 +100,7 @@ function render(
   // 14 Riptides ≥ SPAM_FOLD_THRESHOLD (12) so the fold engages; the last
   // three sit inside the death window (DEATH_AT − 10 … DEATH_AT).
   const castTimes = [2, 5, 8, 11, 14, 17, 20, 23, 26, 29, 32, 52, 55, 58];
-  const owner = makeUnit("PlayerYou", {
+  const owner = over.druidOwner ?? makeUnit("PlayerYou", {
     spec: CombatUnitSpec.Shaman_Restoration,
     spellCastEvents: castTimes.map((t, i) =>
       over.petCasts?.includes(i)
@@ -151,7 +152,7 @@ function render(
   } as any;
   return buildMatchTimeline({
     owner,
-    ownerSpec: "Restoration Shaman",
+    ownerSpec: over.druidOwner ? "Restoration Druid" : "Restoration Shaman",
     ownerCDs: over.ownerCDs ?? [],
     teammateCDs: [],
     enemyCDTimeline: { players: [], alignedBurstWindows: [] } as any,
@@ -446,6 +447,45 @@ describe("legends follow the lines they explain (F-C16 / F-C17)", () => {
       expect(text).toContain(SPIKE_LEGEND);
       expect(text).not.toContain(SUB_SECOND_LEGEND);
     }
+  });
+
+  it("explains a definite mana shortfall without quoting an unknown balance", () => {
+    // The success row proves a shortfall even if Rejuvenation cost nothing.
+    const logLine = {
+      event: LogEvent.SPELL_CAST_SUCCESS,
+      timestamp: ms(DEATH_AT),
+      lineIndex: 1,
+      parameters: [],
+    };
+    const druidOwner = makeUnit("PlayerYou", {
+      spec: CombatUnitSpec.Druid_Restoration,
+      spellCastEvents: [
+        {
+          ...cast(DEATH_AT, "Alice"),
+          srcUnitId: "PlayerYou",
+          spellId: "774",
+          spellName: "Rejuvenation",
+          powerCosts: [{ type: 0, cost: 4725 }],
+          logLine,
+        },
+      ],
+      advancedActions: [
+        {
+          ...hpTick("PlayerYou", DEATH_AT, 100),
+          advancedActorPowers: [{ type: 0, current: 5000, max: 262_500 }],
+          logLine,
+        },
+      ],
+    });
+    const text = render({
+      druidOwner,
+      ownerCDs: [
+        { ...astralShift, spellId: "740", spellName: "Tranquility", casts: [], neverUsed: true },
+      ],
+    });
+    expect(text).toContain("Tranquility(no mana)");
+    expect(text).toContain("`X(no mana)` = X is off cooldown");
+    expect(text).not.toContain("`X(no mana a/b)`");
   });
 
   it("F-C3: the `(no mana a/b)` legend appears exactly when a [RES] row carries the tag", () => {

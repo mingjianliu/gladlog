@@ -39,7 +39,7 @@ import { getEnglishSpellName } from "../data/spellEffectData";
 import { castBarOutcomesOf, JUKE_LOOKBACK_MS } from "../utils/castBarOutcomes";
 import { ownerCastBarOutcomes } from "../utils/castCancels";
 import { isButtonPress } from "../utils/castCommitSpans";
-import { isNoPressRow } from "../utils/castPress";
+import { noPressForUnit } from "../utils/castPress";
 import { isGhostAtRenderSecondOf, isStasisReplayCast } from "../utils/combatStates";
 import {
   DIVINE_SHIELD_SPELL_ID,
@@ -541,13 +541,14 @@ export function pressOpportunityDecisions(
     const ownRows = (owner.spellCastEvents ?? []).filter(
       (c) => !isStasisReplayCast(owner, c.spellId, c.logLine.timestamp, c.logLine.lineIndex),
     );
+    const noPress = noPressForUnit(owner, ownRows);
     const successes = ownRows.filter(
       (c) =>
         c.srcUnitId === owner.id &&
         c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
         !!c.spellId &&
         isButtonPress(c.spellId) &&
-        !isNoPressRow(c, ownRows),
+        !noPress(c),
     );
     // one press can log several SUCCESS rows (`foldSamePressRows`): one
     // entry, and its rows' whole line span for what is read against it

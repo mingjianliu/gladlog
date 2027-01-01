@@ -17,7 +17,11 @@ import { openingSide } from "./actionOpening";
 // Flow State is Preservation, Time Skip is Augmentation, and Temporal Burst
 // is Chronowarden. All three apply to their own caster. Also veto the older
 // external Blessing of Autumn if it appears in the prefix.
-const RECHARGE_AURAS = new Set(["390148", "404977", "431698", "328622"]);
+export const excludedRecoveryTalents = ["385696", "404977", "431695", "412713"];
+
+export const allowedRateCarriers = ["390148", "404977", "431698"];
+
+export const RECHARGE_AURAS = new Set(["390148", "404977", "431698", "328622"]);
 
 type Entry = NonNullable<ReturnType<typeof unitCooldownEntry>>;
 
@@ -99,10 +103,10 @@ export function fixedDevastationSpend(
 
   // A changed talent tree or another modeled rate invalidates this bound.
   const tree = getSpecTalentTreeSpellInfo(Number(unit.spec));
-  if (!tree.size || ["385696", "404977", "431695", "412713"].some((id) => tree.has(id))) return;
+  if (!tree.size || excludedRecoveryTalents.some((id) => tree.has(id))) return;
   const modifiers = conditionalCooldownsOf(spell);
   if (!modifiers.length || modifiers.some((row) =>
-    row.kind !== "rate" || !["390148", "404977", "431698"].includes(row.carrier))) return;
+    row.kind !== "rate" || !allowedRateCarriers.includes(row.carrier))) return;
   const own = openingSide(combat, unit, spend.timestamp);
   const raw = own && roundLineText(combat, own.row - 1);
   const info = raw && parseLine(raw)?.combatantInfo;

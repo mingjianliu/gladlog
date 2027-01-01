@@ -14,22 +14,26 @@
  * the owner's other percentage-priced rows of the round imply (stated ÷
  * percentage, the most common value), converted by the producer's own
  * arithmetic (`pctManaCost(pct, base)`) — the base is read off the log, the
- * conversion is shared (batch review 80-PIPE-31-B31b). The entry name is the
+ * conversion and subsequent discounts are shared via manaPrice. The entry name is the
  * longest text before the tag that names a spell (a name may carry a
  * comma). Counted: every tag whose spell resolves and whose truth one of
  * those gives.
  */
 import {
-  pctManaCost,
+  manaCostRowFor as rowOf,
   SPELL_MANA_COST_TABLE,
 } from "@gladlog/analysis/src/data/spellManaCost";
-import { statedManaCostInRound } from "@gladlog/analysis/src/utils/resourceAt";
+import {
+  affordableAt,
+  manaPrice,
+  statedManaCostInRound,
+} from "@gladlog/analysis/src/utils/resourceAt";
 
 import { type IRoundCtx, nameOf, successesOf } from "./ctx";
 
 export const CHECKS = ["noManaCostOffBase"] as const;
 
-const TAG = /\(no mana ([\d.]+)k\/([\d.]+)k\)/g;
+const TAG = /\(no mana(?: ([\d.]+)k\/([\d.]+)k)?\)/g;
 /** where a `rdy:` entry starts: the list's head, a full-form comma, a
  * delta-form ` +` / ` ~` */
 const ENTRY_HEADS = ["rdy:Δ ", "rdy:", ",", " +", " ~"];
@@ -53,19 +57,6 @@ function entriesBefore(line: string, at: number): string[] {
     .filter((n) => n.length > 0 && !n.includes("(") && !n.includes("["));
 }
 const MANA = 0;
-
-/** the caster's own row for the spell: `bySpec` first, else the spell's own */
-function rowOf(
-  spellId: string,
-  spec: string,
-): { pct?: number; flat?: number } | undefined {
-  const row = SPELL_MANA_COST_TABLE[spellId];
-  if (!row) return undefined;
-  const r =
-    row.bySpec?.[spec] ??
-    (row.pct !== undefined || row.flat !== undefined ? row : undefined);
-  return r && (r.pct !== undefined || r.flat !== undefined) ? r : undefined;
-}
 
 const statedMana = (c: any): number | undefined => {
   const cost = (c.powerCosts ?? []).find(
@@ -123,8 +114,37 @@ export function run(ctx: IRoundCtx): void {
     endTime: ctx.legacy.endTime as number,
   };
   let base: number | undefined | null = null;
+  let instant = round.startTime;
+  const ids = new Map<string, string | undefined>();
+  const resolve = (name: string) => {
+    if (!ids.has(name)) ids.set(name, spellIdOf(owner, spec, name));
+    return ids.get(name);
+  };
+  const balance = (id: string) => affordableAt(owner, id, instant,
+    { rawStreams: ctx.rawStreams?.(), matchStartMs: round.startTime }, round);
   for (const line of ctx.lines) {
-    if (!line.includes("[RES]") || !line.includes("(no mana ")) continue;
+    const time = /^\s*(\d+):(\d\d)\s/.exec(line);
+    if (time)
+      instant =
+        round.startTime + (Number(time[1]) * 60 + Number(time[2])) * 1000;
+    if (!line.includes("[RES]")) continue;
+    // Only additions and charge changes are ready in a delta. Full lists
+    // separate items with commas without spaces (a name may contain ", ").
+    const ready = line.split("rdy:")[1]?.split("  cd:")[0] ?? "";
+    const entries = ready.startsWith("Δ")
+      ? ready.slice(1).trim().split(/ (?=[+~-])/).filter(n => /^[+~]/.test(n)).map(n => n.slice(1))
+      : ready.split(/,(?! )/);
+    for (const entry of entries) {
+      if (!entry || entry.includes("(no mana") || /^\d+:/.test(entry)) continue;
+      const name = entry.replace(/\[[\d–]+\/\d+\]$/, "");
+      const id = resolve(name);
+      if (!id) continue;
+      const paid = balance(id);
+      if (!paid) continue;
+      ctx.bump("noManaCostOffBase");
+      if (!paid.affordable) ctx.violate("noManaCostOffBase", "missingTag", instant,
+        id + ":missing", name + " missing no mana tag", line);
+    }
     for (const m of line.matchAll(TAG)) {
       const names = entriesBefore(line, m.index);
       // a teammate's entry (`N:X`) carries no tag
@@ -133,13 +153,29 @@ export function run(ctx: IRoundCtx): void {
       let name: string | undefined;
       let id: string | undefined;
       for (const n of names) {
-        id = spellIdOf(owner, spec, n);
+        id = resolve(n);
         if (id) {
           name = n;
           break;
         }
       }
       if (!id || !name) continue;
+      const paid = balance(id);
+      if (m[1] === undefined || paid?.mana === null) {
+        ctx.bump("noManaCostOffBase");
+        if (!paid || paid.affordable || paid.mana !== null || m[1] !== undefined)
+          ctx.violate("noManaCostOffBase", "balance", instant, id + ":precision",
+            name + ": tag does not match the available balance evidence", line);
+        continue;
+      }
+      const remaining = paid && (paid.mana / 1000).toFixed(1);
+      if (paid && (paid.affordable || remaining !== m[1])) {
+        ctx.bump("noManaCostOffBase");
+        ctx.violate("noManaCostOffBase", "balance", instant,
+          id + ":" + m[1], name + ": printed " + m[1] + "k, expected " +
+            (paid.affordable ? "no tag" : remaining + "k"), line);
+        continue;
+      }
       const row = rowOf(id, spec)!;
       // truth: DB2's flat cost; for a percentage row, what the owner's own
       // rows of this spell state, else its percentage of the base mana the
@@ -147,19 +183,24 @@ export function run(ctx: IRoundCtx): void {
       // a flat row is its own truth: a flat spell's cast row can state what
       // it drained, not its price (Arcane Surge 365350: 1 mana, its rows
       // 320,773 — codex 85-tk-E-T17-1b)
-      let truth =
+      const nominal =
         row.pct === undefined
           ? row.flat
           : (statedManaCostInRound(owner, id, round) ?? undefined);
       const from =
-        row.pct !== undefined && truth !== undefined
+        row.pct !== undefined && nominal !== undefined
           ? "its own cast rows"
           : undefined;
-      if (truth === undefined) {
+      if (nominal === undefined) {
         if (base === null) base = baseManaOf(owner, spec, round);
         if (base === undefined) continue;
-        truth = pctManaCost(row.pct!, base);
       }
+      // Preserve the independent evidence requirement above. Producer and
+      // gate then use the same power slot, rank and aura at the RES second.
+      const truth = manaPrice(owner, id, round, "fact", {
+        base: base ?? undefined,
+      })?.at(instant);
+      if (truth === undefined) continue;
       ctx.bump("noManaCostOffBase");
       const printed = (truth / 1000).toFixed(1);
       if (printed === m[2]) continue;
