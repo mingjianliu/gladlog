@@ -16,6 +16,7 @@ import {
   PEAK_SPIKE_MARKERS,
   peakSpikePlacement,
 } from "../peakSpikePlacement";
+import { CARRIER_TAGS, COLUMN_SEPARATOR } from "../promptCarrierGrammar";
 import { DMG_SPIKE_THRESHOLD } from "../timelineHelpers";
 import type { TimelineCtx } from "./ctx";
 
@@ -135,7 +136,7 @@ export function emitOffensiveWindowEntries(
         NO_CREDITED_SPIKE_CLAUSE;
     addEntry(
       burst.fromSeconds,
-      `${fmtTime(burst.fromSeconds)}  [OFFENSIVE WINDOW]   ${fmtTime(burst.fromSeconds)}–${fmtTime(headerEndS)} | ${spikeClause} | CDs: ${cdNames}`,
+      `${fmtTime(burst.fromSeconds)}  ${CARRIER_TAGS.offensive}   ${fmtTime(burst.fromSeconds)}–${fmtTime(headerEndS)}${COLUMN_SEPARATOR}${spikeClause}${COLUMN_SEPARATOR}CDs: ${cdNames}`,
       // B14b (user ruling 2026-10-06/07): what the team had ready when the
       // burst began — a full [RES] row, past the debounce, that leaves the
       // rows after it alone. Its `enemy:` column is the state at the window's

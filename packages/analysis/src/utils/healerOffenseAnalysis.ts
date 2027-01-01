@@ -4,6 +4,7 @@ import {
   LogEvent,
 } from "@gladlog/parser-compat";
 
+import { CARRIER_TAGS } from "../context/promptCarrierGrammar";
 import {
   castEffectPairs,
   castsOfEffectAura,
@@ -1774,7 +1775,7 @@ export function formatHealerOffenseForContext(
         ? "never punished"
         : `not punished — not accountable (${killWindowAcquittal(w.gateFacts)})`;
       lines.push(
-        `  [VULNERABLE] ${fmtTime(w.fromSeconds)}–${fmtTime(w.toSeconds)} (${renderedWindowSeconds(w.fromSeconds, w.toSeconds)}s) on ${w.targetSpec} (${w.targetName}): no major defensives, ${verdict} (${teamDamageTotalClause(w.teamDamageInVulnSpan, w.teamAbsorbedInVulnSpan)}); ${killWindowFactsSuffix(w.gateFacts)}; ${ready}; ${cast}; ${dmg}; ${free}${teamHp}.`,
+        `  ${CARRIER_TAGS.vulnerable} ${fmtTime(w.fromSeconds)}–${fmtTime(w.toSeconds)} (${renderedWindowSeconds(w.fromSeconds, w.toSeconds)}s) on ${w.targetSpec} (${w.targetName}): no major defensives, ${verdict} (${teamDamageTotalClause(w.teamDamageInVulnSpan, w.teamAbsorbedInVulnSpan)}); ${killWindowFactsSuffix(w.gateFacts)}; ${ready}; ${cast}; ${dmg}; ${free}${teamHp}.`,
       );
     } else {
       // Kill windows are team-damage bursts inside the vulnerability span; the

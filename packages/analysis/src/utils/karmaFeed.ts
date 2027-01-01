@@ -20,6 +20,11 @@
  */
 import { type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 
+import {
+  KARMA_FEED,
+  KARMA_FEED_LABELS,
+  KARMA_PART_SEPARATOR,
+} from "../context/promptCarrierGrammar";
 import { AURA_BEFORE_CAST_ROW_MAX_MS } from "./castRowLag";
 import { REACTION_WINDOW_S } from "./cooldowns";
 import {
@@ -284,12 +289,12 @@ export function karmaFeedClause(
   const back = feed.sentBack.filter((b) => Math.round(b.amount / 1000) > 0);
   if (totalK <= 0 && back.length === 0) return "";
   const fed = feed.fed.filter((f) => Math.round(f.amount / 1000) > 0);
-  const who = feed.fed.some((f) => f.amount > 0)
-    ? `fed by (pressed ${REACTION_WINDOW_S} s or more after it went up): ${fed.map((f) => `${label(f.playerName)} ${k(f.amount)}`).join(" · ") || KARMA_FED_UNDER_1K}`
-    : `${KARMA_NOT_FED_HEAD} ${REACTION_WINDOW_S} s or more after it went up`;
+  const who = fed.length
+    ? `${KARMA_FEED} (pressed ${REACTION_WINDOW_S} s or more after it went up): ${fed.map((f) => `${label(f.playerName)} ${k(f.amount)}`).join(KARMA_PART_SEPARATOR)}`
+    : `${KARMA_FEED}: ${KARMA_FEED_LABELS.nobody} ${REACTION_WINDOW_S} s or more after it went up`;
   const dots =
     Math.round(feed.dotsAlreadyTicking / 1000) > 0
-      ? ` · DoTs already ticking: ${k(feed.dotsAlreadyTicking)}`
+      ? `${KARMA_PART_SEPARATOR}${KARMA_FEED_LABELS.dots}: ${k(feed.dotsAlreadyTicking)}`
       : "";
   // what the per-player figures leave out, stated so they are not read as
   // everything that went in — in two parts (user ruling 2026-10-07, option
@@ -297,7 +302,7 @@ export function karmaFeedClause(
   // what has no press at all
   const before =
     Math.round(feed.pressedBefore / 1000) > 0
-      ? ` · pressed before that: ${k(feed.pressedBefore)}`
+      ? `${KARMA_PART_SEPARATOR}${KARMA_FEED_LABELS.before}: ${k(feed.pressedBefore)}`
       : "";
   const fedSum = feed.fed.reduce((n, f) => n + f.amount, 0);
   const restK = Math.round(
@@ -307,13 +312,13 @@ export function karmaFeedClause(
       feed.pressedBefore) /
       1000,
   );
-  const rest = restK > 0 ? ` · procs / auto-attacks / pets: ${restK}k` : "";
+  const rest = restK > 0 ? `${KARMA_PART_SEPARATOR}${KARMA_FEED_LABELS.rest}: ${restK}k` : "";
   const total =
     feed.lastAbsorbS !== null && totalK > 0
-      ? ` · absorbed ${totalK}k in all by ${fmt(feed.lastAbsorbS)}`
+      ? `${KARMA_PART_SEPARATOR}absorbed ${totalK}k in all by ${fmt(feed.lastAbsorbS)}`
       : "";
   const sent = back.length
-    ? ` · sent back: ${back.map((b) => `${k(b.amount)} onto ${label(b.unitName)}`).join(", ")}`
-    : " · sent back: 0";
+    ? `${KARMA_PART_SEPARATOR}sent back: ${back.map((b) => `${k(b.amount)} onto ${label(b.unitName)}`).join(", ")}`
+    : `${KARMA_PART_SEPARATOR}sent back: 0`;
   return ` | ${who}${dots}${before}${rest}${total}${sent}`;
 }

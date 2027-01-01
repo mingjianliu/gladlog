@@ -4,6 +4,7 @@ import {
   LogEvent,
 } from "@gladlog/parser-compat";
 
+import { COLUMN_SEPARATOR,SPELL_SEPARATOR } from "../context/promptCarrierGrammar";
 import { effectSpanIdsOfCast } from "../data/castEffectAuras";
 import {
   castsOfEffectAura,
@@ -2134,13 +2135,13 @@ export const BURST_TARGET_DAMAGE_RE_SRC = String.raw` \| your damage (\d+\.\d{2}
  *  (triage sync-burst F-L4: `Dark Transformation + Army of the Dead` under
  *  one 0:11–0:41 span, while DT's own span ended at 0:26). */
 function formatBurstSpells(spells: IBurstLedgerEntry["spells"]): string {
-  if (spells.length < 2) return spells.map((s) => s.spellName).join(" + ");
+  if (spells.length < 2) return spells.map((s) => s.spellName).join(SPELL_SEPARATOR);
   return spells
     .map(
       (s) =>
         `${s.spellName} ${fmtTime(s.castTimeSeconds)}–${fmtTime(s.spanToSeconds)}`,
     )
-    .join(" + ");
+    .join(SPELL_SEPARATOR);
 }
 
 /**
@@ -2194,7 +2195,7 @@ export function formatBurstLedgerForContext(
 
   bursts.forEach((b, i) => {
     lines.push(
-      `  Burst #${i + 1} — ${fmtTime(b.fromSeconds)}–${fmtTime(b.toSeconds)} | ${formatBurstSpells(b.spells)}`,
+      `  Burst #${i + 1} — ${fmtTime(b.fromSeconds)}–${fmtTime(b.toSeconds)}${COLUMN_SEPARATOR}${formatBurstSpells(b.spells)}`,
     );
     const t = b.dominantTarget;
     if (t) {

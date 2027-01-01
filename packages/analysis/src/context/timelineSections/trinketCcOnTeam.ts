@@ -59,6 +59,7 @@ import {
   ownerControlPressKit,
   ownerPressesRejectedDuring,
 } from "../controlRejectedPresses";
+import { CARRIER_TAGS } from "../promptCarrierGrammar";
 import { reflectLineRowKeys, reflectRowKey } from "../spellOutcomeLines";
 import type { TimelineCtx } from "./ctx";
 import { ccAvoidedCauses } from "./demonFormStartNote";
@@ -603,7 +604,7 @@ export function emitTrinketCcOnTeamEntries(
           // FT-T16 D15 "3c": with a SPELL_MISSED row of the cast on this
           // player, the first half is the log's own miss type; the second
           // half stays a fact standing next to it, not the row's reason.
-          `${fmtTime(avoided.atSeconds)}  [CC AVOIDED?]   ${pid(summary.playerName)}: ${avoided.spellName} (by ${actorLabel(avoided.sourceName, "enemy", avoided.sourceId)}${ccAvoidedCastTag(avoided)}) ${ccAvoidedOutcomeText(avoided)}; ${avoided.avoidanceSpellName}${avoidanceSourceTag(avoided.avoidanceSourceName, summary.playerName, avoided.avoidanceSourceId)} ${ccAvoidedAvoidanceState(avoided)}${ccAvoidedCauses([], formBehind(avoided))}${ccAvoidedRecastTag(avoided)}`,
+          `${fmtTime(avoided.atSeconds)}  ${CARRIER_TAGS.avoided}   ${pid(summary.playerName)}: ${avoided.spellName} (by ${actorLabel(avoided.sourceName, "enemy", avoided.sourceId)}${ccAvoidedCastTag(avoided)}) ${ccAvoidedOutcomeText(avoided)}; ${avoided.avoidanceSpellName}${avoidanceSourceTag(avoided.avoidanceSourceName, summary.playerName, avoided.avoidanceSourceId)} ${ccAvoidedAvoidanceState(avoided)}${ccAvoidedCauses([], formBehind(avoided))}${ccAvoidedRecastTag(avoided)}`,
         );
       }
     }
@@ -668,7 +669,7 @@ export function emitTrinketCcOnTeamEntries(
       }
       addEntry(
         imm.atSeconds,
-        `${fmtTime(imm.atSeconds)}  [CC AVOIDED?]   ${pid(summary.playerName)}: ${imm.spellName} (by ${actorLabel(imm.sourceName, "enemy", imm.sourceId)}${ccAvoidedCastTag(imm)}) logged ${missType}${ccAvoidedCauses(causes, formBehind(imm))}${ccAvoidedRecastTag(imm)}`,
+        `${fmtTime(imm.atSeconds)}  ${CARRIER_TAGS.avoided}   ${pid(summary.playerName)}: ${imm.spellName} (by ${actorLabel(imm.sourceName, "enemy", imm.sourceId)}${ccAvoidedCastTag(imm)}) logged ${missType}${ccAvoidedCauses(causes, formBehind(imm))}${ccAvoidedRecastTag(imm)}`,
       );
     }
   }

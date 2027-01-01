@@ -40,6 +40,7 @@ import {
 import { petCommands } from "../../utils/petCommands";
 import { fmtTime } from "../../utils/renderGrid";
 import { interruptImmuneWindows } from "../../utils/talentBehaviors";
+import { CARRIER_TAGS } from "../promptCarrierGrammar";
 import { resolveSummonOwner, summonKindOf } from "../timelineHelpers";
 import type { TimelineCtx } from "./ctx";
 
@@ -354,7 +355,7 @@ export function emitKickEntries(
             : `; back ${fmtTime(cdWholeSecond(backAtSeconds))}`;
       addEntry(
         atSeconds,
-        `${fmtTime(atSeconds)}  [KICK]   ${kicker} interrupted ${victim}${
+        `${fmtTime(atSeconds)}  ${CARRIER_TAGS.kick}   ${kicker} interrupted ${victim}${
           stoppedSpell ? `'s ${stoppedSpell}` : ""
         } (${kickSpell}${backSuffix})`,
       );
@@ -446,7 +447,7 @@ export function emitKickEntries(
     ].join(" + ");
     addEntry(
       atSeconds,
-      `${fmtTime(atSeconds)}  [KICK]   ${resolveKicker(kicker.name, kicker.id)}'s ${getEnglishSpellName(
+      `${fmtTime(atSeconds)}  ${CARRIER_TAGS.kick}   ${resolveKicker(kicker.name, kicker.id)}'s ${getEnglishSpellName(
         m.spellId,
         m.spellName ?? "interrupt",
       )} on ${friends.some((f) => f.id === friend.id) ? pid(friend.name) : enemyPid(friend.name)} missed — IMMUNE${why ? ` (${why})` : ""}`,
@@ -494,7 +495,7 @@ export function emitKickEntries(
     // a kick refused at a live cast has no outcome words: the tag alone
     addEntry(
       k.atSeconds,
-      `${fmtTime(k.atSeconds)}  [KICK]   your ${k.kickSpellName}${on} — ${`${reflectedKickOutcome(k) ?? targetOutcome}${kickMissTag(k, resolveKicker)}`.trim()}`,
+      `${fmtTime(k.atSeconds)}  ${CARRIER_TAGS.kick}   your ${k.kickSpellName}${on} — ${`${reflectedKickOutcome(k) ?? targetOutcome}${kickMissTag(k, resolveKicker)}`.trim()}`,
     );
   }
 

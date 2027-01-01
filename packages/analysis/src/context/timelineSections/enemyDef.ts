@@ -90,6 +90,7 @@ import {
   selfDefensiveLabelWords,
   selfDefensiveMechanism,
 } from "../../utils/selfDefensiveMechanism";
+import { CARRIER_TAGS } from "../promptCarrierGrammar";
 import { isChannelledPress } from "../timelineHelpers";
 import type { TimelineCtx } from "./ctx";
 
@@ -557,7 +558,7 @@ export function emitEnemyDefEntries(
         continue;
       addEntry(
         d.atSeconds,
-        `${fmtTime(d.atSeconds)}  [ENEMY DEF]   ${who}: ${line}`,
+        `${fmtTime(d.atSeconds)}  ${CARRIER_TAGS.defense}   ${who}: ${line}`,
       );
     }
     // fact11 D34: an immunity pressed with no aura the log shows
@@ -571,7 +572,7 @@ export function emitEnemyDefEntries(
       const who = `${enemyPid(enemy.name)} (${specToString(enemy.spec)})`;
       addEntry(
         p.atSeconds,
-        `${fmtTime(p.atSeconds)}  [ENEMY DEF]   ${who}: ${p.spellName} (${immuneLabelOf(p.auraId)}, ${ENEMY_DEF_NO_AURA_LOGGED})${burstTagAt(p.atSeconds)}`,
+        `${fmtTime(p.atSeconds)}  ${CARRIER_TAGS.defense}   ${who}: ${p.spellName} (${immuneLabelOf(p.auraId)}, ${ENEMY_DEF_NO_AURA_LOGGED})${burstTagAt(p.atSeconds)}`,
       );
     }
   }

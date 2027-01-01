@@ -30,6 +30,7 @@ import {
   readLogLines,
   unreadableLog,
 } from "../../src/corpus/logLines";
+import { renderedRoster } from "../../src/quality/renderedRoster";
 import { timed } from "./timing";
 
 export interface IContextFile {
@@ -437,30 +438,14 @@ export function forEachContext(
       continue;
     }
     const lines = text.split("\n");
-    const pidName = new Map<string, string>();
-    for (const l of lines) {
-      const u = /<unit id="(\d+)" name="([^"]+)"/.exec(l);
-      if (u) pidName.set(u[1]!, u[2]!);
-    }
-    const pidByName = new Map<string, string>();
-    for (const [pid, n] of pidName) pidByName.set(n, pid);
-    // the rendered roster and this parse must name the round's units alike:
-    // every check finds a unit's lines through its name (`pidOf`), so a
-    // capture rendered by a parser that names a unit differently (T78: a
-    // player logged bare first is named in its realm form) leaves that
-    // unit's rows unchecked without a word — 605 one round, enemyDefForward
-    // checked 10 -> 0. Unmapped fails the run instead.
-    const unparsed = [...pidName].filter(([, n]) => !r.byName.has(n));
-    if (unparsed.length > 0) {
+    const roster = renderedRoster(lines, r.players, ownerName);
+    if (roster.kind !== "ok") {
       unmapped.push(
-        unmappedEntry(
-          where,
-          archive,
-          `roster unit ${unparsed.map(([pid]) => pid).join(", ")} is not a unit of this parse under that name — the capture was rendered by another parser; render it again with this code`,
-        ),
+        unmappedEntry(where, archive, `roster ${roster.kind}: ${roster.reason}. If another parser rendered the capture, render it again with this code.`),
       );
       continue;
     }
+    const { pidName, pidByName,playerByName } = roster;
     visit({
       f,
       where,
@@ -478,9 +463,9 @@ export function forEachContext(
       players: r.players,
       byName: r.byName,
       unitOfPid: (pid) =>
-        pid ? r.byName.get(pidName.get(pid) ?? "") : undefined,
+        pid ? playerByName.get(pidName.get(pid) ?? "") : undefined,
       pidOf: (n) => pidByName.get(n),
-      owner: r.byName.get(ownerName),
+      owner: playerByName.get(ownerName),
       start: r.start,
       end: r.end,
       roundEndAt: r.roundEndAt,

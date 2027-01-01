@@ -28,6 +28,7 @@
 import type { ICombatUnit } from "@gladlog/parser-compat";
 import { CombatUnitReaction, LogEvent } from "@gladlog/parser-compat";
 
+import { CARRIER_TAGS } from "../context/promptCarrierGrammar";
 import { resolveSummonOwner, summonKindOf } from "../context/timelineHelpers";
 import { ROOT_DR_IDS, ROOT_SPELL_IDS } from "../data/rootSpells";
 import { getEnglishSpellName } from "../data/spellEffectData";
@@ -588,7 +589,7 @@ export function computeRootReachability(
   return out.sort((a, b) => a.atSeconds - b.atSeconds);
 }
 
-export const ROOT_ENTRY_TAG = "[ROOT]   ";
+export const ROOT_ENTRY_TAG = CARRIER_TAGS.root + "   ";
 
 /**
  * How a `[ROOT]` line states its reach count (user ruling 2026-12-27,

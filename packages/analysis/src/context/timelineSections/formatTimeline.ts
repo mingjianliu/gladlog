@@ -54,6 +54,7 @@ import { ROOT_SAMPLED_SECONDS_LEGEND } from "../../utils/rootReachability";
 import {
   ROUND_ENDED_WORDS,
   roundEndLegend,
+  SOLO_SHUFFLE_BRACKET,
   statesRoundEnd,
 } from "../../utils/roundEnd";
 import { selfDefensiveLabelLegends } from "../../utils/selfDefensiveMechanism";
@@ -609,6 +610,288 @@ export function formatTimeline(
     cloakRecaps,
   );
   const outputLines: string[] = [
+    ...timelineLegendLines(false, {
+      noAura: enemyDefLines.some((l) =>
+        l.includes(`immune, ${ENEMY_DEF_NO_AURA_LOGGED}`),
+      ),
+      alsoOn: enemyDefLines.some((l) => l.includes("; also on ")),
+      shield: enemyDefLines.some(isShieldOnEnemyCdLine),
+      feign: enemyDefLines.some((l) => l.includes(FEIGN_NO_TACTICS_NOTE)),
+      rangedIntoEvasion: enemyDefLines.some((l) => l.includes(RANGED_INTO_EVASION_WORDS)),
+      endedByHit: enemyDefLines.some((l) =>
+        l.includes(`— ${ENEMY_DEF_ENDED_BY_HIT}`),
+      ),
+      readTo: burstAnsweredEntries.some((e) =>
+        /; \S+ bottomed at .* \(read to /.test(e.line),
+      ),
+      controlTarget: burstAnsweredEntries.some((e) => e.namesControlTarget),
+      healProc: entries.some((e) =>
+        (e.lines as string[]).some(
+          (l) => l.includes("] [PROC] ") && l.includes(` ${HEAL_PROC_LABEL}`),
+        ),
+      ),
+      defensiveLegends: selfDefensiveLabelLegends(
+        enemyDefLines,
+        selfSaveReductionNames(),
+      ),
+      formLegends: demonFormNoteLegend(entries.flatMap((e) => e.lines)),
+      cloakLegends,
+      bracket,
+      dmgSpikesNotListedLine,
+      deathUnusedRendered,
+      ccWastedRendered,
+      ccInWindowRendered,
+      jukedByFakeRendered,
+      kickHitNothingRendered,
+      resOutOfReachRows: resOutOfReachRows > 0,
+      resCcRoundEndRendered,
+      noManaRendered,
+      forbearanceRendered,
+      hypothermiaRendered,
+      maybeLockedRendered,
+      stateRendered,
+      mixedSchoolSourceRendered,
+      deferralTagRendered,
+      rootLinesRendered: ctx.params.rootLinesRendered,
+      healerExposureLinesRendered: ctx.params.healerExposureLinesRendered,
+      ghostRendered,
+      spikeGhostEndRendered,
+      silenceLineCount: silenceLineCount > 0,
+      backlashSilenceLineRendered,
+      disarmLineCount: disarmLineCount > 0,
+      gripLineCount: gripLineCount > 0,
+      trinketLastUsedCount: trinketLastUsedCount > 0,
+      pressedDuringRendered,
+      roundEndStatedRendered,
+      castStoppedRendered,
+      offListPressRendered,
+      offListPressUnseenRendered,
+      ccAvoidedDrLinesRendered: ccAvoidedDrLines.length > 0,
+      ccAvoidedAuraListed,
+      ccAvoidedListedRendered: ccAvoidedListed.length > 0,
+      ccNotLandedRendered,
+      noCcAuraRendered,
+      guardianSaveRendered,
+      purgeableCountRendered,
+      karmaFeedRendered,
+      enemyTrinketCount: enemyTrinketCount > 0,
+      ordinalRendered: enemyCdRender.ordinalRendered,
+      procRendered: enemyCdRender.procRendered,
+      unseenRendered: enemyCdRender.unseenRendered,
+      utilityRendered: enemyCdRender.utilityRendered,
+      healCdRendered: enemyCdRender.healCdRendered,
+      healCdNoPressRendered: enemyCdRender.healCdNoPressRendered,
+      nextSpikeRendered,
+      interruptNoteRendered,
+      healingBlockRendered,
+      healingRoundOverRendered,
+      ownAuraClauseRendered,
+      rotPressureRendered,
+      isHealer,
+      burstAnsweredEntriesRendered: burstAnsweredEntries.length > 0,
+      cdPriorEntriesRendered: cdPriorEntries.length > 0,
+      stackedDefensiveEntriesRendered: stackedDefensiveEntries.length > 0,
+      drClashEntriesRendered: drClashEntries.length > 0,
+      procLinesEmitted,
+      nextSpikeSubSecondRendered,
+      matchEndGhostRendered,
+    }),
+    "",
+    `[PERSPECTIVE: Log Owner - ${ownerSpec}]`,
+    ownerPerspectiveNote(ownerSpec, pid(owner.name)),
+    "",
+  ];
+  for (const entry of entries) {
+    outputLines.push(...(entry.lines as string[]));
+  }
+
+  outputLines.push(
+    ...buildKillSequenceBlock({
+      matchStartMs,
+      matchEndSeconds,
+      owner,
+      friends,
+      enemies: enemies ?? [],
+      ownerCDs,
+      teammateCDs,
+      enemyCDTimeline,
+      ccTrinketSummaries,
+      friendlyDeaths,
+      enemyDeaths,
+      isHealer,
+      pid,
+      actorLabel,
+      playerIdMap,
+      enemyIdMap,
+      summonOwners,
+      unitNames,
+      rosterSides,
+      allUnits,
+      rejectRunsPrinted: ctx.rejectRunsPrinted,
+      zoneId: ctx.params.zoneId,
+      combat: ctx.params.combat,
+    }),
+  );
+
+  outputLines.push(...matchEndLines);
+
+  // GH #99 item 5 (user ruling 2026-09-22): drop the no-change [RES] rows
+  // whose every fact the surviving text already states — same predicate the
+  // eval gate `checkResNoChangeRowsPruned` re-applies to the rendered prompt.
+  return pruneZeroLossResRows(outputLines).join("\n");
+}
+
+// The renderer supplies its eligibility decisions. A text-only verifier can
+// enumerate the same wording without fabricating a round or reading a log.
+function timelineLegendLines(
+  includeAll: boolean,
+  {
+    noAura = includeAll,
+    alsoOn = includeAll,
+    shield = includeAll,
+    feign = includeAll,
+    rangedIntoEvasion = includeAll,
+    endedByHit = includeAll,
+    readTo = includeAll,
+    controlTarget = includeAll,
+    healProc = includeAll,
+    defensiveLegends = [],
+    formLegends = [],
+    cloakLegends = [],
+    bracket = undefined,
+    dmgSpikesNotListedLine = undefined,
+    deathUnusedRendered = includeAll,
+    ccWastedRendered = includeAll,
+    ccInWindowRendered = includeAll,
+    jukedByFakeRendered = includeAll,
+    kickHitNothingRendered = includeAll,
+    resOutOfReachRows = includeAll,
+    resCcRoundEndRendered = includeAll,
+    noManaRendered = includeAll,
+    forbearanceRendered = includeAll,
+    hypothermiaRendered = includeAll,
+    maybeLockedRendered = includeAll,
+    stateRendered = includeAll,
+    mixedSchoolSourceRendered = includeAll,
+    deferralTagRendered = includeAll,
+    rootLinesRendered = includeAll,
+    healerExposureLinesRendered = includeAll,
+    ghostRendered = includeAll,
+    spikeGhostEndRendered = includeAll,
+    silenceLineCount = includeAll,
+    backlashSilenceLineRendered = includeAll,
+    disarmLineCount = includeAll,
+    gripLineCount = includeAll,
+    trinketLastUsedCount = includeAll,
+    pressedDuringRendered = includeAll,
+    roundEndStatedRendered = includeAll,
+    castStoppedRendered = includeAll,
+    offListPressRendered = includeAll,
+    offListPressUnseenRendered = includeAll,
+    ccAvoidedDrLinesRendered = includeAll,
+    ccAvoidedAuraListed = includeAll,
+    ccAvoidedListedRendered = includeAll,
+    ccNotLandedRendered = includeAll,
+    noCcAuraRendered = includeAll,
+    guardianSaveRendered = includeAll,
+    purgeableCountRendered = includeAll,
+    karmaFeedRendered = includeAll,
+    enemyTrinketCount = includeAll,
+    ordinalRendered = includeAll,
+    procRendered = includeAll,
+    unseenRendered = includeAll,
+    utilityRendered = includeAll,
+    healCdRendered = includeAll,
+    healCdNoPressRendered = includeAll,
+    nextSpikeRendered = includeAll,
+    interruptNoteRendered = includeAll,
+    healingBlockRendered = includeAll,
+    healingRoundOverRendered = includeAll,
+    ownAuraClauseRendered = includeAll,
+    rotPressureRendered = includeAll,
+    isHealer = includeAll,
+    burstAnsweredEntriesRendered = includeAll,
+    cdPriorEntriesRendered = includeAll,
+    stackedDefensiveEntriesRendered = includeAll,
+    drClashEntriesRendered = includeAll,
+    procLinesEmitted = includeAll,
+    nextSpikeSubSecondRendered = includeAll,
+    matchEndGhostRendered = includeAll,
+  }: {
+    noAura?: boolean;
+    alsoOn?: boolean;
+    shield?: boolean;
+    feign?: boolean;
+    rangedIntoEvasion?: boolean;
+    endedByHit?: boolean;
+    readTo?: boolean;
+    controlTarget?: boolean;
+    healProc?: boolean;
+    defensiveLegends?: readonly string[];
+    formLegends?: readonly string[];
+    cloakLegends?: readonly string[];
+    bracket?: string | undefined;
+    dmgSpikesNotListedLine?: string | undefined | null;
+    deathUnusedRendered?: boolean;
+    ccWastedRendered?: boolean;
+    ccInWindowRendered?: boolean;
+    jukedByFakeRendered?: boolean;
+    kickHitNothingRendered?: boolean;
+    resOutOfReachRows?: boolean;
+    resCcRoundEndRendered?: boolean;
+    noManaRendered?: boolean;
+    forbearanceRendered?: boolean;
+    hypothermiaRendered?: boolean;
+    maybeLockedRendered?: boolean;
+    stateRendered?: boolean;
+    mixedSchoolSourceRendered?: boolean;
+    deferralTagRendered?: boolean;
+    rootLinesRendered?: boolean;
+    healerExposureLinesRendered?: boolean;
+    ghostRendered?: boolean;
+    spikeGhostEndRendered?: boolean;
+    silenceLineCount?: boolean;
+    backlashSilenceLineRendered?: boolean;
+    disarmLineCount?: boolean;
+    gripLineCount?: boolean;
+    trinketLastUsedCount?: boolean;
+    pressedDuringRendered?: boolean;
+    roundEndStatedRendered?: boolean;
+    castStoppedRendered?: boolean;
+    offListPressRendered?: boolean;
+    offListPressUnseenRendered?: boolean;
+    ccAvoidedDrLinesRendered?: boolean;
+    ccAvoidedAuraListed?: boolean;
+    ccAvoidedListedRendered?: boolean;
+    ccNotLandedRendered?: boolean;
+    noCcAuraRendered?: boolean;
+    guardianSaveRendered?: boolean;
+    purgeableCountRendered?: boolean;
+    karmaFeedRendered?: boolean;
+    enemyTrinketCount?: boolean;
+    ordinalRendered?: boolean;
+    procRendered?: boolean;
+    unseenRendered?: boolean;
+    utilityRendered?: boolean;
+    healCdRendered?: boolean;
+    healCdNoPressRendered?: boolean;
+    nextSpikeRendered?: boolean;
+    interruptNoteRendered?: boolean;
+    healingBlockRendered?: boolean;
+    healingRoundOverRendered?: boolean;
+    ownAuraClauseRendered?: boolean;
+    rotPressureRendered?: boolean;
+    isHealer?: boolean;
+    burstAnsweredEntriesRendered?: boolean;
+    cdPriorEntriesRendered?: boolean;
+    stackedDefensiveEntriesRendered?: boolean;
+    drClashEntriesRendered?: boolean;
+    procLinesEmitted?: boolean;
+    nextSpikeSubSecondRendered?: boolean;
+    matchEndGhostRendered?: boolean;
+  } = {},
+): string[] {
+  return [
     "MATCH TIMELINE",
     "  Units: M = Million damage (1,000,000), k = Thousand damage (1,000)",
     // 2026-07-18 baseline: two independent responders read [DR: Full] backwards
@@ -635,7 +918,7 @@ export function formatTimeline(
     ...(ccInWindowRendered ? [ENEMY_CC_IN_WINDOW_LEGEND] : []),
     ...(jukedByFakeRendered ? [jukedByFakeLegend()] : []),
     ...(kickHitNothingRendered ? [KICK_HIT_NOTHING_LEGEND] : []),
-    ...(resOutOfReachRows > 0
+    ...(resOutOfReachRows
       ? [
           "  On the [RES] row under a friendly [DEATH], a positional cooldown (Darkness: it covers only a small area around its",
           "    caster) whose holder stood out of its reach of the dying player is left out of `rdy:` — it was off cooldown, but",
@@ -744,9 +1027,9 @@ export function formatTimeline(
     // question 20, option B (user ruling 2026-12-27): what the count is —
     // legended when a [ROOT] line is merged in (the F-C16 convention; the
     // lines are `buildMatchContext`'s inserts, not entries of this timeline)
-    ...(ctx.params.rootLinesRendered ? [ROOT_SAMPLED_SECONDS_LEGEND] : []),
+    ...(rootLinesRendered ? [ROOT_SAMPLED_SECONDS_LEGEND] : []),
     // GH #225 R4 (user ruling 2026-12-02): what the burst label is relative to
-    ...(ctx.params.healerExposureLinesRendered
+    ...(healerExposureLinesRendered
       ? [...HEALER_EXPOSURE_DANGER_LEGEND, ...HEALER_EXPOSURE_SIGHT_LEGEND]
       : []),
     "  [OFFENSIVE WINDOW] `X on <unit>` = damage DEALT TO that unit (it is the victim, not the dealer);",
@@ -766,14 +1049,12 @@ export function formatTimeline(
     "    line with them) — how long it lasted is unknown: it is NOT the full duration, and the unit may have been hit seconds later.",
     "    `immune` = full immunity, or the unit could not be hit while it lasted (Burrow, Time Stop, Mass Invisibility, Vanish);",
     // fact11 D34 / D45: shown only when a line carries them
-    ...(enemyDefLines.some((l) =>
-      l.includes(`immune, ${ENEMY_DEF_NO_AURA_LOGGED}`),
-    )
+    ...(noAura
       ? [
           `    \`(immune, ${ENEMY_DEF_NO_AURA_LOGGED})\` = the press is logged, its aura never is — when it took effect and for how long is unknown;`,
         ]
       : []),
-    ...(enemyDefLines.some((l) => l.includes("; also on "))
+    ...(alsoOn
       ? [
           "    `; also on N(X), …` inside an immunity's parens = the same press put that immunity on those teammates of the caster at the same instant;",
         ]
@@ -782,15 +1063,15 @@ export function formatTimeline(
     "    `defers Nk` = Time Dilation: it held back Nk of the damage while it was up (half of each hit) — no reduction: that damage lands on the unit later as its own `deferred Time Dilation` ticks, from about 1 s after the first hit it held, and counts when it lands;",
     schoolImmunityLegend(cloakLegends.length > 0),
     ...cloakLegends,
-    ...(enemyDefLines.some((l) => l.includes(RANGED_INTO_EVASION_WORDS))
+    ...(rangedIntoEvasion
       ? RANGED_INTO_EVASION_LEGEND
       : []),
-    ...(enemyDefLines.some(isShieldOnEnemyCdLine)
+    ...(shield
       ? [
           "    Ultimate Penitence is one [ENEMY CD] line carrying these same readings: it is an offensive cooldown that also shields the caster;",
         ]
       : []),
-    ...(enemyDefLines.some((l) => l.includes(FEIGN_NO_TACTICS_NOTE))
+    ...(feign
       ? [
           `    \`(${FEIGN_NO_TACTICS_NOTE})\` = a Feign Death of a hunter without the Survival Tactics PvP talent: it drops the hunter as a target and stops casts aimed at it, shields nothing, and the log writes no end for it — a fact only: KILL ATTEMPTS never names it;`,
         ]
@@ -803,7 +1084,7 @@ export function formatTimeline(
     "    An aura that ended before its full duration says why when the log does: `— dispelled by X's Spell` /",
     "    `— stolen by …`, `— ended at death` / `— its target died`, `— used up, absorbed Nk` / `— used up` (an absorb eaten through);",
     "    `— removed early` = it ended early and the log gives no cause (cancelled, broken or replaced);",
-    ...(enemyDefLines.some((l) => l.includes(`— ${ENEMY_DEF_ENDED_BY_HIT}`))
+    ...(endedByHit
       ? [
           `    \`— ${ENEMY_DEF_ENDED_BY_HIT}\` = Vanish, Burrow or Mass Invisibility took an attack aimed at its holder more than 1 s in: the immunity ends at that hit (its aura can stay up);`,
         ]
@@ -831,9 +1112,7 @@ export function formatTimeline(
     // own entry says so, by name (`selfReductionLegend`).
     "    Any other word in that parenthesis = what the ability does, from the game's data — not why it was pressed, and not",
     "    that it saved anyone.",
-    ...selfDefensiveLabelLegends(enemyDefLines, selfSaveReductionNames()).map(
-      (l) => `    ${l}`,
-    ),
+    ...defensiveLegends.map((l) => `    ${l}`),
     "    `[friendly offensive CD active]` indicates at least one friendly offensive cooldown was active at the instant of the press.",
     "    `(at N% HP)` / `(target at N% HP)` reflects the target's HP at the press (just before the press's own",
     "    heal), not the [STATE] reading of that second.",
@@ -856,7 +1135,7 @@ export function formatTimeline(
           "  `A% -> ghost` on a [DMG SPIKE] line = its last second is a Spirit of Redemption second (no HP reading); a `low` before it is still printed.",
         ]
       : []),
-    ...(silenceLineCount > 0
+    ...(silenceLineCount
       ? [
           "  [SILENCE] = that player was silenced from that second for the stated time: no spell a silence stops — most spells;",
           "    the abilities the game data marks as not stopped by a silence (many melee strikes, forms, some defensives and",
@@ -869,12 +1148,12 @@ export function formatTimeline(
             : []),
         ]
       : []),
-    ...(disarmLineCount > 0
+    ...(disarmLineCount
       ? [
           "  [DISARM] = a disarm on that player (your team's or an enemy): weapon abilities are locked, spells are not. `trinket broke this disarm` = a PvP trinket ended it early.",
         ]
       : []),
-    ...(gripLineCount > 0
+    ...(gripLineCount
       ? [
           "  [GRIP] = an enemy Death Knight's Death Grip on that player: it is pulled to the Death Knight at that second. A",
           "    displacement with no control aura, so it is on no [CC ON TEAM] line; `did not land (…)` = the pull failed.",
@@ -882,7 +1161,7 @@ export function formatTimeline(
       : []),
     // B4a (user ruling 2026-10-06): the clause states where the cooldown
     // went; the guard is part of the ruling ("不得据此说饰品交早了")
-    ...(trinketLastUsedCount > 0
+    ...(trinketLastUsedCount
       ? [
           "  `trinket: ON CD (Ns left; last used m:ss on X)` = when that player's PvP trinket was last pressed and the control or",
           "    disarm it broke (no `on X` = the log ties no control to that press). It says where the cooldown went, nothing",
@@ -903,15 +1182,15 @@ export function formatTimeline(
     ...(castStoppedRendered ? CAST_STOPPED_LEGEND : []),
     ...(offListPressRendered ? OFF_LIST_PRESS_LEGEND : []),
     ...(offListPressUnseenRendered ? OFF_LIST_PRESS_UNSEEN_LEGEND : []),
-    ...(ccAvoidedDrLines.length > 0 ? CC_AVOIDED_DR_LEGEND : []),
+    ...(ccAvoidedDrLinesRendered ? CC_AVOIDED_DR_LEGEND : []),
     ...(ccAvoidedAuraListed
       ? CC_AVOIDED_SEVERAL_LEGEND
-      : ccAvoidedListed.length > 0
-        ? ccAvoidedListedLegend(ccAvoidedDrLines.length > 0)
+      : ccAvoidedListedRendered
+        ? ccAvoidedListedLegend(ccAvoidedDrLinesRendered)
         : []),
     ...(ccNotLandedRendered ? CC_NOT_LANDED_LEGEND : []),
     ...(noCcAuraRendered ? NO_CC_AURA_LOGGED_LEGEND : []),
-    ...demonFormNoteLegend(entries.flatMap((e) => e.lines)),
+    ...formLegends,
     ...(guardianSaveRendered
       ? [
           "  `| save triggered Ns later (m:ss)` on a Guardian Spirit line = at m:ss the buff absorbed a hit that would have",
@@ -939,7 +1218,7 @@ export function formatTimeline(
           "    the damage went — not a verdict on anyone.",
         ]
       : []),
-    ...(enemyTrinketCount > 0
+    ...(enemyTrinketCount
       ? [
           "  [ENEMY TRINKET] = an enemy used PvP trinket; `out of <spell> (by <source>)` indicates breaking out of that CC.",
           "    `used <ability>` in place of `PvP trinket` = a racial press (Will to Survive, Will of the Forsaken, Stoneform and",
@@ -950,37 +1229,37 @@ export function formatTimeline(
         ]
       : []),
     // F-C2 (triage res-readiness): the cast ordinal has its own notation
-    ...(enemyCdRender.ordinalRendered
+    ...(ordinalRendered
       ? [
           "  `(cast k of N)` on [ENEMY CD] / [ENEMY HEAL CD] / [ENEMY UTILITY] = the k-th of N casts of that spell this round (not charges); a variant sharing its cooldown counts with it under its own name (The Hunt / Predator's Wake).",
         ]
       : []),
     // FT-T06: an effect a talent triggers is not a cast
-    ...(enemyCdRender.procRendered
+    ...(procRendered
       ? [
           "  `(proc k of N[, with X])` on [ENEMY CD] = an effect a talent triggers: it has no button and no cooldown of its",
           "    own; `with X` = the cast it came with. It is still a burst effect on that unit.",
         ]
       : []),
     // corpusFactScan hiddenPressUnused: a press made while the enemy was unseen
-    ...(enemyCdRender.unseenRendered
+    ...(unseenRendered
       ? [
           `  \`${ENEMY_DEF_UNSEEN_PRESS_TAG}\` on [ENEMY CD] / [ENEMY HEAL CD] = pressed while the enemy was out of the log's sight (the press row is lost); the line stands where the log showed its aura again, the latest the press can have been.`,
         ]
       : []),
     // fact1215 C7: an enemy's utility press, a fact line only
-    ...(enemyCdRender.utilityRendered
+    ...(utilityRendered
       ? [
           "  [ENEMY UTILITY] = an enemy pressed a utility cooldown (Smoke Bomb, Tremor Totem, …): when it",
           "    was pressed, nothing more. It is not an offensive burst or a defensive and opens no [OFFENSIVE WINDOW].",
         ]
       : []),
     // F-E8 (A26 = A): the healer throughput tag, outside the burst windows
-    ...(enemyCdRender.healCdRendered
+    ...(healCdRendered
       ? [
           "  [ENEMY HEAL CD] = an enemy pressed a major healing / throughput cooldown (Divine Hymn, Apotheosis,",
           "    Avenging Crusader, …); it is not an offensive burst and opens no [OFFENSIVE WINDOW].",
-          ...(enemyCdRender.healCdNoPressRendered
+          ...(healCdNoPressRendered
             ? [
                 "    `(no press)` = its aura went up with no press of it (a talent's proc): the button was not spent.",
               ]
@@ -1017,73 +1296,36 @@ export function formatTimeline(
         ]
       : []),
     // Conditional: a round with no such line pays no tokens for its legend.
-    ...(burstAnsweredEntries.length > 0 ? BURST_ANSWERED_LEGEND : []),
-    ...(burstAnsweredEntries.some((e) =>
-      /; \S+ bottomed at .* \(read to /.test(e.line),
-    )
-      ? [BURST_ANSWERED_READ_TO_LEGEND]
-      : []),
-    ...(burstAnsweredEntries.some((e) => e.namesControlTarget)
-      ? [BURST_ANSWERED_CONTROL_LEGEND]
-      : []),
-    ...(cdPriorEntries.length > 0 ? CD_PRIOR_LEGEND : []),
-    ...(stackedDefensiveEntries.length > 0 ? STACKED_DEFENSIVES_LEGEND : []),
-    ...(drClashEntries.length > 0 ? DR_CLASH_LEGEND : []),
+    ...(burstAnsweredEntriesRendered ? BURST_ANSWERED_LEGEND : []),
+    ...(readTo ? [BURST_ANSWERED_READ_TO_LEGEND] : []),
+    ...(controlTarget ? [BURST_ANSWERED_CONTROL_LEGEND] : []),
+    ...(cdPriorEntriesRendered ? CD_PRIOR_LEGEND : []),
+    ...(stackedDefensiveEntriesRendered ? STACKED_DEFENSIVES_LEGEND : []),
+    ...(drClashEntriesRendered ? DR_CLASH_LEGEND : []),
     ...(procLinesEmitted
       ? [
           `[PROC] = an effect with no press of that button paired to it in the round's log (a passive or a talent-replaced button; \`(no press)\` = a cooldown's aura that no press inside the round put up — a talent or another spell put it up, or the press fell outside the round's start or end); the [PROC] line itself is not a press. \`(with X)\` = it went out together with that player's press of X (within ${PROC_TRIGGER_LEAD_MS} ms), as it did again and again this round (Radiant Glory's Avenging Wrath with Wake of Ashes) — its timing is X's press; without it, it is never a timing or choice to judge. \`(cheat-death proc)\` = a talent (${CHEAT_DEATH_PROC_NAMES.join(" / ")}) refused a killing blow on that player — a passive, not a press, and they could still be hit.`,
         ]
       : []),
-    ...(entries.some((e) =>
-      (e.lines as string[]).some(
-        (l) => l.includes("] [PROC] ") && l.includes(` ${HEAL_PROC_LABEL}`),
-      ),
-    )
-      ? [HEAL_PROC_LEGEND]
-      : []),
-    // last: its gate holds what may follow it
-    ...(shieldOnEnemyLineCount > 0 ? SHIELD_ON_ENEMY_LEGEND : []),
-    "",
-    `[PERSPECTIVE: Log Owner - ${ownerSpec}]`,
-    ownerPerspectiveNote(ownerSpec, pid(owner.name)),
-    "",
+    ...(healProc ? [HEAL_PROC_LEGEND] : []),
   ];
-  for (const entry of entries) {
-    outputLines.push(...(entry.lines as string[]));
-  }
+}
 
-  outputLines.push(
-    ...buildKillSequenceBlock({
-      matchStartMs,
-      matchEndSeconds,
-      owner,
-      friends,
-      enemies: enemies ?? [],
-      ownerCDs,
-      teammateCDs,
-      enemyCDTimeline,
-      ccTrinketSummaries,
-      friendlyDeaths,
-      enemyDeaths,
-      isHealer,
-      pid,
-      actorLabel,
-      playerIdMap,
-      enemyIdMap,
-      summonOwners,
-      unitNames,
-      rosterSides,
-      allUnits,
-      rejectRunsPrinted: ctx.rejectRunsPrinted,
-      zoneId: ctx.params.zoneId,
-      combat: ctx.params.combat,
+// Exact lines only. Include both sides of wording switches. Per-round
+// notes (cloak recaps, defensive names and form notes) are supplied by
+// the producer and contain no carrier tags.
+export function allTimelineLegendLines(): ReadonlySet<string> {
+  return new Set([
+    ...timelineLegendLines(true),
+    ...timelineLegendLines(true, {
+      ccAvoidedAuraListed: false,
+      matchEndGhostRendered: false,
+      nextSpikeSubSecondRendered: false,
+      bracket: SOLO_SHUFFLE_BRACKET,
     }),
-  );
-
-  outputLines.push(...matchEndLines);
-
-  // GH #99 item 5 (user ruling 2026-09-22): drop the no-change [RES] rows
-  // whose every fact the surviving text already states — same predicate the
-  // eval gate `checkResNoChangeRowsPruned` re-applies to the rendered prompt.
-  return pruneZeroLossResRows(outputLines).join("\n");
+    ...ccAvoidedListedLegend(false),
+    schoolImmunityLegend(true),
+    // Earlier short form present in stored captures and gate fixtures.
+    "  [ROOT] = a root that left its target unable to reach anyone",
+  ]);
 }

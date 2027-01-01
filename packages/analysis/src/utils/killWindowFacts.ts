@@ -28,6 +28,7 @@ import {
   enemyHealerCcWindows,
   enemyHealerFactOnlyLocks,
 } from "../analysis/candidates/cooldownTiming";
+import { CARRIER_TAGS } from "../context/promptCarrierGrammar";
 import { isHasteScaledCooldown } from "../data/hasteScaledCooldowns";
 import {
   castSpellName,
@@ -584,7 +585,7 @@ export function buildDpsKillWindowLines(
         ? "never punished"
         : `not punished — not accountable (${killWindowAcquittal(f)})`;
       lines.push(
-        `  [VULNERABLE] ${fmtTime(w.fromSeconds)}–${fmtTime(w.toSeconds)} on ${w.targetSpec} (${w.targetName}): no major defensives, ${verdict} (${teamDamageTotalClause(w.friendlyDamageInWindow, w.friendlyAbsorbedInWindow)}); ${killWindowFactsSuffix(f)}.`,
+        `  ${CARRIER_TAGS.vulnerable} ${fmtTime(w.fromSeconds)}–${fmtTime(w.toSeconds)} on ${w.targetSpec} (${w.targetName}): no major defensives, ${verdict} (${teamDamageTotalClause(w.friendlyDamageInWindow, w.friendlyAbsorbedInWindow)}); ${killWindowFactsSuffix(f)}.`,
       );
     }
   }

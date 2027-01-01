@@ -12,7 +12,6 @@
  *   Pressured — only 50% DR threats in LoS, trinket available
  *   Safe      — all threats pillar-blocked or healer Immune in all relevant categories
  */
-
 import {
   AtomicArenaCombat,
   CombatUnitReaction,
@@ -22,6 +21,7 @@ import {
 } from "@gladlog/parser-compat";
 
 import { damageImmuneControlUpAt } from "../analysis/candidates/massDispel";
+import { CARRIER_TAGS } from "../context/promptCarrierGrammar";
 import { BACKLASH_AURA_CC_TYPE } from "../data/backlashCc";
 import { castsOfEffectAura, effectAuraViaName } from "../data/castEffectAuras";
 import { getEnglishSpellName } from "../data/spellEffectData";
@@ -1127,7 +1127,7 @@ export function analyzeHealerExposureAtBurst(
 // that actually varies window to window: trinket, DR level, LoS, verdict.
 // ---------------------------------------------------------------------------
 
-const EXPOSURE_ENTRY_TAG = "[HEALER EXPOSURE]   ";
+const EXPOSURE_ENTRY_TAG = CARRIER_TAGS.exposure + "   ";
 
 /**
  * GH #225 R4 (user ruling 2026-12-02): the line's `<label> burst` stays, and

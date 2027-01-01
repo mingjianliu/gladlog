@@ -30,7 +30,7 @@ import { REFUSED_PRESSES_LEGEND } from "@gladlog/analysis/src/utils/refusedPress
 import { existsSync, mkdtempSync, readdirSync, readFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 
 import { buildCorpus, type IndexEntry } from "../src/corpus/buildCorpus";
 import type { CoverageManifest } from "../src/quality/coverageManifest";
@@ -49,6 +49,25 @@ const logs =
 const d = logs.length > 0 ? describe : describe.skip;
 
 d("real logs → prompts → every hardFailure gate", () => {
+  // Count across all six combinations. VULNERABLE has no healer example
+  // in the public fixtures; promptCarriers tests its renderer directly.
+  const parsed = new Map<string, number>();
+  afterAll(() => {
+    for (const gate of [
+      "checkRootSampledSeconds",
+      "checkDeathSetupGaps",
+      "checkSyncWindowRefConsistency",
+      "checkKarmaFedClause",
+      "checkHealingShortTail",
+      "checkCcEndCauseNotLogged",
+      "checkBurstLedgerSpellSpans",
+      "checkCcAvoidedMissType",
+      "checkHealerExposureLegendCarrier",
+      "checkOffensiveWindowSpikeMarker",
+      "checkMenuTRenderGrid",
+    ])
+      expect(parsed.get(gate) ?? 0, gate).toBeGreaterThan(0);
+  });
   for (const prompt of ["context", "findings"] as const)
     for (const ownerFilter of ["healer", "dps", "recorder"] as const)
       it(`${ownerFilter} view, ${prompt} prompt: every round built, no hardFailure`, async () => {
@@ -93,7 +112,10 @@ d("real logs → prompts → every hardFailure gate", () => {
           menuRows += text
             .split("\n")
             .filter((l) => l.trimStart().startsWith("- id=")).length;
-          for (const f of checkMatch(e, text, manifest).hardFailures)
+          const { hardFailures, carrierCounts } = checkMatch(e, text, manifest);
+          for (const [gate, counts] of Object.entries(carrierCounts))
+            parsed.set(gate, (parsed.get(gate) ?? 0) + counts.parsed);
+          for (const f of hardFailures)
             failures.push(`${nnn} ${e.matchId.slice(0, 8)}: ${f}`);
         }
         // the findings prompt carries the candidate menu the gates read; the

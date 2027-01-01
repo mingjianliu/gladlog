@@ -65,6 +65,7 @@ import * as matchTimelineSections from "@gladlog/analysis/src/context/matchTimel
 import * as observedConsequences from "@gladlog/analysis/src/context/observedConsequences";
 import * as peakSpikePlacement from "@gladlog/analysis/src/context/peakSpikePlacement";
 import * as peelOptions from "@gladlog/analysis/src/context/peelOptions";
+import * as grammar from "@gladlog/analysis/src/context/promptCarrierGrammar";
 import * as resLedgerPrune from "@gladlog/analysis/src/context/resLedgerPrune";
 import * as resourceSnapshot from "@gladlog/analysis/src/context/resourceSnapshot";
 import * as resRowMod from "@gladlog/analysis/src/context/resRow";
@@ -75,6 +76,7 @@ import * as timelineCastStopped from "@gladlog/analysis/src/context/timelineSect
 import * as demonFormStartNote from "@gladlog/analysis/src/context/timelineSections/demonFormStartNote";
 import * as enemyCd from "@gladlog/analysis/src/context/timelineSections/enemyCd";
 import * as enemyDefTimeline from "@gladlog/analysis/src/context/timelineSections/enemyDef";
+import * as timelineFormat from "@gladlog/analysis/src/context/timelineSections/formatTimeline";
 import * as friendlyCheatDeath from "@gladlog/analysis/src/context/timelineSections/friendlyCheatDeath";
 import * as friendlyUtilityPress from "@gladlog/analysis/src/context/timelineSections/friendlyUtilityPress";
 import * as healerCastGapFiller from "@gladlog/analysis/src/context/timelineSections/healerCastGapFiller";
@@ -346,6 +348,7 @@ import * as redactOutcome from "../src/halo/redactOutcome";
 import * as checkScoreProvenance from "../src/provenance/checkScoreProvenance";
 import * as demonFormRefusals from "../src/quality/demonFormRefusals";
 import * as positioningScan from "../src/quality/positioningScan";
+import * as carrierReaders from "../src/quality/promptCarriers";
 import * as promptQualityCheck from "../src/quality/promptQualityCheck";
 
 type Namespace = Record<string, unknown>;
@@ -374,6 +377,61 @@ const DS = "packages/desktop/src";
  * vice versa — the three-way consistency cases below watch for that.
  */
 const INDEX_A: PredicateRow[] = [
+  {
+    file: `${A}/context/promptCarrierGrammar.ts`,
+    symbol: "CARRIER_TAGS",
+    mod: grammar,
+  },
+  {
+    file: `${A}/context/promptCarrierGrammar.ts`,
+    symbol: "KARMA_FEED_LABELS",
+    mod: grammar,
+  },
+  {
+    file: `${A}/context/promptCarrierGrammar.ts`,
+    symbol: "TIMELINE_TAGS",
+    mod: grammar,
+  },
+  {
+    file: `${A}/context/promptCarrierGrammar.ts`,
+    symbol: "isKnownPrimaryTag",
+    mod: grammar,
+  },
+  {
+    file: `${A}/context/promptCarrierGrammar.ts`,
+    symbol: "BURST_LEDGER_LINE",
+    mod: grammar,
+  },
+  {
+    file: `${A}/context/promptCarrierGrammar.ts`,
+    symbol: "OFFENSIVE_WINDOW_HEADER",
+    mod: grammar,
+  },
+  {
+    file: `${A}/context/promptCarrierGrammar.ts`,
+    symbol: "MENU_LINE_TYPE",
+    mod: grammar,
+  },
+  {
+    file: `${A}/context/timelineSections/formatTimeline.ts`,
+    symbol: "allTimelineLegendLines",
+    mod: timelineFormat,
+  },
+  {
+    file: `${E}/quality/promptCarriers.ts`,
+    symbol: "withCarriers",
+    mod: carrierReaders,
+  },
+  {
+    file: `${E}/quality/promptCarriers.ts`,
+    symbol: "discover",
+    mod: carrierReaders,
+  },
+  {
+    file: `${E}/quality/promptCarriers.ts`,
+    symbol: "unknownTimelineTags",
+    mod: carrierReaders,
+  },
   {
     file: `${A}/context/timelineSections/enemyDef.ts`,
     symbol: "enemyDefensiveEventsWithLines",
@@ -9329,4 +9387,34 @@ describe("特性开关状态:文档写的就是运行时的", () => {
       expect(registry![row.key]).toBe(row.expected);
     },
   );
+});
+
+// Check the renderer source, not a second hand-maintained tag list. Static
+// timestamp templates and named tag constants cover rare rows absent from
+// a given log. Dynamic tags are checked on rendered captures as well.
+it("producer primary tags are registered", () => {
+  const tags = new Set<string>(Object.values(grammar.CARRIER_TAGS));
+  for (const dir of ["context", "context/timelineSections", "utils"]) {
+    for (const name of readdirSync(join(REPO_ROOT, A, dir))) {
+      if (
+        !name.endsWith(".ts") ||
+        name.includes(".test.") ||
+        name === "promptCarrierGrammar.ts"
+      )
+        continue;
+      const src = readRepo(join(A, dir, name));
+      for (const m of src.matchAll(
+        /(?:\$\{fmtTime\([^\n]*?\)\}\s+|\blabel:\s*"|\bconst line = `|\b[A-Z_]+_TAG\s*=\s*")(?<tag>\[[A-Z][A-Z ?/-]*\])/g,
+      ))
+        tags.add(m[1]);
+      // Kit status markers follow the ability name or stand alone.
+      if (name === "resourceSnapshot.ts")
+        for (const m of src.matchAll(
+          /(?:\${(?:cd\.spellName|t\.label)}|") (\[[A-Z]+\])[`"]/g,
+        ))
+          tags.add(m[1]);
+    }
+  }
+  expect([...grammar.TIMELINE_TAGS].filter((t) => !tags.has(t))).toEqual([]);
+  expect([...tags].filter((t) => !grammar.TIMELINE_TAGS.has(t))).toEqual([]);
 });
