@@ -137,6 +137,14 @@ describe("吞噬:收割的充能", () => {
     expect(cdChargesReadyAt(e, 13)).toBe(0);
     expect(back(e, 12.1)).toBeCloseTo(17.5, 5);
   });
+  it("灌注让点了影刃的收割更快转好", () => {
+    const rows: Row[] = [["on", "10060", 9], ...spent];
+    const at = (talents: object[]) =>
+      back(ledger(Spec.DemonHunter_Devourer, talents, rows)("1226019"), 12.1);
+    expect(at(base)).toBeCloseTo(17.5, 5);
+    // 8 s of work at 1.2 from the first press on
+    expect(at([...base, T.umbralBlade])).toBeCloseTo(16.2, 5);
+  });
 });
 
 describe("吞噬:不吃急速的充能", () => {

@@ -168,7 +168,10 @@ import { feignDeathUnconsciousMs } from "./castStopEvidence";
 import { combatMemo, identityToken, roundFingerprint } from "./combatMemo";
 import { isGhostAtRenderSecondOf, isStasisReplayCast } from "./combatStates";
 import { eradicatePressMs } from "./demonHunterEradicate";
-import { demonHunterHasteScaled } from "./demonHunterHaste";
+import {
+  demonHunterHasteScaled,
+  demonHunterHasteWindows,
+} from "./demonHunterHaste";
 import { interruptPressCooldownSeconds } from "./enemyInterrupts";
 import { castlessImmunityPressesMs, hiddenPressEarliestMs, hiddenPressMs, isCastBorneAuraAt, isPressVariantOf } from "./hiddenPress";
 import {
@@ -9409,6 +9412,19 @@ function buildCooldownEntry(
         true,
       );
     }
+  }
+  if (
+    unit.spec === CombatUnitSpec.DemonHunter_Devourer &&
+    unitHasteScaledCooldown(unit, spell.spellId)
+  ) {
+    const hasted = demonHunterHasteWindows(
+      unit,
+      selfBuffIntervalsOf(unit, combat).byId,
+      matchStartMs,
+      roundEndAtMs,
+      holds,
+    );
+    if (hasted.length) rateWindows = hasted;
   }
   const hoverRates =
     spell.spellId === "358267" ? new Map<string, IRateWindow[]>() : undefined;

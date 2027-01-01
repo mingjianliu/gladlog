@@ -49,10 +49,10 @@ const FIXED_HASTE: Readonly<
 /** Auras whose haste grows with their stacks, for a holder of `talent`.
  *  - Emptiness 1242492: "Every soul consumed in Void Metamorphosis grants
  *    0.25% haste, up to 25%" (effect 1242026; 100 stacks of 1242504).
- *    Reap, Umbral Blade holders (3,544 presses): late 96 without it, 11 with;
- *    early 8 of 42 either way.
+ *    Reap, Umbral Blade holders (3,776 presses, Mass Acceleration not priced):
+ *    late 153 without it, 57 with; early 4 of 42 either way.
  *  - Swift Erasure 1253668: 2 % per stack of Voidfall (effect 1259589, a flat
- *    modifier on label 5652). Late 36 without it, 11 with; early 8 and 8.
+ *    modifier on label 5652). Late 99 without it, 57 with; early 4 and 4.
  */
 const STACKED_HASTE: Readonly<
   Record<string, { pctPerStack: number; talent: string }>
