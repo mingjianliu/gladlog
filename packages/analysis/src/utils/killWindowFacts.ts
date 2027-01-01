@@ -45,7 +45,7 @@ import { fmtTime, toRenderSecond } from "./renderGrid";
 import { canReachTargetAt } from "./rootReachability";
 import { isOffensiveCdFor } from "./spellDanger";
 import { RANGE_HITBOX_SLACK_YD, spellRangeForCaster } from "./spellRange";
-import { dropsUnknown, sayingHeld, untold } from "./stackReadiness";
+import { dropsUnknown, sayingHeld, toldOf, untold } from "./stackReadiness";
 import { isDeadAt } from "./unitDeath";
 
 /** The mark a press-only offensive cooldown carries on a kill-window line
@@ -191,6 +191,8 @@ export interface IKillWindowGateFacts {
   /** With the action stack on: one that counts was neither shown in hand nor
    * shown gone at that second. An empty `readyOffCds` does not say "none". */
   offUntold?: true;
+  /** …and one of them is a button the span answers for (no press-only one). */
+  accountUntold?: true;
   /** The rendered second `readyOffCds` was sampled at — `toRenderSecond` of
    * the span start (ruling A46, 2026-09-30: the line prints that floored
    * second, so "ready" is read on it; the GH #31 start instant is unchanged
@@ -346,6 +348,9 @@ export function createKillWindowFactsComputer(
       const offUntold = living.some(({ cd }) =>
         untold(inHandAt(cd, readyAtSecond)),
       );
+      const accountUntold = living.some(
+        ({ cd }) => !cd.responseOnly && untold(inHandAt(cd, readyAtSecond)),
+      );
       const readyOffCds = certain
         .filter(({ cd }) => !cd.responseOnly)
         .map(({ cd }) => cd.spellName);
@@ -393,24 +398,28 @@ export function createKillWindowFactsComputer(
         };
       };
       for (const { cd, holder } of notCertain) {
-        // ("came off cooldown inside": it was on it)
-        if (untold(inHandAt(cd, readyAtSecond))) continue;
-        for (let s = readyAtSecond + 1; s <= lastSecond; s++) {
-          if (isDeadAt(holder, startMs + s * 1000)) break;
-          if (
-            sayingHeld().ready(inHandAt(beforePressesOf(cd, s), s)) ||
-            cdBackForPressInSecond(cd, s, toSeconds)
-          ) {
-            backInside.push({
-              name: label(cd),
-              atSeconds: s,
-              ...(isHasteScaledCooldown(cd.spellId, holder.spec)
-                ? { upperBound: true as const }
-                : {}),
-            });
-            break;
+        // ("came off cooldown inside": it was on it, and no second nobody
+        // knows its state at lies before the one it is shown in hand at)
+        const back = toldOf((say) => {
+          if (say.ready(inHandAt(cd, readyAtSecond))) return undefined;
+          for (let s = readyAtSecond + 1; s <= lastSecond; s++) {
+            if (isDeadAt(holder, startMs + s * 1000)) return undefined;
+            if (
+              say.ready(inHandAt(beforePressesOf(cd, s), s)) ||
+              cdBackForPressInSecond(cd, s, toSeconds)
+            )
+              return s;
           }
-        }
+          return undefined;
+        });
+        if (back !== undefined)
+          backInside.push({
+            name: label(cd),
+            atSeconds: back,
+            ...(isHasteScaledCooldown(cd.spellId, holder.spec)
+              ? { upperBound: true as const }
+              : {}),
+          });
       }
       // F-KW1 / F-C12: what the team pressed. A press in the start's own
       // rendered second is spent at the sample (A45) and would otherwise be
@@ -449,6 +458,7 @@ export function createKillWindowFactsComputer(
         readyOffCds,
         ...(readyPressOnlyCds.length > 0 ? { readyPressOnlyCds } : {}),
         ...(offUntold && { offUntold: true as const }),
+        ...(accountUntold && { accountUntold: true as const }),
         readyAtSecond,
         maybeOffCds,
         pressedAtStart,
@@ -528,6 +538,7 @@ export function killWindowFactsSuffix(f: IKillWindowGateFacts): string {
         ready.length > 0 ? ready.join("、") : "none"
       }${clauses.length > 0 ? ` (${clauses.join("; ")})` : ""}`,
     );
+    else if (clauses.length > 0) parts.push(`(${clauses.join("; ")})`);
   }
   if (f.reachable === false)
     parts.push("target unreachable (positions recorded)");
@@ -561,6 +572,19 @@ export function killWindowAcquittal(f: IKillWindowGateFacts): string {
   else if (f.reachDisputed)
     reasons.push("line of sight to the target not established");
   return reasons.join(" and ");
+}
+
+/** What a `[VULNERABLE]` line says of the span: never punished, or not
+ * accountable and why — neither where what it turns on is not known. Press-only
+ * ones are never counted, so not knowing one of them leaves only the reason
+ * out. One writer for both views. */
+export function unpunishedVerdict(f: IKillWindowGateFacts): string {
+  if (f.accountable) return ", never punished";
+  const why = killWindowAcquittal(f);
+  if (why) return `, not punished — not accountable (${why})`;
+  return f.offUntold && !f.accountUntold && f.readyOffCds.length === 0
+    ? ", not punished — not accountable"
+    : "";
 }
 
 /** `team damage Lk total[, +Ak absorbed]` / `team burst Lk[ (+Ak absorbed)]`
@@ -630,11 +654,7 @@ export function buildDpsKillWindowLines(
       }
     } else {
       const f = computer.facts(target, w.fromSeconds, w.toSeconds);
-      const why = killWindowAcquittal(f);
-      // (neither is said where what it turns on is not known)
-      const verdict = f.accountable
-        ? ", never punished"
-        : why && `, not punished — not accountable (${why})`;
+      const verdict = unpunishedVerdict(f);
       lines.push(
         `  [VULNERABLE] ${fmtTime(w.fromSeconds)}–${fmtTime(w.toSeconds)} on ${w.targetSpec} (${w.targetName}): no major defensives${verdict} (${teamDamageTotalClause(w.friendlyDamageInWindow, w.friendlyAbsorbedInWindow)}); ${killWindowFactsSuffix(f)}.`,
       );

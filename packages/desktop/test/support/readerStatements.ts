@@ -58,9 +58,9 @@ const isObj = (v: unknown): v is Obj =>
 /** The entries that are not read: the ruler's own, and one that is read before
  * the other cards of a page hide a part of it (`uncovered.all`). */
 const NOT_READ = /^(menu\.|uncovered\.(en|zh)$)/;
-/** What the stack writes on a card for the unknown policy: no page and no
+/** What the stack writes on a card or a row for the unknown policy: no page and no
  * prompt prints it. */
-const INTERNAL = new Set(["accused", "handClaims", "unverified"]);
+const INTERNAL = new Set(["accused", "handClaims", "unverified", "defensivesUntold"]);
 
 /** The surface without it. */
 export const withoutInternal = (v: unknown): unknown =>
@@ -99,7 +99,7 @@ const ofEntry = (before: string): string =>
 
 /** A line's parts: the brackets out of it, both cut at `; `, the line at ` | ` too
  * (a line of the prompt at ` — ` as well). The full stop is of the line, not of its last part. */
-function partsOf(line: string, at = / \| |; | · /): string[] {
+function partsOf(line: string, at = / \| |; | ?· /): string[] {
   const inside: Array<[says: string, of: string]> = [];
   // a press's bracket is a list of its own: how long, how many, when back
   const press = /\[PRESS\]/.test(line);
@@ -142,7 +142,7 @@ function entriesOf(part: string): string[] {
   const m = /^(\(?(?:[^:]{1,60}| ?[^:]{1,50}\d:\d\d)): (.+?)(\)?)$/.exec(part);
   const list = m?.[2]!.split(/、|, /);
   return m && list && list.length > 0 && !/^\d/.test(m[2]!)
-    ? list.map((x) => `${m[1]}: ${x}`)
+    ? list.map((x) => `${m[1]}: ${x.trim()}`)
     : [part];
 }
 
@@ -338,7 +338,11 @@ export function readingOf(
           /^(\s*\[(?:KILL WINDOW|VULNERABLE)\] \d+:\d\d–\d+:\d\d(?: \(\d+s\))? on [^:]*): /,
           "$1; ",
         )
-        .replace("no major defensives, ", "no major defensives; ");
+        .replace("no major defensives, ", "no major defensives; ")
+        // (each enemy's controls under its own name, whoever is named first)
+        .replace(/\| IN LoS: ([^|]*)/, (_, all: string) => `| ${all.trim().split("; ").map((e) => `IN LoS, ${e}`).join("; ")} `)
+        // (whom a spot is good against is said of the one it names)
+        .replace(/(\(pillar-blocks [^()]*(?:\([^()]*\))?)\) — that enemy only/, "$1, that enemy only)");
       text(section, span, / \| |; | · | — /);
     }
   };

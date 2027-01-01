@@ -226,8 +226,12 @@ export interface IHealerBurstExposure {
   trinketAvailableAtSeconds: number | null;
   /** All non-Immune threats (both exposed and pillar-blocked) */
   threats: IHealerCCThreat[];
-  /** none where it turns on a trinket nobody knows the state of */
+  /** none where it turns on a trinket, or a control, nobody knows the state of */
   exposureLabel?: HealerExposureLabel;
+  /** With the action stack on: a control in sight that is none of `threats`,
+   * nobody knowing whether it was in hand — how many there were is not told.
+   * `"Full"`: on full DR, with none of that listed. */
+  threatUntold?: "Full" | "beside";
   /** F194: nearest verified LoS-breaking reposition against an exposed threat.
    *  null when the zone is unmapped or no obstacle blocks any exposed threat. */
   losBreak?: { repositionYards: number; blocksEnemyName: string } | null;
@@ -335,6 +339,26 @@ function computeExposureLabel(
   if (has50DR && trinketUnavailable) return "Exposed";
   if (has50DR) return "Pressured";
   return "Safe";
+}
+
+/** What a window says of its level beside controls in sight that nobody knows
+ * to be in hand or gone (`maybe`): the label where it is one either way. */
+export function exposureTold(
+  trinketState: HealerTrinketState,
+  listed: IHealerCCThreat[],
+  maybe: IHealerCCThreat[],
+): Pick<IHealerBurstExposure, "exposureLabel" | "threatUntold"> {
+  const label = computeExposureLabel(trinketState, listed);
+  if (maybe.length === 0) return { exposureLabel: label };
+  const full = (of: IHealerCCThreat[]) =>
+    of.some((t) => t.healerDRLevel === "Full");
+  return {
+    exposureLabel:
+      label === computeExposureLabel(trinketState, [...listed, ...maybe])
+        ? label
+        : undefined,
+    threatUntold: full(maybe) && !full(listed) ? "Full" : "beside",
+  };
 }
 
 /**
@@ -923,6 +947,9 @@ export function analyzeHealerExposureAtBurst(
     const threats: IHealerCCThreat[] = [];
     let covered = 0;
     let disputedThreat = false;
+    let disputedSight = false;
+    /** those nobody knows to be in hand or gone */
+    const maybe: IHealerCCThreat[] = [];
     const enemyPosByName = new Map<string, IPosition>();
 
     for (const enemy of enemies) {
@@ -1087,12 +1114,13 @@ export function analyzeHealerExposureAtBurst(
         }
         // asked after the cover: an aura that stops the control stops it on
         // either reading of the sightline (codex 85-tk-L13-T635-2)
-        if (disputed || threat === undefined) {
-          disputedThreat = true;
+        if (disputed || threat === undefined) disputedThreat = true;
+        if (disputed) {
+          disputedSight = true;
           continue;
         }
 
-        threats.push({
+        (threat === undefined ? maybe : threats).push({
           enemyName: enemy.name,
           enemySpec,
           ccCategory: category,
@@ -1112,32 +1140,47 @@ export function analyzeHealerExposureAtBurst(
     }
 
     const exposedThreats = threats.filter((t) => !t.losBlocked);
-    const exposureLabel = computeExposureLabel(trinketState, exposedThreats);
+    const maybeExposed = maybe.filter((t) => !t.losBlocked);
+    const { exposureLabel, threatUntold } = exposureTold(
+      trinketState,
+      exposedThreats,
+      maybeExposed,
+    );
     // `Safe` says no control of a listed enemy reaches the healer in sight;
     // with a control whose sight the two readings disagree on, it is not
     // supported (R72) and the window states nothing
-    if (exposureLabel === "Safe" && disputedThreat) {
+    if (computeExposureLabel(trinketState, exposedThreats) === "Safe" &&
+      (disputedSight || exposureLabel !== "Safe")) {
       disputedWindows++;
       continue;
     }
 
     // F194: directional pillar hint — only offer a spot that verifiably breaks LoS to one
     // of the exposed threats, instead of bare nearest-obstacle geometry (threat-blind).
-    const exposedEnemyPositions = Array.from(
-      new Set(exposedThreats.map((t) => t.enemyName)),
-    )
-      .map((name) => ({ name, pos: enemyPosByName.get(name) }))
-      .filter(
-        (e): e is { name: string; pos: IPosition } => e.pos !== undefined,
-      );
-    const losBreak =
-      exposedEnemyPositions.length > 0
+    const breakOf = (of: readonly IHealerCCThreat[]) => {
+      const exposedEnemyPositions = Array.from(
+        new Set(of.map((t) => t.enemyName)),
+      )
+        .map((name) => ({ name, pos: enemyPosByName.get(name) }))
+        .filter(
+          (e): e is { name: string; pos: IPosition } => e.pos !== undefined,
+        );
+      return exposedEnemyPositions.length > 0
         ? nearestLosBreakOption(
             zoneId,
             healerRawPosForBreak,
             exposedEnemyPositions,
           )
         : null;
+    };
+    const nearest = breakOf(exposedThreats);
+    // (the nearest of them all, or none is named)
+    const losBreak =
+      maybeExposed.length > 0 &&
+      JSON.stringify(breakOf([...exposedThreats, ...maybeExposed])) !==
+        JSON.stringify(nearest)
+        ? null
+        : nearest;
 
     results.push({
       atSeconds: window.fromSeconds,
@@ -1146,6 +1189,7 @@ export function analyzeHealerExposureAtBurst(
       trinketAvailableAtSeconds,
       threats,
       exposureLabel,
+      ...(threatUntold && { threatUntold }),
       losBreak: losBreak
         ? {
             repositionYards: Math.round(losBreak.repositionYards * 10) / 10,
@@ -1661,7 +1705,10 @@ export function formatHealerExposureEntries(
     );
     const labelStr =
       e.exposureLabel === undefined
-        ? `exposure: ${fullDr ? "Full" : "50%"} DR`
+        ? // (the highest DR level is not told either)
+          e.threatUntold === "Full"
+          ? undefined
+          : `exposure: ${fullDr ? "Full" : "50%"} DR`
         : e.exposureLabel === "Critical"
         ? noTrinket
           ? "exposure: Full DR, no trinket"
@@ -1738,7 +1785,7 @@ export function formatHealerExposureEntries(
     const alreadyStr = e.alreadyIn
       ? ` — healer already in ${e.alreadyIn.spellName} until ${fmtTime(e.alreadyIn.untilSeconds)} (the DR levels count it)`
       : "";
-    let body = `${e.burstDangerLabel} burst${trinketStr === undefined ? "" : ` — ${trinketStr}`}${alreadyStr} — ${labelStr}${e.alreadyIn ? "" : pillarStr}`;
+    let body = `${e.burstDangerLabel} burst${trinketStr === undefined ? "" : ` — ${trinketStr}`}${alreadyStr}${labelStr === undefined ? "" : ` — ${labelStr}`}${e.alreadyIn ? "" : pillarStr}`;
     if (losStr) body += ` | IN LoS: ${losStr}`;
     if (blockedRefs) body += ` | Pillar-blocked: ${blockedRefs}`;
     if (verdict) body += ` | → ${verdict}`;

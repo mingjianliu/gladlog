@@ -99,6 +99,7 @@ analysis/src/context/resourceSnapshot.ts#buildPlayerLoadout	cooldown	cdRealisedS
 analysis/src/context/resourceSnapshot.ts#buildPlayerLoadout	cooldown	readyAfterReductions	1	fact	the presses themselves, or how a control did end
 analysis/src/context/resourceSnapshot.ts#buildPlayerLoadout	cooldown	sum	4	fact	the presses themselves, or how a control did end
 analysis/src/context/resourceSnapshot.ts#buildResourceSnapshotOnce	cooldown	computeReadyNames	1	stack	
+analysis/src/context/resourceSnapshot.ts#buildResourceSnapshotOnce	cooldown	resReadinessOf	1	stack	whether it was pressed, of one that is untold (`isUntold`)
 analysis/src/context/resourceSnapshot.ts#buildResourceSnapshotOnce	trinket	.trinketUseTimes	1	fact	the presses themselves, or how a control did end
 analysis/src/context/resourceSnapshot.ts#chargeSuffixes	cooldown	cdChargesReadyAt	1	ledger	its number is printed where the stack has the button down too (`returnToSay`, `downUndated`)
 analysis/src/context/resourceSnapshot.ts#chargeSuffixes	cooldown	chargesReadyCount	1	ledger	its number is printed where the stack has the button down too (`returnToSay`, `downUndated`)
@@ -377,7 +378,6 @@ analysis/src/utils/healerOffenseAnalysis.ts#isCCReadyByCasts	cooldown	chargesAva
 analysis/src/utils/healerOffenseAnalysis.ts#isCCReadyByCasts	cooldown	isCooldownAvailableFromLastUse	1	ledger	`today`, beside the stack's answer
 analysis/src/utils/healerOffenseAnalysis.ts#isCCReadyByCasts	cooldown	sum	1	ledger	`today`, beside the stack's answer
 analysis/src/utils/healerOffenseAnalysis.ts#ownerCcBackSecond	cooldown	ccBackForPressInSecond	1	fact	the press itself is the proof that it was back
-analysis/src/utils/healerOffenseAnalysis.ts#ownerCcBackSecond	cooldown	isCCReadyAt	1	stack	asked through `ccReadinessAt`; none of them on cooldown is said where one is untold
 analysis/src/utils/healingGaps.ts#detectHealingGaps	control	buildCannotCastIntervals	1	fact	a control the log wrote, whichever spell: no button asked, so the stack is not. 11 logs, 7,314 healer seconds: unknown to it 13, opposite 2; in 521 more this reading has the healer held while one of their heals could go out (it asks after any spell, not one)
 analysis/src/utils/hiddenPress.ts#canBeHiddenPress	cooldown	sum	1	model	what the ledger and the stack are both built on
 analysis/src/utils/hiddenPress.ts#isPressVariantOf	cooldown	sum	1	model	what the ledger and the stack are both built on
@@ -456,4 +456,4 @@ analysis/src/utils/stealthControl.ts#stealthControlUsableAt	fallback	STANDING	1	
 analysis/src/utils/summonReachability.ts#summonReach	control	cannotCastIntervalsForSpells	1	stack	asked with what is shown to be free
 analysis/src/utils/summonReachability.ts#summonReach	reach	canReachTargetAt	1	fact	geometry of its own, not asked of the stack (positions: nearest or interpolated samples, later ones too). No sample: no second counted: a kicker is feasible on `true` alone, a summon's reach on `true` alone
 desktop/src/renderer/src/report/derive/keyMoments.ts#deriveKeyMomentsUncached	trinket	.trinketState	2	fact	the presses themselves, or how a control did end
-desktop/src/renderer/src/report/derive/pressureLanes.ts#derivePressureLanesUncached	trinket	.trinketState	2	stack	through `pvpTrinketStateAt`, whose unknown is `uncertain`
+desktop/src/renderer/src/report/derive/pressureLanes.ts#derivePressureLanesUncached	trinket	.trinketState	3	stack	through `pvpTrinketStateAt`, whose unknown is `uncertain`

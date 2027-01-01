@@ -83,14 +83,6 @@ function derivePressureLanesUncached(
                 yd: e.losBreak.repositionYards,
               })
             : "";
-        if (e.exposureLabel === undefined)
-          return {
-            tS: e.atSeconds,
-            title: translate(lang, "report.pressure.exposureTitleBare", {
-              n: exposed,
-              los,
-            }),
-          };
         const trinket = translate(
           lang,
           e.trinketState === "available"
@@ -99,6 +91,32 @@ function derivePressureLanesUncached(
               ? "report.pressure.trinketPassive"
               : "report.pressure.trinketOnCd",
         );
+        // (how many is not told beside a control nobody knows the state of)
+        if (e.threatUntold)
+          return {
+            tS: e.atSeconds,
+            ...(e.exposureLabel && {
+              label: e.exposureLabel as ExposureMark["label"],
+            }),
+            title: translate(lang, "report.pressure.exposureTitleUncounted", {
+              label: e.exposureLabel
+                ? exposureLevelLabel(
+                    lang,
+                    e.exposureLabel as NonNullable<ExposureMark["label"]>,
+                  )
+                : "",
+              trinket: e.trinketState === "untold" ? "" : trinket,
+              los,
+            }),
+          };
+        if (e.exposureLabel === undefined)
+          return {
+            tS: e.atSeconds,
+            title: translate(lang, "report.pressure.exposureTitleBare", {
+              n: exposed,
+              los,
+            }),
+          };
         return {
           tS: e.atSeconds,
           label: e.exposureLabel as ExposureMark["label"],

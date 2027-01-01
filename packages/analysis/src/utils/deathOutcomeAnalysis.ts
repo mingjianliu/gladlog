@@ -1861,16 +1861,20 @@ export function buildDeathOutcomeSummary(
             say,
           ),
         }));
-        if (!immReady) continue; // since when it was in hand: not told
-        const immReadyFor = immReady.forS;
+        // in hand at the death; since when is not told, nor then how much of
+        // it was free
+        const sinceUntold = !immReady;
+        const immReadyFor = immReady?.forS;
         const lock = lockAt(unit, ccSummary, atSeconds, spellId, true);
         if (!lock) continue; // free to press it or not: not told
         availableImmunities.push({
           spellId,
           spellName: spell.name,
           wasInCC: lock.locked,
-          ...(lock.freedom ? { freedom: lock.freedom } : {}),
-          ...(lock.freedomUntold && { freedomUntold: true as const }),
+          ...(lock.freedom && !sinceUntold ? { freedom: lock.freedom } : {}),
+          ...((lock.freedomUntold || (sinceUntold && !lock.locked)) && {
+            freedomUntold: true as const,
+          }),
           ...(immReadyFor !== undefined
             ? { offCooldownForLastS: immReadyFor }
             : {}),
@@ -2007,8 +2011,9 @@ export function buildDeathOutcomeSummary(
               say,
             ),
           }));
-          if (!extReady) continue; // since when it was in hand: not told
-          const extReadyFor = extReady.forS;
+          // (as the immunities above)
+          const sinceUntold = !extReady;
+          const extReadyFor = extReady?.forS;
           // …pressable for this unit just before the death (Forbearance /
           // Hypothermia — `lockoutDebuffStopsPressAtDeath`) and covering
           // what was killing it (`saveCoversPressureOn`) — the [DEATH]
@@ -2050,8 +2055,12 @@ export function buildDeathOutcomeSummary(
                 ...(l.locked && !controlled
                   ? { casterCouldNotPay: true as const }
                   : {}),
-                ...(l.freedom ? { casterFreedom: l.freedom } : {}),
-                ...(l.freedomUntold && { freedomUntold: true as const }),
+                ...(l.freedom && !sinceUntold
+                  ? { casterFreedom: l.freedom }
+                  : {}),
+                ...((l.freedomUntold || (sinceUntold && !controlled)) && {
+                  freedomUntold: true as const,
+                }),
               };
             })(),
             ...(extReadyFor !== undefined

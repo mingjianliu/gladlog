@@ -135,6 +135,8 @@ export const enReportDerive = {
   "report.pressure.losCover": "; LoS cover ~{yd} yd",
   "report.pressure.exposureTitleBare": (p: MessageParams) =>
     `Healer exposure · ${p.n} ${plural(p.n, "threat", "threats")} in LoS${p.los}`,
+  "report.pressure.exposureTitleUncounted": (p: MessageParams) =>
+    `Healer exposure${p.label ? ` (${p.label})` : ""}${p.trinket ? ` · ${p.trinket}` : ""}${p.los}`,
   "report.pressure.exposureTitle": (p: MessageParams) =>
     `Healer exposure (${p.label}) · ${p.n} ${plural(p.n, "threat", "threats")} in LoS · ${p.trinket}${p.los}`,
 

@@ -192,9 +192,8 @@ import {
   spellRangeIsFloor,
   spellReachForCaster,
 } from "./spellRange";
-import { controlReading, STANDING,
-  both,
-  dropsUnknown,
+import {   both,
+controlReading,   dropsUnknown,
   MAYBE,
   pressReadiness,
   PROVEN,
@@ -204,6 +203,7 @@ import { controlReading, STANDING,
   sayingHeld,
   stackOn,
   stackReads,
+STANDING,
   untold,
 } from "./stackReadiness";
 import { summonKindWord } from "./summonKind";
@@ -1615,6 +1615,9 @@ export interface ICCInstance {
      * this instant (`pvpTrinketStateAt`, T368): neither ready nor on
      * cooldown is claimed */
     | "uncertain";
+  /** With `uncertain`: the action stack does not know it, where the ledger
+   * says one of the others — left out of what is told (ruling 2026-12-31). */
+  trinketUntold?: true;
   /** Which racial — or, since enemy-def F-E21 / ruling A′15, class ability
    * (Blink, Berserker Shout …) — removed it. Only set when trinketState ===
    * "racial_break". */
@@ -5894,6 +5897,7 @@ function analyzePlayerCCAndTrinketUncached(
       let trinketState: ICCInstance["trinketState"];
       let trinketCDSecondsLeft: number | undefined;
       let trinketCDLeftIsUpperBound: boolean | undefined;
+      let trinketUntold: boolean | undefined;
       const breakRacialName = racialBrokenWindow.get(idx);
       if (trinketBrokenWindowIdx.has(idx)) {
         trinketState = "used";
@@ -5943,6 +5947,7 @@ function analyzePlayerCCAndTrinketUncached(
           )
         ) {
           trinketState = "uncertain";
+          trinketUntold = st?.state === "uncertain" && st.untold;
         } else {
           trinketState = "available_unused";
         }
@@ -6103,6 +6108,7 @@ function analyzePlayerCCAndTrinketUncached(
         ...(w.noRemoved ? { noRemoved: true as const } : {}),
         damageTakenDuring,
         trinketState,
+        ...(trinketUntold && { trinketUntold: true as const }),
         trinketCDSecondsLeft,
         ...(trinketCDLeftIsUpperBound ? { trinketCDLeftIsUpperBound } : {}),
         ...(breakRacialName ? { breakRacialName } : {}),

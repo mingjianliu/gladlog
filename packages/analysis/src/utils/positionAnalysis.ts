@@ -73,13 +73,16 @@ import { buildRosterSides, type RosterSides } from "./rosterSide";
 import { roundEndMs } from "./roundEnd";
 import { ccMechanicOf, SNARED_MECHANIC } from "./spellMechanics";
 import { spellReachToAccuse } from "./spellRange";
-import { sayingHeld, untold,
+import {
   ledgerSays,
   PROVEN,
   type Readiness,
+  type Say,
+  sayingHeld,
   stackOn,
   stackReads,
-  STANDING,
+  toldOf,
+  untold,
 } from "./stackReadiness";
 import { isDeadAt } from "./unitDeath";
 
@@ -1063,13 +1066,14 @@ export function computeOwnerPositionEvents(params: {
     fromS: number,
     toS: number,
     lifeSavingCounts = false,
+    say: Say = sayingHeld(),
   ): number =>
     coveredMsWithin(
       pressBlockedIntervalsForSpells(
         owner,
         enemySourceIds(enemies, combatUnits),
         defensiveCDs
-          .filter((cd) => pressableAt(cd, fromS))
+          .filter((cd) => pressableAt(cd, fromS, say.ready))
           .map((cd) => cd.spellId),
         combatUnits,
         true,
@@ -1631,7 +1635,14 @@ export function computeOwnerPositionEvents(params: {
         // fact7 D30: the sentence is about "a defensive CD": the time no
         // defensive that was ready at the span's start could be pressed
         // (R214's judgment reading; T668 also reads the game's answer)
-        ownerCannotCastSeconds: cannotCastMs(w.fromSeconds, evalEnd) / 1000,
+        // — not told where one that may have been ready changes what is printed
+        ...(toldOf((say) =>
+          printedCannotCastSeconds(
+            cannotCastMs(w.fromSeconds, evalEnd, false, say) / 1000,
+          ),
+        ) !== undefined && {
+          ownerCannotCastSeconds: cannotCastMs(w.fromSeconds, evalEnd) / 1000,
+        }),
         // the note only where R214 moved the PRINTED number (codex
         // 85-tk-L2-T668-1 #3, 605 a934b1af 0:09–0:19: 3 s either way)
         ...(printedCannotCastSeconds(

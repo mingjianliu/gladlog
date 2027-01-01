@@ -1841,7 +1841,13 @@ function buildResourceSnapshotOnce({
     ccParts.length === 0 &&
     selfLock === "" &&
     // a row a button is left off (`untold`) has something to say all the same
-    !computeUntoldNames(timeSeconds, ownerCDs, labelledTeammates, deaths).length
+    // — in the opener one that was pressed: no other makes a row there
+    !everyResCd(timeSeconds, ownerCDs, labelledTeammates, deaths).some(
+      (e) =>
+        isUntold(e, timeSeconds) &&
+        (timeSeconds > RES_OPENER_SKIP_S ||
+          resReadinessOf(e.cd, timeSeconds) !== undefined),
+    )
   ) {
     return "";
   }

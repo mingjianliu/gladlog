@@ -60,10 +60,10 @@ import {
   hasPressOnlyTag,
   type IKillWindowFactsComputer,
   type IKillWindowGateFacts,
-  killWindowAcquittal,
   killWindowFactsSuffix,
   PRESS_ONLY_LEGEND,
   teamDamageTotalClause,
+  unpunishedVerdict,
 } from "./killWindowFacts";
 import { getHpPercentAtTime, trinketReadiness } from "./killWindowTargetSelection";
 import { IOffensiveWindow } from "./offensiveWindows";
@@ -76,7 +76,7 @@ import {
 import { roundEndMs } from "./roundEnd";
 import { type InterruptibleCast, interruptibleCastOf } from "./spellMechanics";
 import { ccThreatReachYards } from "./spellRange";
-import { ledgerSays, type Readiness, sayingHeld, STANDING, untold } from "./stackReadiness";
+import { dropsUnknown, ledgerSays, type Readiness, sayingHeld, STANDING, toldOf, untold } from "./stackReadiness";
 import { hasPressablePvpTrinket } from "./trinketType";
 import { firstDeathMs } from "./unitDeath";
 import { roomFor } from "./wholeLists";
@@ -1075,13 +1075,22 @@ export function ownerCcBackSecond(
   // the line's own rendered end bounds the press too: a gate re-parsing
   // `a–b` has only the floored b (codex 85-tk-WIN-T167-2: window 121–122.9,
   // a press at 122.85 read `2:02` here and nothing from the rendered `2:02`)
+  const firstS = Math.floor(fromSeconds);
   const lastS = Math.floor(toSeconds);
-  for (let t = Math.floor(fromSeconds) + 1; t <= lastS; t++) {
-    if (t >= ownerDeadFromSeconds) return undefined;
-    if (isCCReadyAt(spell, t) || ccBackForPressInSecond(spell, t, lastS))
-      return t;
-  }
-  return undefined;
+  // (not told where a second nobody knows the button's state at lies before
+  // the one it is shown in hand at: it may have come back there)
+  return toldOf((say) => {
+    if (say.ready(ccReadinessAt(spell, firstS))) return undefined;
+    for (let t = firstS + 1; t <= lastS; t++) {
+      if (t >= ownerDeadFromSeconds) return undefined;
+      if (
+        say.ready(ccReadinessAt(spell, t)) ||
+        ccBackForPressInSecond(spell, t, lastS)
+      )
+        return t;
+    }
+    return undefined;
+  });
 }
 
 /** The control came back and was pressed inside one rendered second `s`:
@@ -1711,8 +1720,11 @@ export function formatHealerOffenseForContext(
       ),
     ),
   ];
+  // (not with an unknown left out: "Your CC: X." would say there is no other)
   const singleOwnerCC =
-    ownerCCSpellNames.length === 1 ? ownerCCSpellNames[0] : null;
+    ownerCCSpellNames.length === 1 && !dropsUnknown()
+      ? ownerCCSpellNames[0]
+      : null;
   if (singleOwnerCC) {
     lines.push(`  Your CC: ${singleOwnerCC}.`);
   }
@@ -1821,10 +1833,7 @@ export function formatHealerOffenseForContext(
       // with no ready offensive CD or a provably unreachable target renders
       // as an acquitted state, never a reproach (the value-gate smoke showed
       // teams killing WITHOUT ready CDs, so the gate binds only this side).
-      const why = killWindowAcquittal(w.gateFacts);
-      const verdict = w.gateFacts.accountable
-        ? ", never punished"
-        : why && `, not punished — not accountable (${why})`;
+      const verdict = unpunishedVerdict(w.gateFacts);
       lines.push(
         `  [VULNERABLE] ${fmtTime(w.fromSeconds)}–${fmtTime(w.toSeconds)} (${renderedWindowSeconds(w.fromSeconds, w.toSeconds)}s) on ${w.targetSpec} (${w.targetName}): no major defensives${verdict} (${teamDamageTotalClause(w.teamDamageInVulnSpan, w.teamAbsorbedInVulnSpan)}); ${[killWindowFactsSuffix(w.gateFacts), ready, cast].filter(Boolean).join("; ")}; ${dmg}; ${free}${teamHp}.`,
       );

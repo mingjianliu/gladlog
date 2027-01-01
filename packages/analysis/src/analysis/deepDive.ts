@@ -39,12 +39,12 @@ import {
   stayedInHadRealCost,
 } from "../utils/positionAnalysis";
 import { fmtTime } from "../utils/renderGrid";
+import { roomFor } from "../utils/wholeLists";
 import { BRACKET_TERM } from "./auditFindings";
 import { causalLint } from "./causalLint";
 import { fmtFactTime, serializeFactsBlock } from "./factFormat";
 import { repairSpellNameZh } from "./spellNameZhLint";
 import { type CandidateEvent, type Finding, isTimedCandidate } from "./types";
-import { roomFor } from "../utils/wholeLists";
 
 /** Deep-dive round (automatic follow-up): max findings to deepen per match (highest severity first). */
 export const DEEP_DIVE_MAX = 2;
@@ -422,7 +422,7 @@ export function buildDeepDivePack(
             unit: sn(u.name),
             role: friendlyRole(u.name),
             duration: cc.durationSeconds.toFixed(1),
-            trinket: trinketStateFact(cc),
+            ...(cc.trinketUntold ? {} : { trinket: trinketStateFact(cc) }),
           },
         });
       }

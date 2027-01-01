@@ -139,6 +139,15 @@ describe("[RES]:状态不知道的技能整项不印", () => {
     expect(resUntoldRows).toBeGreaterThan(0);
   });
 
+  it("开场头 5 秒:没按过又不知道的不让整行印出来,按过的才让", () => {
+    const quiet = use("drop", () => "ready", () => "unknown");
+    expect(rows(quiet, [3]).rows).toEqual([""]);
+    restore();
+    const pressed = use("drop", (s) => (s < 5 ? "unknown" : "ready"));
+    pressed.cd.casts = [{ ...pressed.cd.casts[0]!, timeSeconds: 2 }];
+    expect(rows(pressed, [4]).rows[0]).toContain("[RES]");
+  });
+
   it("知道的照旧写增量,也不提「不知道」", () => {
     const { rows: got, resUntoldRows } = rows(
       use("drop", (s) => (s < 25 ? "down" : "ready")),
