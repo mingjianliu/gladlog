@@ -229,6 +229,7 @@ import {
   stackStretches,
   stackThroughout,
   STANDING,
+  unheld,
   withinStack,
 } from "./stackReadiness";
 import { swiftRecallTriggers } from "./swiftRecall";
@@ -4421,7 +4422,7 @@ export function cdReadiness(
   );
   if (!stackReads("cooldown") || cd.isProcOnly) return ledgerSays(today);
   const holder = holderOf(cd);
-  if (!holder) return ledgerSays(today);
+  if (!holder) return unheld(cd, today);
   const { at, cut }: { at: number; cut: StackCut } = ask?.printedSecond
     ? printedSecondPlace(tSeconds, lockCastsOf(cd).map((c) => c.timeSeconds))
     : {
@@ -7413,8 +7414,8 @@ export function cdEverReady(
   cd: Pick<IMajorCooldownInfo, "spellId" | "isProcOnly">,
 ): Readiness {
   const holder = holderOf(cd);
-  if (!stackReads("cooldown") || cd.isProcOnly || !holder)
-    return ledgerSays(true);
+  if (!stackReads("cooldown") || cd.isProcOnly) return ledgerSays(true);
+  if (!holder) return unheld(cd, true);
   return reading(
     "cooldown",
     true,
@@ -8610,8 +8611,8 @@ export function unitCooldownThroughout(
   if (down === undefined) return undefined;
   const entry = unitCooldownEntry(unit, combat, spellId)!;
   const holder = holderOf(entry);
-  if (!stackReads("cooldown") || entry.isProcOnly || !holder)
-    return ledgerSays(!down);
+  if (!stackReads("cooldown") || entry.isProcOnly) return ledgerSays(!down);
+  if (!holder) return unheld(entry, !down);
   const at = (seconds: number) => combat.startTime + seconds * 1000;
   return reading(
     "cooldown",
@@ -8649,7 +8650,11 @@ export function standingFlips(
     }
   | undefined {
   const holder = holderOf(entry);
-  if (!stackReads("cooldown") || entry.isProcOnly || !holder) return undefined;
+  if (!stackReads("cooldown") || entry.isProcOnly) return undefined;
+  if (!holder) {
+    unheld(entry, true);
+    return undefined;
+  }
   const { startTime } = holder.combat;
   const toMs = startTime + Math.round(untilSeconds * 1000);
   const said = stackStretches(
@@ -8735,7 +8740,8 @@ export function readinessBefore(
   today: boolean,
 ): Readiness {
   const holder = holderOf(cd);
-  if (!stackReads("cooldown") || !holder) return ledgerSays(today);
+  if (!stackReads("cooldown")) return ledgerSays(today);
+  if (!holder) return unheld(cd, today);
   const ms = holder.combat.startTime + tSeconds * 1000;
   return reading(
     "cooldown",

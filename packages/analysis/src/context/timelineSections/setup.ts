@@ -100,6 +100,7 @@ import { isResyncBatchAt } from "../../utils/resyncBatch";
 import { buildRosterSides } from "../../utils/rosterSide";
 import { roundEndMs } from "../../utils/roundEnd";
 import { ccMechanicOf } from "../../utils/spellMechanics";
+import { heldEntry } from "../../utils/stackReadiness";
 import { buildResourceSnapshot } from "../resourceSnapshot";
 import { ownerResUtilityCds } from "../resUtilityCds";
 import { isCountedReflectRow } from "../spellOutcomeLines";
@@ -2192,7 +2193,12 @@ export function prepareTimelineSetup(ctx: Pick<TimelineCtx, "params">) {
   // [RES] only (user ruling 2026-09-26, round 3 N14): the owner's kick (own
   // or pet) and Death Grip sit under MIN_CD_SECONDS and never entered the
   // ledger; they join the [RES] line and nothing else (resUtilityCds.ts).
-  const resOwnerCDs = [...ownerCDs, ...ownerResUtilityCds(owner, matchStartMs)];
+  const resOwnerCDs = [
+    ...ownerCDs,
+    ...ownerResUtilityCds(owner, matchStartMs).map((cd) =>
+      params.combat ? heldEntry(cd, owner, params.combat) : cd,
+    ),
+  ];
 
   const matchEndSeconds = (matchEndMs - matchStartMs) / 1000;
   // F02b: the round's end (`roundEndMs`, the one round end — a Solo Shuffle

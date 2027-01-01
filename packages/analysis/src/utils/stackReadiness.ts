@@ -686,6 +686,14 @@ export function holderOf(entry: object): Holder | undefined {
   return (entry as { [HOLDER]?: Holder })[HOLDER];
 }
 
+/** An entry asked with the stack on and made without its holder
+ * (`heldEntry`): nothing can be asked of it, which is an error and an unknown,
+ * never the ledger's word in silence. */
+export function unheld(entry: object, today: boolean): Readiness {
+  stackError(`bind: no holder|${(entry as { spellId?: string }).spellId}`);
+  return { said: "unknown", code: "no-holder", today };
+}
+
 /** These entries are about to be read at the same instants
  * (`StackProvider.together`). */
 export function readTogether(entries: ReadonlyArray<object | undefined>): void {
