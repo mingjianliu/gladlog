@@ -126,11 +126,31 @@ const mate = (positioned: boolean) =>
       ? {
           advancedActions: at("t1", [
             [9, 0],
-            [14, 0],
+            [15, 0],
           ]),
         }
       : {}),
   });
+const priest = makeUnit("h1", {
+  spec: CombatUnitSpec.Priest_Discipline,
+  advancedActions: at("h1", [
+    [9, 5],
+    [14, 5],
+  ]),
+});
+/** in the 10 yd till `inS`, 30 yd off from `outS` */
+const leaving = (inS: number, outS: number, casts: number[] = []) => {
+  const dh = demonHunter({ casts });
+  Object.assign(dh, {
+    advancedActions: at("dh", [
+      [9, 5],
+      [inS, 5],
+      [outS, 30],
+      [15, 30],
+    ]),
+  });
+  return dh;
+};
 const enemy = () =>
   makeUnit("e1", { spec: CombatUnitSpec.Hunter_Marksmanship });
 const windows = (friends: unknown[]) =>
@@ -236,28 +256,30 @@ describe("T679 漏驱散窗口里的逆转魔法(R242)", () => {
   });
 
   it("有别的驱散者时,窗口照旧;够不着的恶魔猎手不算能驱", () => {
-    const priest = makeUnit("h1", { spec: CombatUnitSpec.Priest_Discipline });
-    const dh = demonHunter({});
-    const w = windows([mate(false), priest, dh]);
+    const dh = demonHunter({ x: 20 });
+    const w = windows([mate(true), priest, dh]);
     expect(w).toHaveLength(1);
     expect(w[0].reverseMagicReadyIds).toBeUndefined();
     const ev = missedCleanseEvents(w, dh, [priest, dh], false);
     expect(ev[0].facts?.ownerCanDispel).toBe("no");
     expect(canRemoveAtWindow(priest, w[0], {})).toBe(true);
   });
+
+  // one button, three seconds on end (the third batch's cleanse rulings),
+  // within its own 10 yd: a cleanse's 40 yd would have let him
+  it("前 2 秒在 10 码内、之后跑出去:凑不满连续 3 秒,不算他能驱", () => {
+    const dh = leaving(11, 12);
+    const w = windows([mate(true), priest, dh]);
+    expect(w).toHaveLength(1);
+    expect(w[0].reverseMagicReadyIds).toEqual(["dh"]);
+    expect(canRemoveAtWindow(dh, w[0], {})).toBe(false);
+    expect(canRemoveAtWindow(priest, w[0], {})).toBe(true);
+  });
 });
 
 describe("T679 逆转魔法是范围技能:按过不写目标(codex #7)", () => {
-  it("队友 2 秒后跑出 10 码,恶魔猎手那时按了:ownerDispelUsed 不带 on <目标>", () => {
-    const dh = demonHunter({ casts: [12] });
-    Object.assign(dh, {
-      advancedActions: at("dh", [
-        [9, 5],
-        [11, 5],
-        [12, 30],
-        [14, 30],
-      ]),
-    });
+  it("队友 3 秒多后跑出 10 码,恶魔猎手那时按了:ownerDispelUsed 不带 on <目标>", () => {
+    const dh = leaving(13.5, 14, [14]);
     const w = windows([mate(true), dh]);
     expect(w).toHaveLength(1);
     expect(w[0].reverseMagicReadyIds).toEqual(["dh"]);
@@ -265,7 +287,7 @@ describe("T679 逆转魔法是范围技能:按过不写目标(codex #7)", () => 
       enemyIds: new Set(["e1"]),
       matchStartMs: START,
     });
-    expect(ev[0].facts?.ownerDispelUsed).toBe("Reverse Magic +2.0s");
+    expect(ev[0].facts?.ownerDispelUsed).toBe("Reverse Magic +4.0s");
   });
 });
 
