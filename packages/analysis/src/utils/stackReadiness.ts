@@ -28,6 +28,7 @@ import {
   registerMemoInput,
 } from "./combatMemo";
 import type { ControlApplication } from "./controlLifecycle";
+import { recordProductionFailure } from "./productionDiagnostics";
 import type { RawStreams } from "./rawStreams";
 
 export type StackState = "ready" | "down" | "unknown";
@@ -263,6 +264,7 @@ export function guardedRead<T>(read: () => T): T | undefined {
   try {
     return read();
   } catch (e) {
+    recordProductionFailure("stackReadiness.read");
     stackError(String((e as Error)?.message ?? e).slice(0, 120));
     return undefined;
   } finally {
@@ -383,6 +385,7 @@ const contentOf = (streams: RawStreams | undefined): readonly unknown[] => {
     add(streams);
     return out;
   } catch {
+    recordProductionFailure("stackReadiness.streams");
     return [{}]; // (the same as nothing, this one read again included)
   }
 };
@@ -454,6 +457,7 @@ function counted(work: () => void): void {
   try {
     work();
   } catch (e) {
+    recordProductionFailure("stackReadiness.bind");
     stackError(
       `bind: ${String((e as Error)?.message ?? e).slice(0, 120)}`,
     );

@@ -195,8 +195,8 @@ import {
 } from "../utils/positionAnalysis";
 import { foldSamePressRows } from "../utils/pressRow";
 import { isNoPlayerPressRow } from "../utils/pressRow";
-import { MEDALLION_SPELL_ID } from "../utils/pvpTrinketUses";
 import { recordProductionFailure } from "../utils/productionDiagnostics";
+import { MEDALLION_SPELL_ID } from "../utils/pvpTrinketUses";
 import {
   type CastFailedEvent,
   castFailedInWindow,
@@ -6005,6 +6005,7 @@ function readyDuringHealerControl(
   try {
     return readyDuringHealerControlRuns(...args);
   } catch {
+    recordProductionFailure("candidateFindings.readyDuringControl");
     return [];
   }
 }

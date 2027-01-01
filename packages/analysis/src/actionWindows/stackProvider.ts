@@ -41,6 +41,7 @@ import { TIME_STOP_AURA_IDS } from "../utils/offListPress";
 import { historyClock } from "../utils/openingHistory";
 import { ownerSaveOfPetCast } from "../utils/petPressedSaves";
 import { withPetPresses } from "../utils/petPresses";
+import { recordProductionFailure } from "../utils/productionDiagnostics";
 import { MEDALLION_SPELL_ID } from "../utils/pvpTrinketUses";
 import type { RawStreams } from "../utils/rawStreams";
 import { makeReplayControl } from "../utils/replayControl";
@@ -494,6 +495,7 @@ function answerTogether(
       const said = buttonAt(read, ...button, undefined);
       if (said) answers.set(key, said);
     } catch {
+      recordProductionFailure("stackProvider.together");
       continue;
     }
   }
