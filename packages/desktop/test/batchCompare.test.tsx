@@ -61,6 +61,7 @@ vi.mock("../src/renderer/src/report/derive/analysisInput", async (o) => ({
 }));
 
 import type { ReferenceCorpus } from "@gladlog/analysis";
+import { METRIC_REVISIONS } from "@gladlog/analysis/src/compare/metricRevisions";
 
 import { sendRequest } from "../src/main/aiQuit";
 import { createAnalysisService } from "../src/main/analysis";
@@ -94,6 +95,7 @@ const [ranked, other] = Object.keys(asked.healerMetrics).filter(
 ) as [string, string];
 const dist = { p10: 0, p50: 1, p90: 2, n: 200 };
 const corpus: ReferenceCorpus = {
+  metricRevisions: METRIC_REVISIONS,
   wowPatchVersion: asked.wowBuild,
   builtAt: "now",
   sourceFloor: 2300,
@@ -366,7 +368,12 @@ describe("批量跑完的一场", () => {
   });
 
   it("等新参照表的指标:批量也不比,提问里没有它,结果里记着它", async () => {
-    table = { ...corpus, metricRevisions: { [asked.spec]: { [other]: 9 } } };
+    table = {
+      ...corpus,
+      metricRevisions: {
+        [asked.spec]: { ...METRIC_REVISIONS[asked.spec], [other]: 9 },
+      },
+    };
     await batch();
     const prompt = calls.find((c) => c.kind === "compare")!.prompt;
     expect(prompt).toContain(`{{${ranked}`);
