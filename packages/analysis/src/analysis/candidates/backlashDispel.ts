@@ -34,8 +34,8 @@
  * Shared predicates (CLAUDE.md): dispel events + backlash landing + the
  * dispeller's 4 s damage window come from `reconstructDispelSummary`
  * (the same object the [DISPEL] context lines render from); cleanse
- * availability replays that summary's `cleanseWasOnCD` rule
- * (`canDefensiveCleanse` × `cleanseRecoveryOf`); the target's HP is
+ * availability is the missed / late cleanses' per-button reading
+ * (`holdsExpectedCleanse` × `removalBackAtMs`); the target's HP is
  * `gridHpPct` at the decision instant itself (`t0`'s own ms — CLAUDE.md's
  * fourth signed exception, user ruling 2026-10-22, fact3 D45), every other
  * HP fact at a whole rendered second; incoming CC with DR level is
@@ -57,7 +57,6 @@ import {
 } from "../../utils/cooldowns";
 import {
   canDefensiveCleanse,
-  castPricedRemovalBackAtMs,
   DISPEL_PENALTY_SPELLS,
   dispelBacklashAuraId,
   type DispelPriority,
@@ -65,9 +64,8 @@ import {
   getDispelType,
   holdsExpectedCleanse,
   type IDispelEvent,
-  isCastPricedRemoval,
-  ordinaryCleanseBackAt,
   reconstructDispelSummary,
+  removalBackAtMs,
   reverseMagicIsTheRemoval,
 } from "../../utils/dispelAnalysis";
 import { isDeliberateDispel } from "../../utils/dispelKind";
@@ -303,48 +301,31 @@ export function backlashDispelDecisionPoints(
         holdsExpectedCleanse(f as never, dtype as never) &&
         !reverseMagicIsTheRemoval(f as never, dtype as never, false),
     );
-  // F-B2 (triage missed-cleanse): the cleanse-cooldown fact is
-  // `cleanseRecoveryOf`'s — per dispeller, with the PvP-talent +4 s on
-  // Cleanse (199330) and Purify's second charge (196439) — not the bare
-  // table value; charge-aware through the ledger's `chargeStateAt`.
-  // Returns when the dispeller's cleanse is back (≤ atRel = ready now).
-  // Per removal the dispeller is expected to spend on the type, and the
-  // soonest of them: the ordinary cleanses by their dispel events; a
-  // cast-priced removal (Singe Magic) by its own press rows, whatever it
-  // removed (`castPricedRemovalBackAtMs`). Mass Dispel is left out (ruling 37,
-  // 2027-01-01, replacing codex 85-tk-L13-T631-1 #3: with Purify spent, a
-  // priest whose Mass Dispel is up is not an available dispeller).
+  // When the dispeller's cleanse is back (≤ atRel = ready now): the soonest of
+  // the buttons they are expected to spend on the type, each by its own
+  // charges — `removalBackAtMs`, the missed / late cleanses' reading, so a
+  // rider (Phantasm), a proc (Cleanse the Weak), a delayed repeat or another
+  // button's press spends nothing. Mass Dispel is left out (ruling 37,
+  // 2027-01-01). A spec whose button the table does not list is read as ready.
   const readyAt = (f: UnitLike, atRel: number, dtype: string): number => {
+    const atMs = startMs + Math.round(atRel * 1000);
     const held = expectedRemovalSpellIdsFor(f as never, dtype as never);
-    const castPriced = held.filter(isCastPricedRemoval);
-    const ordinaryHeld = held.length === 0 || castPriced.length < held.length;
-    const atMs = combat.startTime + atRel * 1000;
-    const castPricedBack = castPriced.map(
-      (id) =>
-        (castPricedRemovalBackAtMs(
-          f as never,
-          id,
-          atMs,
-          friendlyPets as never,
-        ) -
-          combat.startTime) /
-        1000,
+    if (held.length === 0) return -Infinity;
+    return rel(
+      Math.min(
+        ...held.map((id) =>
+          removalBackAtMs(
+            f as never,
+            id,
+            atMs,
+            startMs,
+            cleanses,
+            friendlyPets as never,
+            false,
+          ),
+        ),
+      ),
     );
-    const bySpell = new Map<string, number[]>();
-    for (const c of cleanses) {
-      if (c.sourceName !== f.name || c.timeSeconds >= atRel) continue;
-      // a cast-priced removal's dispel rows are its press rows' (above)
-      if (isCastPricedRemoval(c.dispelSpellId)) continue;
-      bySpell.set(c.dispelSpellId, [
-        ...(bySpell.get(c.dispelSpellId) ?? []),
-        c.timeSeconds,
-      ]);
-    }
-    let back = -Infinity;
-    for (const [spellId, times] of bySpell) {
-      back = Math.max(back, ordinaryCleanseBackAt(f as never, spellId, times, atRel));
-    }
-    return Math.min(ordinaryHeld ? back : Infinity, ...castPricedBack);
   };
   const offCd = (f: UnitLike, atRel: number, dtype: string): boolean =>
     readyAt(f, atRel, dtype) <= atRel;

@@ -3875,8 +3875,10 @@ function purgeButtonBackAtMs(unit: ICombatUnit, id: string, atMs: number, startM
   ) * 1000);
 }
 
-/** Earliest return of this particular button, in absolute milliseconds. */
-function removalBackAtMs(
+/** Earliest return of this particular button, in absolute milliseconds: its
+ * own charges, spent by its own deliberate presses. Shared with the backlash
+ * points (`candidates/backlashDispel.ts` `readyAt`). */
+export function removalBackAtMs(
   unit: ICombatUnit, id: string, atMs: number, startMs: number,
   cleanses: readonly IDispelEvent[], pets: readonly ICombatUnit[], charmed: boolean,
 ): number {

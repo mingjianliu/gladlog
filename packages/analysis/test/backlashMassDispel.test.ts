@@ -1,7 +1,9 @@
 /**
  * User ruling 37 (2027-01-01), the same basis as ruling 34: a ready Mass
  * Dispel makes nobody an available dispeller of a backlash debuff. What a Mass
- * Dispel did remove stays a decision point. Synthetic round.
+ * Dispel did remove stays a decision point. "Every cleanse still on cooldown"
+ * reads each expected button's own charges, as the missed / late cleanses do.
+ * Synthetic round.
  */
 import { CombatUnitReaction, type CombatUnitSpec, LogEvent } from "@gladlog/parser-compat";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -21,15 +23,21 @@ const START = 1_000_000;
 const VT = "34914";
 const PURIFY = "527";
 const MASS = "32375";
+const PHANTASM = "114239";
+const CHILLED = "204206";
 const at = (s: number) => START + s * 1000;
 
 /** Vampiric Touch on the mate at 30 s. `presses`: the priest's removals
- * [spell, second, removed debuff]. `fear`: a Fear on the mate at that second. */
+ * [spell, second, removed debuff]; `sideEffects`: removals with no press row.
+ * `fear`: a 5 s Fear (or `control`) on the mate at that second. */
 function round({
   spec = "256",
   massTalent = true,
   presses = [] as Array<[string, number, string]>,
+  sideEffects = [] as Array<[string, number, string]>,
+  pvpTalents = [] as string[],
   fear = 0,
+  control = "118699",
   hp = 90,
 } = {}) {
   const row = (event: LogEvent, id: string, s: number, lineIndex: number) => ({
@@ -42,10 +50,10 @@ function round({
     spec: spec as CombatUnitSpec,
     info: {
       talents: massTalent ? [{ id1: 109890, id2: 136157, count: 1 }] : [],
-      pvpTalents: [],
+      pvpTalents,
     },
     spellCastEvents: presses.map(([id, s], j) => row(LogEvent.SPELL_CAST_SUCCESS, id, s, j * 2)) as never,
-    actionOut: presses.map(([id, s, removed], j) => ({
+    actionOut: [...presses, ...sideEffects].map(([id, s, removed], j) => ({
       ...row(LogEvent.SPELL_DISPEL, id, s, j * 2 + 1),
       extraSpellId: removed, extraSpellName: getEnglishSpellName(removed),
     })) as never,
@@ -67,8 +75,8 @@ function round({
     auraEvents: [
       makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, VT, at(30), "e", "t"),
       ...(fear ? [
-        makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "118699", at(fear), "w", "t"),
-        makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, "118699", at(fear + 5), "w", "t"),
+        makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, control, at(fear), "w", "t"),
+        makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, control, at(fear + 5), "w", "t"),
       ] : []),
       makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, VT, at(gone), "e", "t"),
     ].sort((a, b) => a.timestamp - b.timestamp),
@@ -136,5 +144,49 @@ describe("backlash-dispel and a ready Mass Dispel (ruling 37)", () => {
     expect(points).toHaveLength(1);
     expect(points[0]).toMatchObject({ dispelled: true, dispellerId: "p", dispelSpellName: "Mass Dispel", backlashLanded: true });
     expect(cards).toHaveLength(1);
+  });
+});
+
+describe("every cleanse still on cooldown: each expected button's own charges", () => {
+  const TWO_CHARGES = ["196439"];
+  const vtOff: [string, number, string] = [PURIFY, 32, VT];
+
+  it("a Phantasm removal spends no Purify charge: one of two is ready, no fact", () => {
+    const { cards } = round({
+      spec: "257", pvpTalents: TWO_CHARGES, presses: [vtOff],
+      sideEffects: [[PHANTASM, 31.8, CHILLED], [PHANTASM, 31.8, "3600"]], fear: 35,
+    });
+    expect(cards).toHaveLength(1);
+    expect(cards[0]!.facts.cdCcSpell).toBeUndefined();
+  });
+
+  it("both charges pressed: the fact stands", () => {
+    const { cards } = round({
+      spec: "257", pvpTalents: TWO_CHARGES, presses: [[PURIFY, 31, "118"], vtOff], fear: 35,
+    });
+    expect(cards[0]!.facts).toMatchObject({ cdCcSpell: "Fear", cdCcBlockedS: "4" });
+  });
+
+  it("the block ends when Purify returns, not 8 s after a later Phantasm", () => {
+    const { cards } = round({
+      spec: "257", presses: [[PURIFY, 30.5, VT]], sideEffects: [[PHANTASM, 33, CHILLED]], fear: 35,
+    });
+    expect(cards[0]!.facts).toMatchObject({ cdCcSpell: "Fear", cdCcBlockedS: "3.5" });
+  });
+
+  it("a Cleanse the Weak proc spends no Cleanse: the window stands", () => {
+    const { points, windows } = round({
+      spec: "65", massTalent: false, sideEffects: [["199427", 28, "118"]], hp: 50,
+    });
+    expect(points[0]!.availableDispellerIds).toEqual(["p"]);
+    expect(windows).toHaveLength(1);
+  });
+
+  it("another button's press spends nothing: Naturalize down, Cauterizing Flame ready for a Hex", () => {
+    const { cards } = round({
+      spec: "1468", massTalent: false, presses: [["360823", 32, VT]], fear: 35, control: "51514",
+    });
+    expect(cards).toHaveLength(1);
+    expect(cards[0]!.facts.cdCcSpell).toBeUndefined();
   });
 });
