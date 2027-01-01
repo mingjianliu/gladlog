@@ -2221,5 +2221,8 @@
  *  press evidence and Karma wording, the eight-yard Darkness radius,
  *  mana shortfall labels, and conditional cast and team cleanse facts.
  *  See docs/prompt-version-history.md.
+ *  v760 (2027-01-01): missed-cleanse eligibility and late dispel timing
+ *  use the first continuous three-second opportunity for the same removal.
+ *  See docs/prompt-version-history.md.
  */
-export const PROMPT_VERSION = 759;
+export const PROMPT_VERSION = 760;
