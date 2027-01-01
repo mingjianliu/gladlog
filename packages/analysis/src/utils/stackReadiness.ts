@@ -224,6 +224,9 @@ export interface StackCounts {
   /** what the stack threw: read as unknown (`stack-error`), never swallowed
    * with the candidate that asked (the menu's own `catch`es would) */
   errors: Map<string, number>;
+  /** a button that is down and whose return the stack does not date, where the
+   * ledger had it in hand: read as never back (`backAtMs`) */
+  undated: Map<string, number>;
   /** the questions counted above */
   asked: Map<string, number>;
   /** A comparison splits both by whose button was asked about (a refused press
@@ -237,6 +240,7 @@ export const stackCounts: StackCounts = {
   spanMs: new Map(),
   unknown: new Map(),
   errors: new Map(),
+  undated: new Map(),
   asked: new Map(),
 };
 const bump = (m: Map<string, number>, k: string, by = 1) =>
@@ -256,6 +260,10 @@ export function guardedRead<T>(read: () => T): T | undefined {
 }
 
 const STACK_ERROR: StackAnswer = { state: "unknown", code: "stack-error" };
+/** A reader with a unit no round was entered for: a way into the analysis that
+ * never prepared it. Nothing is known of the button then; the ledger's word
+ * would pass for the stack's. */
+const NO_ROUND: StackAnswer = { state: "unknown", code: "no-round" };
 
 /** The stack's answer, or `stack-error` when it threw. */
 export function guarded(
@@ -507,8 +515,8 @@ export function stackRoundOfUnit(unit: object): StackRound | undefined {
   return roundOf.get(unit);
 }
 
-/** The unit's round for a reader about to ask the stack: none is an entry
- * point that never prepared it, counted — the ledger answers there. */
+/** The unit's round for a reader about to ask the stack: none is an error,
+ * counted, and the answer `NO_ROUND`. */
 function askedRound(
   unit: object,
   condition: StackCondition,
@@ -536,13 +544,15 @@ export function pressReadiness(
   if (!stackReads("cooldown")) return ledgerSays(today);
   const round = askedRound(unit, "cooldown");
   const id = (unit as ICombatUnit).id;
-  if (!round || !id) return ledgerSays(today);
+  if (!id) return ledgerSays(today);
   const target = askedTarget(ask, id);
   const cut = ask?.row && cutAtRow(ask.row);
   return reading(
     "cooldown",
     today,
-    stackProvider().cooldown(round, id, spellId, atMs, target, cut),
+    round
+      ? stackProvider().cooldown(round, id, spellId, atMs, target, cut)
+      : NO_ROUND,
     id,
     `${spellId}|${atMs}|${target}|${placeText(cut)}`,
   );
@@ -580,7 +590,7 @@ export function backAtMs(
     return r.readyMs;
   if (!today && r.said === "unknown" && say.down(r)) return ledgerBackMs;
   if (today && r.said === "down")
-    bump(stackCounts.errors, `no return date: ${spellId} ${r.code}`);
+    bump(stackCounts.undated, `${spellId} ${r.code}`);
   return Infinity;
 }
 
@@ -648,8 +658,9 @@ function unitReading(
   if (!unit || !stackReads(condition)) return ledgerSays(today);
   const round = askedRound(unit, condition);
   const { id } = unit as ICombatUnit;
-  if (!round || !id) return ledgerSays(today);
-  return reading(condition, today, read(stackProvider(), round, id), id, question);
+  if (!id) return ledgerSays(today);
+  const said = round ? read(stackProvider(), round, id) : NO_ROUND;
+  return reading(condition, today, said, id, question);
 }
 
 /** The round's binding. A round a reader brings itself, never entered with its
@@ -768,6 +779,23 @@ export function stackHolds(
     holds.push({ fromMs, ...held });
   }
   return holds.length ? holds : undefined;
+}
+
+/** `stackHolds` for a reader that has the unit alone. No round entered for it
+ * is an error, counted, and unknown from its first row to its last. */
+export function stackHoldsOn(
+  unit: ICombatUnit,
+  spellId: string,
+  onSelf: boolean,
+): StackHold[] | undefined {
+  const round = askedRound(unit, "control");
+  if (round) return stackHolds(round, unit.id, spellId, onSelf);
+  const at = [...unit.spellCastEvents, ...unit.auraEvents].map(
+    (r) => r.logLine.timestamp,
+  );
+  return at.length
+    ? [Math.min(...at), Math.max(...at)].map((fromMs) => ({ fromMs, ...NO_ROUND }))
+    : undefined;
 }
 
 const sameHeld = (a: StackHeld, b: StackHeld): boolean =>

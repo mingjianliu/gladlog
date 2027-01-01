@@ -70,11 +70,10 @@ import {
   type HeldApplication,
   reading,
   type Say,
-  stackHolds,
+  stackHoldsOn,
   stackPlaceFrom,
   stackProvider,
   stackReads,
-  stackRoundOfUnit,
   STANDING,
 } from "./stackReadiness";
 import {
@@ -1252,15 +1251,13 @@ function stackBlocked(
   blocks: (iv: NamedCannotCastInterval, spellId: string) => boolean,
   { unit, onSelf, say }: { unit: ICombatUnit; onSelf: boolean; say: Say },
 ): NamedCannotCastInterval[] | undefined {
-  const round = stackRoundOfUnit(unit);
-  if (!round) return undefined;
   const { pvpTalentIds } = playerTalentIdSets(unit);
   let differs = false;
   let closes: readonly ControlApplication[] | undefined;
   const applications = () => (closes ??= stackProvider().controlEnds(unit) ?? []);
   const perSpell = spellIds.map((id) => {
     const asLogged = blockedForEverySpell(named, [id], blocks);
-    const holds = stackHolds(round, unit.id, id, onSelf);
+    const holds = stackHoldsOn(unit, id, onSelf);
     if (!holds) return asLogged;
     const ledger = asLogged.map((iv) => endedByItsRow(iv, applications));
     const stands = (iv: NamedCannotCastInterval) =>

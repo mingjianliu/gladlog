@@ -77,6 +77,7 @@ import {
   stackRoundOfUnit,
   STANDING,
   unlessDown,
+  untold,
 } from "../src/utils/stackReadiness";
 import {
   makeAuraEvent,
@@ -1123,12 +1124,26 @@ describe("绑定与缓存(复核 P2-1、P2-2)", () => {
     expect(stackCounts.errors.size).toBe(0);
   });
 
-  it("单位没有准备过的回合:计数,读者退回旧台账", () => {
-    use("A");
-    expect(
-      pressReadiness(true, makeUnit("p9", rogue), KICK, START + 3_000),
-    ).toEqual(ledgerSays(true));
+  it("单位没有准备过的回合:记成报错,答不知道,不拿旧台账的话充数", () => {
+    use("A", { unknown: "drop" });
+    const r = pressReadiness(true, makeUnit("p9", rogue), KICK, START + 3_000);
+    expect([r.said, r.code]).toEqual(["unknown", "no-round"]);
+    expect(untold(r)).toBe(true);
     expect([...stackCounts.errors]).toEqual([["bind: no round|cooldown", 1]]);
+  });
+  it("…被控时段也一样:没好没坏都不说,整段不知道", () => {
+    use("B", { unknown: "drop" });
+    const hero = makeUnit("p9", {
+      ...rogue,
+      spellCastEvents: [cast(VIAL, 1, "p9"), cast(VIAL, 50, "p9")],
+    });
+    const shut = (say: Say) =>
+      cannotCastIntervalsForSpells(hero, new Set([FOE]), [VIAL], [], undefined, say).map((iv) => [iv.from - START, iv.to - START]);
+    expect([shut(PROVEN), shut(unlessDown(PROVEN))]).toEqual([
+      [[1000, 50_000]],
+      [],
+    ]);
+    expect([...stackCounts.errors.keys()]).toEqual(["bind: no round|control"]);
   });
 });
 
@@ -1525,14 +1540,19 @@ describe("被控时段", () => {
   });
 });
 describe("公共冷却与距离(C / D 臂)", () => {
-  it("只在各自的臂里问;读者的单位没有回合时用旧答案", () => {
+  it("只在各自的臂里问;读者的单位没有回合:记成报错,答不知道", () => {
     use("B");
     const hero = round(rogue).units[HERO]!;
     expect(gcdReading(true, hero, VIAL, 3)).toEqual(ledgerSays(true));
     expect(reachReading(false, hero, VIAL, MATE, START + 3000)).toEqual(ledgerSays(false));
     expect([...stackCounts.readings.keys()].some((k) => /gcd|reach/.test(k))).toBe(false);
     use("D");
-    expect(gcdReading(false, { id: HERO }, VIAL, 3)).toEqual(ledgerSays(false));
+    expect(gcdReading(false, { id: HERO }, VIAL, 3)).toMatchObject({
+      said: "unknown",
+      code: "no-round",
+      today: false,
+    });
+    expect([...stackCounts.errors]).toEqual([["bind: no round|gcd", 1]]);
   });
   it("单排里问到队友倒下的那一毫秒:照答距离,不因回合到此为止而抛错", () => {
     use("D");

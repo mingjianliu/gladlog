@@ -53,7 +53,10 @@ if (args[0] === "--diff") {
     const { stackCounts } = await import(
       "@gladlog/analysis/src/utils/stackReadiness"
     );
-    for (const [what, n] of stackCounts.errors) console.log("栈报错", what, n);
+    for (const [what, n] of stackCounts.errors) {
+      console.log("栈报错", what, n);
+      process.exitCode = 2;
+    }
     stackCounts.errors.clear();
   };
   if (stack) {
