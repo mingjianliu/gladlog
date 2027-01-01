@@ -37,7 +37,7 @@ describe("checkSyncWindowOwnerPart", () => {
         header(SOLO_SHUFFLE_BRACKET),
         row(SOLO_SHUFFLE_BRACKET, `${MATES}、Touch of the Magi (yours)`),
         row(SOLO_SHUFFLE_BRACKET, MATES, "you"),
-        row(SOLO_SHUFFLE_BRACKET, MATES, "you (Hex)"),
+        row(SOLO_SHUFFLE_BRACKET, MATES, "you (Hex)").replace("cc=Chaos Nova,", "cc=Chaos Nova→Hex,"),
         row(SOLO_SHUFFLE_BRACKET, MATES).replace(
           ", refN=",
           ", alsoHeldAt=100, alsoHeldSetupBy=100: you, refN=",

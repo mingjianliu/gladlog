@@ -37,6 +37,11 @@ const samples = [
   {
     group: "control",
     checks: [
+      gates.checkKickWaitedOutConsistency,
+      gates.checkKickEatenRefusedForAnotherReason,
+      gates.checkKickEatenOwnCdInsideLockout,
+      gates.checkKickEatenLowInsideLockout,
+      gates.checkKickEatenRangeFacts,
       gates.checkRootSampledSeconds,
       gates.checkDeathSetupGaps,
       gates.checkCcEndCauseNotLogged,
@@ -50,6 +55,9 @@ const samples = [
   {
     group: "karma",
     checks: [
+      gates.checkSyncWindowLockLength,
+      gates.checkSyncWindowReadyCdHolders,
+      gates.checkSyncWindowOwnerPart,
       gates.checkKarmaFedClause,
       gates.checkBurstLedgerSpellSpans,
       gates.checkSyncWindowRefConsistency,
@@ -89,8 +97,8 @@ function readManifest(dir: string): Record<string, Sample> {
 const manifest = root ? readManifest(root) : undefined;
 const digest = (input: Buffer | string) =>
   createHash("sha256").update(input).digest("hex");
-it("covers all twelve distinct readers", () =>
-  expect(new Set(samples.flatMap((s) => s.checks)).size).toBe(12));
+it("covers all twenty distinct readers", () =>
+  expect(new Set(samples.flatMap((s) => s.checks)).size).toBe(20));
 for (const { group, checks } of samples) {
   describe.skipIf(!root)(`carrier fixture ${group}`, () => {
     let stored: string[], rendered: string[];

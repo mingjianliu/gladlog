@@ -15,6 +15,7 @@ import { dirname, join } from "path";
 import { fileURLToPath } from "url";
 import { describe, expect, it } from "vitest";
 
+import { MENU_TYPES } from "../context/promptCarrierGrammar";
 import {
   BRACKET_TYPE_ALLOWLIST,
   CANDIDATE_TYPE_FLAGS,
@@ -58,15 +59,20 @@ function emitterSources(): string[] {
   return out;
 }
 
-/** Every `type: "kebab-case"` literal in the emitter sources. */
-function emittedTypeLiterals(): Set<string> {
+/** Resolve only type literals and menu keys actually used by emitters. */
+function emittedTypes() {
   const out = new Set<string>();
+  const keys = new Set<string>();
   for (const src of emitterSources()) {
     for (const m of src.matchAll(/\btype:\s*"([a-z][a-z0-9-]*)"/g)) {
       out.add(m[1]!);
     }
+    for (const m of src.matchAll(/\btype:\s*MENU_TYPES\.(\w+)/g)) {
+      keys.add(m[1]!);
+      out.add(MENU_TYPES[m[1]! as keyof typeof MENU_TYPES]);
+    }
   }
-  return out;
+  return { literals: out, keys };
 }
 
 /** Legend keys: `"kebab-case": \`- "kebab-case": …` in buildFindingsPrompt.ts. */
@@ -184,7 +190,11 @@ describe("candidateTypeRegistry: the 2026-09-12 derivation is a no-op", () => {
 });
 
 describe("candidateTypeRegistry: registry ⇄ code", () => {
-  const literals = emittedTypeLiterals();
+  const { literals, keys } = emittedTypes();
+
+  it("all registered menu keys are used by emitters", () => {
+    expect(keys).toEqual(new Set(Object.keys(MENU_TYPES)));
+  });
 
   it("every type literal an emitter produces is registered", () => {
     const unregistered = [...literals].filter(

@@ -6,6 +6,7 @@ import {
 } from "@gladlog/parser-compat";
 
 import { mateHitDuringCc } from "../context/observedConsequences";
+import { KICK_CLAUSE_HEADS, MENU_TYPES } from "../context/promptCarrierGrammar";
 import {
   OTHER_REFUSAL_REASONS,
   refusalWhy,
@@ -304,7 +305,6 @@ import {
   type KickPressure,
   kickPressureFor,
   kickPressureTier,
-  type KickSidePressure,
 } from "./kickPressure";
 import {
   CD_WASTE_SHARED_COOLDOWN_NOTE,
@@ -2160,12 +2160,12 @@ export function kickEatenEvents(
   const sameKickerFact = (
     kicker: string,
     label: string,
-  ): Record<string, string> => {
+  ) => {
     const spells = [...(byKicker.get(kicker) ?? [])].sort(
       (a, b) => b[1] - a[1] || a[0].localeCompare(b[0]),
     );
     const total = spells.reduce((n, [, c]) => n + c, 0);
-    if (total < 2) return {};
+    if (total < 2) return undefined;
     return {
       sameKicker: `${label} ×${total} (${spells.map(([name, c]) => `${name} ×${c}`).join(" + ")})`,
     };
@@ -2208,7 +2208,7 @@ export function kickEatenEvents(
     .map(({ id, k, p, followUp }) => ({
       postKickTiming: followUp.hasTiming,
       id,
-      type: "kick-eaten",
+      type: MENU_TYPES.kick,
       ...(p?.ours.burstSources
         ? { enemyBurstSources: p.ours.burstSources }
         : {}),
@@ -2242,12 +2242,12 @@ export function kickEatenEvents(
         // told a Destruction Warlock that Fire stays open after a Chaos Bolt
         // kick (2026-09-26 fake-cast check, 114 twice) — Chaos contains
         // Fire. A multi-school lock now lists its schools.
-        ...((): Record<string, string> => {
+        ...(() => {
           const mask = k.interruptedSpellId
             ? spellSchoolMask(k.interruptedSpellId)
             : undefined;
           const school = getSpellSchoolName(mask);
-          if (!school || mask === undefined) return {};
+          if (!school || mask === undefined) return undefined;
           const parts = [1, 2, 4, 8, 16, 32, 64]
             .filter((b) => (mask & b) === b)
             .map((b) => getSpellSchoolName(b))
@@ -2268,9 +2268,9 @@ export function kickEatenEvents(
               }),
             }
           : {}),
-        ...((): Record<string, string> => {
+        ...(() => {
           const r = reach?.(k);
-          if (!r) return {};
+          if (!r) return undefined;
           // F07: the kick landed from farther than its table range (model
           // centres; the range is hitbox to hitbox). Compared with the range
           // as the row prints it, so the gate re-reads the same two numbers.
@@ -2476,6 +2476,9 @@ export function suffixCollidingIds<T extends { id: string; t: number }>(
  *    there, so "outside kick range" (2) and "could walk in" (6) measure from
  *    it, not from the table number (0068182d @72.5: a 5 yd Rebuke landing
  *    from 10.6 yd). */
+export const KICK_OUTRANGE_YES =
+  "yes (kicker outside kick range; no gap-closer of theirs just used or ready)";
+
 /** `11.0`, or `~11 (position samples 2.3s apart)` when the positions behind
  * it were read across samples that far apart (`sourceDistSampleGapS`). No
  * ", " inside. Also what the gate reads (`checkKickEatenRangeFacts`). */
@@ -2581,8 +2584,7 @@ function outRangeFact(
       `another ready kicker's ${Math.round(k.otherKickRangeFloor)} yd kick reaches farther by a share of its mastery — not in the log`,
     );
   return {
-    outRangeable:
-      "yes (kicker outside kick range; no gap-closer of theirs just used or ready)",
+    outRangeable: KICK_OUTRANGE_YES,
   };
 }
 
@@ -2712,7 +2714,7 @@ export function ownerKickEatenEvents(
 export function castCancelFacts(
   c: OwnerCastCancels,
   kicker: { sourceName: string; sourceId?: string; atSeconds?: number },
-): Record<string, string> {
+) {
   const at = kicker.atSeconds;
   const pcts = c.cancels
     .map((x) => x.progressPct)
@@ -2779,8 +2781,8 @@ export { STOPPED_JUST_BEFORE_S };
 function stoppedJustBeforeFact(
   c: OwnerCastCancels,
   castStartS: number | null | undefined,
-): Record<string, string> {
-  if (castStartS == null) return {};
+) {
+  if (castStartS == null) return undefined;
   const stop = c.cancels
     .filter(
       (x) =>
@@ -2790,7 +2792,7 @@ function stoppedJustBeforeFact(
         castStartS - x.cancelS <= STOPPED_JUST_BEFORE_S,
     )
     .sort((a, b) => b.cancelS - a.cancelS)[0];
-  if (!stop) return {};
+  if (!stop) return undefined;
   return {
     stoppedJustBefore: `${getEnglishSpellName(stop.spellId, stop.spellName)} ${(castStartS - stop.cancelS).toFixed(1)}s before (~${(stop.cancelS - stop.startS).toFixed(1)}s in)`,
   };
@@ -2798,24 +2800,45 @@ function stoppedJustBeforeFact(
 
 /** GH #113: the pressure facts of one kick. Values never contain ", "
  * (`checkFactsBlockIntegrity`); lists are joined with " + ". */
-function kickPressureFacts(p: KickPressure): Record<string, string> {
-  const f: Record<string, string> = {};
-  const sideFacts = (prefix: string, s: KickSidePressure, burstKey: string) => {
-    if (s.low) {
-      f[`${prefix}LowUnit`] = s.low.unit;
-      f[`${prefix}LowPct`] = String(s.low.pct);
-      f[`${prefix}LowT`] = String(s.low.atSec);
-    }
-    if (s.death) {
-      f[`${prefix}DeathUnit`] = s.death.unit;
-      f[`${prefix}DeathT`] = fmtFactTime(s.death.atSec);
-    }
-    if (s.burstAgainst.length) f[burstKey] = s.burstAgainst.join(" + ");
+function kickPressureFacts(p: KickPressure) {
+  // Preserve side order when serializing. Use literal keys so the complete
+  // emitted vocabulary can be checked, including the conditional groups.
+  const { ours, theirs } = p;
+  return {
+    ...(ours.low
+      ? {
+          ourLowUnit: ours.low.unit,
+          ourLowPct: String(ours.low.pct),
+          ourLowT: String(ours.low.atSec),
+        }
+      : {}),
+    ...(ours.death
+      ? {
+          ourDeathUnit: ours.death.unit,
+          ourDeathT: fmtFactTime(ours.death.atSec),
+        }
+      : {}),
+    ...(ours.burstAgainst.length
+      ? { enemyBurst: ours.burstAgainst.join(" + ") }
+      : {}),
+    ...(theirs.low
+      ? {
+          theirLowUnit: theirs.low.unit,
+          theirLowPct: String(theirs.low.pct),
+          theirLowT: String(theirs.low.atSec),
+        }
+      : {}),
+    ...(theirs.death
+      ? {
+          theirDeathUnit: theirs.death.unit,
+          theirDeathT: fmtFactTime(theirs.death.atSec),
+        }
+      : {}),
+    ...(theirs.burstAgainst.length
+      ? { ourBurst: theirs.burstAgainst.join(" + ") }
+      : {}),
+    ...(p.burstReady.length ? { burstReady: p.burstReady.join(" + ") } : {}),
   };
-  sideFacts("our", p.ours, "enemyBurst");
-  sideFacts("their", p.theirs, "ourBurst");
-  if (p.burstReady.length) f.burstReady = p.burstReady.join(" + ");
-  return f;
 }
 
 /** Work order 2026-10-14b fix 12: when the kicked bar began, and which of
@@ -2827,8 +2850,11 @@ function kickPressureFacts(p: KickPressure): Record<string, string> {
 export function castStartFacts(
   p: KickPressure | null | undefined,
   castStartS: number | null | undefined,
-): Record<string, string> {
-  if (castStartS == null) return {};
+) {
+  return { ...(castStartS == null ? {} : timedCastFacts(p, castStartS)) };
+}
+
+function timedCastFacts(p: KickPressure | null | undefined, castStartS: number) {
   const after = [p?.ours, p?.theirs]
     .flatMap((side) => Object.entries(side?.burstFromS ?? {}))
     .filter(([, fromS]) => fromS > castStartS)
@@ -3062,7 +3088,7 @@ function postKickObservation(
   refusals?: RefusedPressVisibility,
 ): { text: string; hasTiming: boolean } {
   const pressed = (list: CastFailedEvent[]) =>
-    `pressed ${list.length}x but rejected (${joinPressesWithOffsets(list, k.atSeconds)})`;
+    `${KICK_CLAUSE_HEADS.pressed} ${list.length}x ${KICK_CLAUSE_HEADS.rejected} (${joinPressesWithOffsets(list, k.atSeconds)})`;
   // in whole milliseconds, like the lock boundary below
   const ms = (s: number) => Math.round(s * 1000);
   // fact9 D8: a SPELL_CAST_FAILED row that is the end of a bar ANOTHER enemy
@@ -3234,19 +3260,19 @@ function postKickObservation(
   const proven = ownCd.filter((h) => !isOwnCd(h));
   const ownCdStr =
     (outside.length > 0
-      ? `; outside the locked school ${outside.length}x not ready yet — its own cooldown or the GCD (${joinPressesWithOffsets(outside, k.atSeconds)})`
+      ? `; ${KICK_CLAUSE_HEADS.outside} ${outside.length}x ${KICK_CLAUSE_HEADS.own} (${joinPressesWithOffsets(outside, k.atSeconds)})`
       : "") +
     (notStopped.length > 0
-      ? `; ${POST_KICK_NOT_STOPPED_HEAD}${notStopped.length}x not ready yet — its own cooldown or the GCD (${joinPressesWithOffsets(notStopped, k.atSeconds)})`
+      ? `; ${POST_KICK_NOT_STOPPED_HEAD}${notStopped.length}x ${KICK_CLAUSE_HEADS.own} (${joinPressesWithOffsets(notStopped, k.atSeconds)})`
       : "") +
     (lockedEarlier.length > 0
-      ? `; ${POST_KICK_EARLIER_LOCK_HEAD}${lockedEarlier.length}x not ready yet (${joinPressesWithOffsets(lockedEarlier, k.atSeconds)})`
+      ? `; ${POST_KICK_EARLIER_LOCK_HEAD}${lockedEarlier.length}x ${KICK_CLAUSE_HEADS.notReady} (${joinPressesWithOffsets(lockedEarlier, k.atSeconds)})`
       : "") +
     (lockedLater.length > 0
-      ? `; ${POST_KICK_LATER_LOCK_HEAD}${lockedLater.length}x not ready yet (${joinPressesWithOffsets(lockedLater, k.atSeconds)})`
+      ? `; ${POST_KICK_LATER_LOCK_HEAD}${lockedLater.length}x ${KICK_CLAUSE_HEADS.notReady} (${joinPressesWithOffsets(lockedLater, k.atSeconds)})`
       : "") +
     (proven.length > 0
-      ? `; ${OWN_COOLDOWN_PROVEN_HEAD}${proven.length}x — still not ready after the lock (${joinPressesWithOffsets(proven, k.atSeconds)})`
+      ? `; ${OWN_COOLDOWN_PROVEN_HEAD}${proven.length}x ${KICK_CLAUSE_HEADS.proven} (${joinPressesWithOffsets(proven, k.atSeconds)})`
       : "");
   // any press inside the lockout — the outside-school ones included, and a
   // bar another kick ended (codex 20-F24-04 #4) — is an attempt to act,
@@ -3325,6 +3351,37 @@ export const OWN_COOLDOWN_PROVEN_HEAD = "its own cooldown ";
  * (`checkKickEatenRefusedForAnotherReason`) look for. */
 export const POST_KICK_OTHER_REASON_HEAD = "refused for another reason ";
 
+// Read back whole clauses, including the optional parenthesized cast
+// qualifier. Semicolons within a spell or qualifier are not separators.
+const pressClause = String.raw`${KICK_CLAUSE_HEADS.pressed} \d+x ${KICK_CLAUSE_HEADS.rejected} \(.+\)`;
+export const POST_KICK_CLAUSES = [
+  new RegExp(
+    String.raw`^(?:${KICK_CLAUSE_HEADS.idleSuccess}|${KICK_CLAUSE_HEADS.idle}) (?:${KICK_CLAUSE_HEADS.span}|(?:${KICK_CLAUSE_HEADS.death}|${KICK_CLAUSE_HEADS.roundEnd}) \d+\.\d+s ${KICK_CLAUSE_HEADS.afterKick})$`,
+  ),
+  new RegExp(
+    String.raw`^(?:${KICK_CLAUSE_HEADS.firstSuccess}|${KICK_CLAUSE_HEADS.first}) (?:\d+(?:\.\d+)?|\?)s later(?: \(.+\))?$`,
+  ),
+  new RegExp(
+    String.raw`^${KICK_CLAUSE_HEADS.switched} (?:\d+\.\d+|\?)s later \(.+\)$`,
+  ),
+  new RegExp(
+    String.raw`^${KICK_CLAUSE_HEADS.waited} \(${KICK_CLAUSE_HEADS.first} \d+(?:\.\d+)?s later\)$`,
+  ),
+  new RegExp(String.raw`^${pressClause}(?: ${KICK_CLAUSE_HEADS.inside})?$`),
+  new RegExp(String.raw`^${KICK_CLAUSE_HEADS.after} ${pressClause}$`),
+  new RegExp(
+    String.raw`^(?:${KICK_CLAUSE_HEADS.outside} |${POST_KICK_NOT_STOPPED_HEAD})\d+x ${KICK_CLAUSE_HEADS.own} \(.+\)$`,
+  ),
+  new RegExp(
+    String.raw`^(?:${POST_KICK_EARLIER_LOCK_HEAD}|${POST_KICK_LATER_LOCK_HEAD})\d+x ${KICK_CLAUSE_HEADS.notReady} \(.+\)$`,
+  ),
+  new RegExp(
+    String.raw`^${OWN_COOLDOWN_PROVEN_HEAD}\d+x ${KICK_CLAUSE_HEADS.proven} \(.+\)$`,
+  ),
+  new RegExp(String.raw`^${POST_KICK_KICKED_AGAIN_HEAD}\d+x \(.+\)$`),
+  new RegExp(String.raw`^${POST_KICK_OTHER_REASON_HEAD}\d+x — .+ \(.+\)$`),
+] as const;
+
 /** `; refused for another reason 2x — out of range (Reversion×2 +2.6/+2.7s)`,
  * one clause per reason in order of its first press; "" for none. No ", "
  * inside (`checkFactsBlockIntegrity`). */
@@ -3371,11 +3428,11 @@ function postKickCore(
     // the idle reading itself covers 5 s (work order 2026-10-15 #4)
     const span =
       k.diedAfterKickS !== undefined && k.diedAfterKickS <= POST_KICK_WINDOW_S
-        ? `before dying ${k.diedAfterKickS.toFixed(1)}s after the kick`
+        ? `${KICK_CLAUSE_HEADS.death} ${k.diedAfterKickS.toFixed(1)}s ${KICK_CLAUSE_HEADS.afterKick}`
         : k.roundEndedAfterKickS !== undefined &&
             k.roundEndedAfterKickS <= POST_KICK_WINDOW_S
-          ? `before the round ended ${k.roundEndedAfterKickS.toFixed(1)}s after the kick`
-          : "for 5s after the kick";
+          ? `${KICK_CLAUSE_HEADS.roundEnd} ${k.roundEndedAfterKickS.toFixed(1)}s ${KICK_CLAUSE_HEADS.afterKick}`
+          : KICK_CLAUSE_HEADS.span;
     // The idle form covers the whole window, so a "not ready" press after
     // the school was free again is stated apart: the legend says the lock's
     // rejects were "refused while the school was locked" (work order
@@ -3384,14 +3441,14 @@ function postKickCore(
     // still reads the whole count.
     const afterLockout = rejected.filter((h) => !inLockout.includes(h));
     return rejected.length > 0
-      ? `no successful cast ${span}${
+      ? `${KICK_CLAUSE_HEADS.idleSuccess} ${span}${
           inLockout.length > 0
-            ? `; ${pressed(inLockout)} inside the lockout`
+            ? `; ${pressed(inLockout)} ${KICK_CLAUSE_HEADS.inside}`
             : ""
-        }${afterLockout.length > 0 ? `; after the lockout ${pressed(afterLockout)}` : ""}`
+        }${afterLockout.length > 0 ? `; ${KICK_CLAUSE_HEADS.after} ${pressed(afterLockout)}` : ""}`
       : otherReasonFollows || refusals !== "yes"
-        ? `no successful cast ${span}`
-        : `no cast ${span}`;
+        ? `${KICK_CLAUSE_HEADS.idleSuccess} ${span}`
+        : `${KICK_CLAUSE_HEADS.idle} ${span}`;
   }
   // Strict `<`: the lockout's end instant belongs to "after", the same
   // boundary the "waited out" test below uses for successful casts (a first
@@ -3407,7 +3464,7 @@ function postKickCore(
   // who calmly changed school (b12bfef4 @169: Verdant Embrace ×2 not ready,
   // Reversion ×2 out of range, all inside the 3 s Nature lock).
   if (k.postKick === "switched")
-    return `acted on another school ${k.switchDelayS?.toFixed(1) ?? "?"}s later (${k.switchSpellName ?? "?"}${
+    return `${KICK_CLAUSE_HEADS.switched} ${k.switchDelayS?.toFixed(1) ?? "?"}s later (${k.switchSpellName ?? "?"}${
       // an empower logs no SPELL_CAST_START, so "not a hard cast" was said of
       // a held Fire Breath (F-K13)
       k.switchWasEmpowered === true
@@ -3419,26 +3476,26 @@ function postKickCore(
             : k.switchWasHardCast === false
               ? "; not a hard cast"
               : ""
-    })${inLockout.length > 0 ? `; ${pressed(inLockout)} inside the lockout` : ""}${
+    })${inLockout.length > 0 ? `; ${pressed(inLockout)} ${KICK_CLAUSE_HEADS.inside}` : ""}${
       // fix 12: a cast before the switch is the first one after the kick
       k.firstActionDelayS != null &&
       k.switchDelayS != null &&
       k.firstActionSpellName &&
       k.firstActionDelayS < k.switchDelayS
-        ? `; first cast ${k.firstActionDelayS.toFixed(1)}s later (${k.firstActionSpellName})`
+        ? `; ${KICK_CLAUSE_HEADS.first} ${k.firstActionDelayS.toFixed(1)}s later (${k.firstActionSpellName})`
         : ""
     }`;
   const first = k.firstActionDelayS?.toFixed(1) ?? "?";
   if (inLockout.length > 0)
-    return `${pressed(inLockout)} inside the lockout; first successful cast ${first}s later`;
+    return `${pressed(inLockout)} ${KICK_CLAUSE_HEADS.inside}; ${KICK_CLAUSE_HEADS.firstSuccess} ${first}s later`;
   if (
     k.firstActionDelayS != null &&
     k.firstActionDelayS < k.lockoutDurationSeconds
   )
-    return `first cast ${first}s later`;
+    return `${KICK_CLAUSE_HEADS.first} ${first}s later`;
   if (triedInLockout || refusals !== "yes")
-    return `first successful cast ${first}s later`;
-  return `waited out the lockout (first cast ${first}s later)`;
+    return `${KICK_CLAUSE_HEADS.firstSuccess} ${first}s later`;
+  return `${KICK_CLAUSE_HEADS.waited} (${KICK_CLAUSE_HEADS.first} ${first}s later)`;
 }
 
 /**

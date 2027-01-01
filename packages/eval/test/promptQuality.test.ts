@@ -97,7 +97,7 @@ beforeAll(async () => {
 describe("promptQualityCheck.checkMatch", () => {
   it("reports ignored carriers by gate and reason", () => {
     const result = checkMatch(entry, "1:00  [ENEMY DEF]  Shield", manifest);
-    expect(Object.keys(result.carrierCounts)).toHaveLength(12);
+    expect(Object.keys(result.carrierCounts)).toHaveLength(20);
     expect(result.carrierCounts.checkKarmaFedClause).toMatchObject({
       recognized: 1,
       ignored: 1,

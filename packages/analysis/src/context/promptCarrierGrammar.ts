@@ -12,6 +12,8 @@ export const COLUMN_SEPARATOR = " | ";
 export const SPELL_SEPARATOR = " + ";
 
 export const CARRIER_TAGS = {
+  enemyCc: "[CC ON ENEMY]",
+  matchEnd: "[MATCH END]",
   root: "[ROOT]",
   healing: "[HEALING]",
   avoided: "[CC AVOIDED?]",
@@ -22,13 +24,144 @@ export const CARRIER_TAGS = {
   kick: "[KICK]",
 } as const;
 
+export const KICK_CLAUSE_HEADS = {
+  firstSuccess: "first successful cast",
+  first: "first cast",
+  idleSuccess: "no successful cast",
+  idle: "no cast",
+  inside: "inside the lockout",
+  own: "not ready yet — its own cooldown or the GCD",
+  proven: "— still not ready after the lock",
+  notReady: "not ready yet",
+  span: "for 5s after the kick",
+  death: "before dying",
+  roundEnd: "before the round ended",
+  afterKick: "after the kick",
+  pressed: "pressed",
+  rejected: "but rejected",
+  after: "after the lockout",
+  switched: "acted on another school",
+  waited: "waited out the lockout",
+  outside: "outside the locked school",
+} as const;
 export const MENU_TYPES = {
   death: "death-setup",
   sync: "missed-sync-window",
   kick: "kick-eaten",
 } as const;
-export const MENU_ITEM =
-  /^\s*- id=(.+?) type=(\S+) t=(\S+)(?: units=.*?)? facts=\{(.*)\}\s*$/;
+export const MENU_FIELDS = {
+  time: "t=",
+  units: "units=",
+  facts: "facts={",
+} as const;
+export const MENU_ITEM = new RegExp(
+  String.raw`^\s*- id=(.+?) type=(\S+) ${MENU_FIELDS.time}(\S+)(?: ${MENU_FIELDS.units}(.*?))? ${MENU_FIELDS.facts.slice(0, -1)}\{(.*)\}\s*$`,
+);
+
+// Optional facts may be absent, never silently reinterpreted as a new key.
+const menuKeys = {
+  kick: [
+    "t",
+    "interrupted",
+    "kick",
+    "source",
+    "lockout",
+    "lockedSchool",
+    "kickSilence",
+    "yourReachYd",
+    "kickRangeYd",
+    "kickLandedFromYd",
+    "outRangeable",
+    "sourceDistYd",
+    "sourceKickReadyAtCastStart",
+    "nearestKickerDistYd",
+    "nearestKicker",
+    "kickersInRange",
+    "maxKickRangeYd",
+    "youImmobileAtCastStart",
+    "youImmobileEndedS",
+    "kickDepthPct",
+    "kickImmunityEnded",
+    "phase",
+    "channelS",
+    "channelPressTarget",
+    "ccInWindowS",
+    "postKick",
+    "ourLowUnit",
+    "ourLowPct",
+    "ourLowT",
+    "theirLowUnit",
+    "theirLowPct",
+    "theirLowT",
+    "ourDeathUnit",
+    "ourDeathT",
+    "theirDeathUnit",
+    "theirDeathT",
+    "enemyBurst",
+    "ourBurst",
+    "burstReady",
+    "castStartT",
+    "burstAfterCastStart",
+    "yourCancels",
+    "cancelsBeforeThisKick",
+    "yourCancelMedianPct",
+    "baitedKicks",
+    "baitedBeforeThisKick",
+    "baitedThisKickerT",
+    "stoppedJustBefore",
+    "sameKicker",
+  ],
+  sync: [
+    "t",
+    "windowEndT",
+    "healer",
+    "cc",
+    "dr",
+    "durationS",
+    "readyCds",
+    "enemyMinHpPct",
+    "enemyMinHpUnit",
+    "pressedAfter",
+    "readyFrom",
+    "holderCc",
+    "alsoHeldAt",
+    "endedBy",
+    "enteredNextLock",
+    "priorPress",
+    "setupBy",
+    "alsoHeldSetupBy",
+    "refusedInLock",
+    "ownerFollowUpCc",
+    "refN",
+    "refKillEntered",
+    "refKillUnentered",
+    "cellKey",
+  ],
+} as const;
+
+export const MENU_FACT_KEYS: Readonly<
+  Record<keyof typeof menuKeys, ReadonlySet<string>>
+> = {
+  kick: new Set(menuKeys.kick),
+  sync: new Set(menuKeys.sync),
+};
+
+// Check both directions against inferred production rows, *before* their
+// return type widens facts to Record<string,string>. Optional spreads count
+// as writes. This checks inferred keys only. Spreading a Record may erase
+// its index signature, so serialization also checks the final object.
+type MenuKey<K extends keyof typeof menuKeys> = (typeof menuKeys)[K][number];
+type WrittenKeys<F> = F extends unknown ? keyof F : never;
+export type ExactMenuRows<
+  K extends keyof typeof menuKeys,
+  R extends { facts: object }[],
+> =
+  Exclude<WrittenKeys<R[number]["facts"]>, MenuKey<K>> extends never
+    ? Exclude<MenuKey<K>, WrittenKeys<R[number]["facts"]>> extends never
+      ? R
+      : { missing: Exclude<MenuKey<K>, WrittenKeys<R[number]["facts"]>> }
+    : { unknown: Exclude<WrittenKeys<R[number]["facts"]>, MenuKey<K>> };
+
 export const FACT_NAME = /^[A-Za-z][A-Za-z0-9_]*$/;
 export const ROSTER_ROW =
   /^\s*<unit id="([1-9]\d*)" name="([^"]+)" spec="([^"]+)" role="(log owner|teammate|enemy)">\s*$/;
@@ -88,7 +221,6 @@ export const TIMELINE_TAGS: ReadonlySet<string> = new Set([
   "[CC BROKEN]",
   "[CC CAST]",
   "[CC NOT LANDED]",
-  "[CC ON ENEMY]",
   "[CC ON TEAM]",
   "[CC REMOVED]",
   "[CD PRIOR]",
@@ -116,7 +248,6 @@ export const TIMELINE_TAGS: ReadonlySet<string> = new Set([
   "[INACTIVITY]",
   "[KILL]",
   "[MANA]",
-  "[MATCH END]",
   "[MINOR DISPELS]",
   "[MISSED PURGE OPPORTUNITY]",
   "[PASSIVE]",

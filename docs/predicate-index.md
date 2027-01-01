@@ -923,6 +923,15 @@ Two consumers inside one screen, not an analysis/gate pair — see **Scope** abo
 | Scope | Shared symbol | Reader | Notes |
 |---|---|---|---|
 | Carrier syntax and discovery | `packages/analysis/src/context/promptCarrierGrammar.ts` → `CARRIER_TAGS` | Prompt quality checks | See rendered carrier grammar |
+| Timed menu types | `packages/analysis/src/context/promptCarrierGrammar.ts` → `MENU_TYPES` | `promptQualityCheck.ts` | Discover before strict decoding |
+| Menu envelope tokens | `packages/analysis/src/context/promptCarrierGrammar.ts` → `MENU_FIELDS` | `promptCarriers.ts` | Reject unknown syntax |
+| Closed per-type fact keys | `packages/analysis/src/context/promptCarrierGrammar.ts` → `MENU_FACT_KEYS` | `promptCarriers.ts`, `kickEatenEvents`, `missedSyncWindowEvents` | `ExactMenuRows` compares inferred producer keys in both directions . findingsPromptParts checks final keys at serialization |
+| Owner credit in a chain | `packages/analysis/src/analysis/candidates/cooldownTiming.ts` → `syncSetupBy` | `promptQualityCheck.ts` | Apply the producer rule to independently read evidence |
+| Control chain run lengths | `packages/analysis/src/analysis/candidates/cooldownTiming.ts` → `lockChainName` | `promptQualityCheck.ts` | Apply the producer rule to independently read evidence |
+| Readiness lead time | `packages/analysis/src/analysis/candidates/cooldownTiming.ts` → `SYNC_ENTER_LEAD_S` | `promptQualityCheck.ts` | Apply the producer rule to independently read evidence |
+| Whole post-kick clauses | `packages/analysis/src/analysis/candidateFindings.ts` → `POST_KICK_CLAUSES` | `promptCarriers.ts` | Reject unknown syntax |
+| Shared post-kick clause wording | `packages/analysis/src/context/promptCarrierGrammar.ts` → `KICK_CLAUSE_HEADS` | `promptQualityCheck.ts` | Discover before strict decoding |
+| Full positive out-range reason | `packages/analysis/src/analysis/candidateFindings.ts` → `KICK_OUTRANGE_YES` | `checkKickEatenRangeFacts` | `outRangeFact` |
 | Karma feed labels | `packages/analysis/src/context/promptCarrierGrammar.ts` → `KARMA_FEED_LABELS` | `karmaFeedClause` and `checkKarmaFedClause` | Retain unnamed damage parts when the heading is missing |
 | Carrier syntax and discovery | `packages/analysis/src/context/promptCarrierGrammar.ts` → `TIMELINE_TAGS` | Prompt quality checks | See rendered carrier grammar |
 | Carrier syntax and discovery | `packages/analysis/src/context/promptCarrierGrammar.ts` → `isKnownPrimaryTag` | Prompt quality checks | See rendered carrier grammar |

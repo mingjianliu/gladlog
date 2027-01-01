@@ -11,6 +11,7 @@
  */
 import type { ICombatUnit } from "@gladlog/parser-compat";
 
+import { type ExactMenuRows, MENU_TYPES } from "../../context/promptCarrierGrammar";
 import { ABILITY_EFFECTS_GENERATED } from "../../data/abilityEffectsGenerated";
 import { isNotMajorDefensive } from "../../data/abilityProfile";
 import { isHealerHeldOffensive } from "../../data/healerHeldOffensive";
@@ -1080,7 +1081,7 @@ export function syncPriorRefusedPresses(
 export function syncReadyTimingFacts(
   w: { fromSeconds: number; toSeconds: number },
   ready: readonly SyncWindowCd[],
-): { pressedAfter?: string; readyFrom?: string; holderCc?: string } {
+) {
   const pressedAfter: string[] = [];
   const readyFrom: string[] = [];
   const holderCc: string[] = [];
@@ -1221,6 +1222,20 @@ export function syncRowNarrowedToOwnerPart(
   cellKey: string | undefined,
 ): boolean {
   return cellKey === SOLO_SHUFFLE_BRACKET;
+}
+
+/** The timeline supplies ids, the menu builder supplies names. Both
+ * render partial credit in chain order, once per distinct spell. */
+export function syncSetupBy(
+  casters: readonly { casterName?: string | null; spellName: string }[],
+  owner?: string | null,
+): string {
+  const own = owner ? casters.filter((c) => c.casterName === owner) : [];
+  return own.length === 0
+    ? ""
+    : own.length === casters.length
+      ? "you"
+      : `you (${[...new Set(own.map((c) => c.spellName))].join("、")})`;
 }
 
 /**
@@ -1469,7 +1484,7 @@ export function missedSyncWindowEvents(
     candidates.push(cand);
     for (const cd of ev.ready) accused.set(cd, { end: w.toSeconds, cand });
   }
-  return (
+  const rows = (
     candidates
       .sort(
         (a, b) =>
@@ -1573,18 +1588,8 @@ export function missedSyncWindowEvents(
           : undefined;
         // B11b (user ruling 2026-10-06): whose control the lock was. Only the
         // owner is named; a chain the owner cast part of names that part.
-        const setupByOf = (lock: typeof w): string => {
-          const own = probes.ownerName
-            ? lock.componentCasters.filter(
-                (c) => c.casterName === probes.ownerName,
-              )
-            : [];
-          return own.length === 0
-            ? ""
-            : own.length === lock.componentCasters.length
-              ? "you"
-              : `you (${[...new Set(own.map((c) => c.spellName))].join("、")})`;
-        };
+        const setupByOf = (lock: typeof w): string =>
+          syncSetupBy(lock.componentCasters, probes.ownerName);
         const setupBy = setupByOf(w);
         const opener = w.componentCasters[0];
         const ownPart = w.componentCasters.findIndex(c => c.casterName === probes.ownerName);
@@ -1625,7 +1630,7 @@ export function missedSyncWindowEvents(
           // menu id is the eventIds reference key, so a collision here corrupts
           // adoption attribution, not just cosmetics.
           id: `missed-sync-window:${w.healerName}:${w.spellId}:${t}`,
-          type: "missed-sync-window",
+          type: MENU_TYPES.sync,
           ...(notPressed ? { provenNotPressed: true as const } : {}),
           ...(overlapped ? {
             decisionEvidence: [{
@@ -1711,6 +1716,7 @@ export function missedSyncWindowEvents(
       // lock of the round moves up into the menu in its place.
       .filter((e) => !ownerPartOnly || syncRowHasOwnerPart(e.facts))
   );
+  return rows satisfies ExactMenuRows<"sync", typeof rows>;
 }
 
 /** cd-hoarded: the own-team HP floor a hoarded window's worst moment must

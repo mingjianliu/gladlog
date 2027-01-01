@@ -1,3 +1,4 @@
+import { MENU_FACT_KEYS, MENU_FIELDS, MENU_TYPES } from "../context/promptCarrierGrammar";
 import {
   OTHER_REFUSAL_REASONS,
   VISION_OBSCURED_WHY_WORDS,
@@ -281,13 +282,27 @@ export function findingsPromptParts(
 ) {
   const menu = candidates
     .map((c) => {
+      // Check after all spreads and folded-window rewrites. Node runs the
+      // evaluator and tests. Desktop must still render on schema drift.
+      const kind = c.type === MENU_TYPES.kick ? "kick"
+        : c.type === MENU_TYPES.sync ? "sync" : undefined;
+      if (kind) {
+        for (const key of Object.keys(c.facts)) {
+          if (MENU_FACT_KEYS[kind].has(key)) continue;
+          const message = `unknown menu fact in ${kind}`;
+          if (typeof process !== "undefined" && process.versions?.node &&
+              (!process.versions.electron || process.env.VITEST))
+            throw new Error(`${message}: ${key}`);
+          console.warn(message);
+        }
+      }
       // Events with a time-specific fact show it; whole-round observations
       // (e.g. cd-waste) have no `t` fact — showing "t=0s" would tempt the model
       // to write {{t}}, which then resolves to nothing and gets discarded.
-      const when = isTimedCandidate(c) ? `t=${c.facts.t}s` : `t=whole-round`;
+      const when = isTimedCandidate(c) ? `${MENU_FIELDS.time}${c.facts.t}s` : `${MENU_FIELDS.time}whole-round`;
       return (
-        `${menuRowHead(c)} ${when} units=${c.unitNames.join("/")}` +
-        ` facts={${serializeFactsBlock(c.facts)}}`
+        `${menuRowHead(c)} ${when} ${MENU_FIELDS.units}${c.unitNames.join("/")}` +
+        ` ${MENU_FIELDS.facts}${serializeFactsBlock(c.facts)}}`
       );
     })
     .join("\n");

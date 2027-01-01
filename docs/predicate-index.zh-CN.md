@@ -923,6 +923,15 @@ Holy Fire（GH #251，T332）由 `buildAuraIntervalsUncached` 定价：Empyreal 
 | 范围 | 共享符号 | 读者 | 说明 |
 |---|---|---|---|
 | 载体语法和识别 | `packages/analysis/src/context/promptCarrierGrammar.ts` → `CARRIER_TAGS` | 提示质量检查 | 见渲染载体语法 |
+| 菜单行类型 | `packages/analysis/src/context/promptCarrierGrammar.ts` → `MENU_TYPES` | `promptQualityCheck.ts` | 先识别候选，再校验原文 |
+| 菜单字段前缀 | `packages/analysis/src/context/promptCarrierGrammar.ts` → `MENU_FIELDS` | `promptCarriers.ts` | 未知格式显式报错 |
+| 各类候选事实键闭集 | `packages/analysis/src/context/promptCarrierGrammar.ts` → `MENU_FACT_KEYS` | `promptCarriers.ts`, `kickEatenEvents`, `missedSyncWindowEvents` | `ExactMenuRows` 双向比对生产键与闭集，未知键拒绝 。findingsPromptParts 在序列化时复核最终键集 |
+| 连锁施法归属 | `packages/analysis/src/analysis/candidates/cooldownTiming.ts` → `syncSetupBy` | `promptQualityCheck.ts` | 用时间线或菜单字段独立取证，复用生产端规则 |
+| 连锁名称与重复次数 | `packages/analysis/src/analysis/candidates/cooldownTiming.ts` → `lockChainName` | `promptQualityCheck.ts` | 用时间线或菜单字段独立取证，复用生产端规则 |
+| 技能就绪提前量 | `packages/analysis/src/analysis/candidates/cooldownTiming.ts` → `SYNC_ENTER_LEAD_S` | `promptQualityCheck.ts` | 用时间线或菜单字段独立取证，复用生产端规则 |
+| 被打断后完整子句 | `packages/analysis/src/analysis/candidateFindings.ts` → `POST_KICK_CLAUSES` | `promptCarriers.ts` | 未知格式显式报错 |
+| 被打断后各子句固定措辞 | `packages/analysis/src/context/promptCarrierGrammar.ts` → `KICK_CLAUSE_HEADS` | `promptQualityCheck.ts` | 先识别候选，再校验原文 |
+| 允许拉远的完整理由 | `packages/analysis/src/analysis/candidateFindings.ts` → `KICK_OUTRANGE_YES` | `checkKickEatenRangeFacts` | `outRangeFact` |
 | 业报之触喂入分项 | `packages/analysis/src/context/promptCarrierGrammar.ts` → `KARMA_FEED_LABELS` | `karmaFeedClause` 与 `checkKarmaFedClause` | 标题缺失时仍按未署名分项识别 |
 | 载体语法和识别 | `packages/analysis/src/context/promptCarrierGrammar.ts` → `TIMELINE_TAGS` | 提示质量检查 | 见渲染载体语法 |
 | 载体语法和识别 | `packages/analysis/src/context/promptCarrierGrammar.ts` → `isKnownPrimaryTag` | 提示质量检查 | 见渲染载体语法 |

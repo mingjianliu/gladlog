@@ -1,3 +1,4 @@
+import { POST_KICK_CLAUSES } from "@gladlog/analysis/src/analysis/candidateFindings";
 import { FACTS_BLOCK_SEP } from "@gladlog/analysis/src/analysis/factFormat";
 import { menuRowHead } from "@gladlog/analysis/src/analysis/findingsCount";
 import {
@@ -5,6 +6,9 @@ import {
   FACT_NAME,
   FIELD_SEPARATOR,
   isKnownPrimaryTag,
+  KICK_CLAUSE_HEADS,
+  MENU_FACT_KEYS,
+  MENU_FIELDS,
   MENU_ITEM,
   MENU_TYPES,
   PRINTED_DECIMAL,
@@ -12,7 +16,10 @@ import {
 } from "@gladlog/analysis/src/context/promptCarrierGrammar";
 import { RES_CC_REMAINING_RE_SRC } from "@gladlog/analysis/src/context/resLedgerPrune";
 import { allTimelineLegendLines } from "@gladlog/analysis/src/context/timelineSections/formatTimeline";
-import { KILL_ATTEMPTS_POPPED_LEGEND } from "@gladlog/analysis/src/utils/killAttempts";
+import {
+  KILL_ATTEMPTS_OWN_CONTROL_LEGEND,
+  KILL_ATTEMPTS_POPPED_LEGEND,
+} from "@gladlog/analysis/src/utils/killAttempts";
 import { fmtTime } from "@gladlog/analysis/src/utils/renderGrid";
 
 type Row = { line: string; index: number };
@@ -21,11 +28,12 @@ type Result<T> =
   | { value: T }
   | { reason: string; details?: string[] };
 type Reader<T> = {
+  measured?: boolean;
   recognizes: (line: string) => boolean;
   parse: (line: string) => Result<T>;
 };
 export const irrelevant = (ignored: string) => ({ ignored });
-export const read = <T>(value: T) => ({ value });
+export const read = <T,>(value: T) => ({ value });
 export const malformed = (reason: string, ...details: string[]) => ({
   reason,
   details,
@@ -76,7 +84,11 @@ let legends: ReadonlySet<string> | undefined;
 function isLegend(line: string) {
   legends ??= allTimelineLegendLines();
   const text = line.replace(/\r$/, "");
-  return legends.has(text) || text === KILL_ATTEMPTS_POPPED_LEGEND;
+  return (
+    legends.has(text) ||
+    text === KILL_ATTEMPTS_POPPED_LEGEND ||
+    text === KILL_ATTEMPTS_OWN_CONTROL_LEGEND
+  );
 }
 
 export type CarrierObserver = (counts: {
@@ -85,6 +97,10 @@ export type CarrierObserver = (counts: {
   ignored: number;
   ignoredByReason: Record<string, number>;
   parsed: number;
+  /** Objects actually compared by an instrumented semantic check. */
+  checked?: number;
+  checkedRows?: number;
+  unjudged?: Record<string, number>;
   rejected: number;
 }) => void;
 
@@ -97,6 +113,8 @@ export function withCarriers<T>(
   check: (
     rows: ReturnType<typeof scanCarriers<T>>["parsed"],
     relevant: number,
+    checked: (index: number) => void,
+    unjudged: (index: number, reason: string) => void,
   ) => string[],
 ) {
   const { recognized, parsed, ignored, rejected, failures } = scanCarriers(
@@ -104,20 +122,44 @@ export function withCarriers<T>(
     gate,
     reader,
   );
+  let checked = 0;
+  const compared = new Set<number>();
+  const skipped = new Map<number, string>();
+  const alarms = check(
+    parsed,
+    recognized - ignored.length,
+    (index) => {
+      checked++;
+      compared.add(index);
+    },
+    (index, reason) => {
+      skipped.set(index, reason);
+    },
+  );
   if (observe) {
     const ignoredByReason: Record<string, number> = {};
     for (const { ignored: reason } of ignored)
       ignoredByReason[reason] = (ignoredByReason[reason] ?? 0) + 1;
+    const unjudged: Record<string, number> = {};
+    if (reader.measured)
+      for (const { index } of parsed) {
+        if (compared.has(index)) continue;
+        const reason = skipped.get(index) ?? "no target evidence";
+        unjudged[reason] = (unjudged[reason] ?? 0) + 1;
+      }
     observe({
       ignoredByReason,
       gate,
       recognized,
       parsed: parsed.length,
+      ...(reader.measured
+        ? { checked, checkedRows: compared.size, unjudged }
+        : {}),
       ignored: ignored.length,
       rejected: rejected.length,
     });
   }
-  return [...failures, ...check(parsed, recognized - ignored.length)];
+  return [...failures, ...alarms];
 }
 
 export const discover = (line: string) =>
@@ -178,19 +220,45 @@ export function tagged<T>(
   };
 }
 
+function knownPostKick(value: string) {
+  let start = 0,
+    depth = 0;
+  for (let i = 0; i <= value.length; i++) {
+    if (value[i] === "(") depth++;
+    if (value[i] === ")") {
+      depth--;
+      if (depth < 0) return false;
+    }
+    if (i === value.length || (!depth && value.startsWith("; ", i))) {
+      const clause = value.slice(start, i);
+      if (start && clause.startsWith(KICK_CLAUSE_HEADS.waited)) return false;
+      if (!POST_KICK_CLAUSES.some((pattern) => pattern.test(clause)))
+        return false;
+      start = i + 2;
+    }
+  }
+  return depth === 0;
+}
+
 export function menuItem(
   kind: keyof typeof MENU_TYPES,
+  {
+    requireTiming = false,
+    requirePostKick = false,
+  }: { requireTiming?: boolean; requirePostKick?: boolean } = {},
 ): Reader<Record<string, string>> {
   const type = MENU_TYPES[kind];
-  const words = type.replaceAll("-", "[-_ ]");
+  const words = type.replaceAll("-", "[-_ ‐‑]*");
   const marker = new RegExp(
-    `\\btype\\s*[:=]\\s*["']?${words}(?=["'\\s]|$)`,
+    `\\btype\\s*[:=]\\s*["']?${words}(?=[,"'\\s]|$)`,
     "i",
   );
   const id = new RegExp(`\\bid\\s*=\\s*${type}:`, "i");
   return {
     recognizes: (line) =>
-      marker.test(discover(line)) || id.test(discover(line)),
+      marker.test(discover(line).replaceAll("\u00ad", "")) ||
+      id.test(discover(line)),
+    measured: requireTiming,
     parse(line) {
       const m = MENU_ITEM.exec(line);
       if (
@@ -205,7 +273,7 @@ export function menuItem(
       if (readNumber(m[3], "s") === undefined)
         return malformed(`${type} invalid t`);
       const facts: Record<string, string> = Object.create(null);
-      for (const field of m[4].split(FACTS_BLOCK_SEP)) {
+      for (const field of m[5].split(FACTS_BLOCK_SEP)) {
         const at = field.indexOf(FIELD_SEPARATOR);
         const key = field.slice(0, at);
         const value = field.slice(at + 1);
@@ -230,6 +298,91 @@ export function menuItem(
       }
       if (kind === "kick" && readNumber(facts.t ?? "") === undefined)
         return malformed("kick-eaten invalid facts.t");
+      if (requirePostKick && !facts.postKick)
+        return malformed(`${type} missing postKick`);
+      if (requireTiming) {
+        if (kind === "death") return malformed("unsupported timed menu type");
+        if (readNumber(m[3], "s") !== readNumber(facts.t ?? ""))
+          return malformed("menu t differs from facts.t");
+        if (kind === "sync" && m[4] !== facts.healer)
+          return malformed("units and healer disagree");
+        if (
+          line.indexOf(MENU_FIELDS.facts) !==
+          line.lastIndexOf(MENU_FIELDS.facts)
+        )
+          return malformed("duplicate facts block");
+        for (const [key, value] of Object.entries(facts)) {
+          if (!MENU_FACT_KEYS[kind].has(key))
+            return malformed(`${type} unknown fact ${key}`);
+          if (/(?:[,;]\s*|\s+)[A-Za-z]\w*=/.test(value))
+            return malformed(`${type} invalid fact separator`);
+        }
+        if (kind === "kick") {
+          if ("postKick" in facts && !knownPostKick(facts.postKick!))
+            return malformed("postKick clause not in producer grammar");
+          for (const key of [
+            "kickRangeYd",
+            "yourReachYd",
+            "maxKickRangeYd",
+            "kickLandedFromYd",
+          ]) {
+            if (key in facts && !/^\d+(?:\.\d+)?$/.test(facts[key]!))
+              return malformed(`invalid ${key}`);
+          }
+          if (
+            "outRangeable" in facts &&
+            !/^(?:yes|no|withhold) \(.+\)$/.test(facts.outRangeable!)
+          )
+            return malformed("invalid outRangeable");
+        } else if (
+          "setupBy" in facts &&
+          !/^you(?: \(.+\))?$/.test(facts.setupBy!)
+        )
+          return malformed("invalid setupBy");
+        if (kind === "sync" && "alsoHeldSetupBy" in facts) {
+          const at = new Set((facts.alsoHeldAt ?? "").split("、"));
+          for (const setup of facts.alsoHeldSetupBy!.split("; ")) {
+            const match = /^(\d+): you(?: \(.+\))?$/.exec(setup);
+            if (!match || !at.has(match[1]!))
+              return malformed("invalid alsoHeldSetupBy");
+          }
+        }
+        const numeric =
+          kind === "kick" ? ["t", "lockout"] : ["t", "windowEndT"];
+        for (const key of numeric) {
+          const value = readNumber(facts[key] ?? "");
+          if (value === undefined) return malformed(`${type} invalid ${key}`);
+          facts[key] = String(value);
+        }
+        if (
+          kind === "sync" &&
+          (!facts.healer ||
+            !facts.cc ||
+            !/^(?:<1|\d+)$/.test(facts.durationS ?? ""))
+        )
+          return malformed(`${type} missing healer, control or duration`);
+        if (kind === "kick") {
+          for (const side of ["our", "their"]) {
+            const key = side + "LowT";
+            if (
+              key in facts ||
+              side + "LowPct" in facts ||
+              side + "LowUnit" in facts
+            ) {
+              const pct = facts[side + "LowPct"];
+              if (
+                !facts[side + "LowUnit"] ||
+                !pct ||
+                !/^(?:100|\d{1,2})$/.test(pct)
+              )
+                return malformed("invalid LowPct");
+              const at = readNumber(facts[key] ?? "");
+              if (at === undefined) return malformed(`${type} invalid ${key}`);
+              facts[key] = String(at);
+            }
+          }
+        }
+      }
       return read(facts);
     },
   };

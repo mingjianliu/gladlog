@@ -50,6 +50,8 @@ import {
   CD_WASTE_SHARED_COOLDOWN_NOTE,
   cdWasteSpellNames,
   distanceFact,
+  KICK_OUTRANGE_YES,
+  OWN_COOLDOWN_PROVEN_HEAD,
   POST_KICK_EARLIER_LOCK_HEAD,
   POST_KICK_KICKED_AGAIN_HEAD,
   POST_KICK_LATER_LOCK_HEAD,
@@ -58,11 +60,14 @@ import {
 } from "@gladlog/analysis/src/analysis/candidateFindings";
 import {
   CD_HOARD_RESPONSE_S,
+  lockChainName,
   parseSyncReadyCdEntry,
+  SYNC_ENTER_LEAD_S,
   SYNC_LOCK_ENDED_BY_ROUND_END,
   SYNC_READY_CD_YOURS,
   syncRowHasOwnerPart,
   syncRowNarrowedToOwnerPart,
+  syncSetupBy,
 } from "@gladlog/analysis/src/analysis/candidates/cooldownTiming";
 import {
   DEATH_SETUP_GAP_NO_CAST,
@@ -153,6 +158,7 @@ import {
   KARMA_FEED_LEAD,
   KARMA_PART_SEPARATOR,
   KARMA_TOTAL,
+  KICK_CLAUSE_HEADS,
 MENU_LINE_TYPE,
   NO_HEALING,
 OFFENSIVE_WINDOW_HEADER,  OVERHEAL_FIELD,
@@ -455,6 +461,7 @@ import {
   menuItem,
   read,
   readNumber,
+  scanCarriers,
   tagged,
   unknownTimelineTags,
   withCarriers,
@@ -8493,25 +8500,36 @@ export function checkCdPriorRefConsistency(lines: string[]): string[] {
  */
 // A "; outside the locked school …" own-cooldown suffix may follow (2026-09-26).
 const KICK_WAITED_OUT =
-  /^waited out the lockout \(first cast ([\d.]+)s later\)(?:;|$)/;
-export function checkKickWaitedOutConsistency(lines: string[]): string[] {
-  const failures: string[] = [];
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]!;
-    if (!line.includes("type=kick-eaten ")) continue;
-    const m = line.match(MENU_LINE_FACTS);
-    if (!m) continue;
-    const f = parseFactsBlock(m[1]!);
-    const w = (f["postKick"] ?? "").match(KICK_WAITED_OUT);
-    if (!w) continue;
-    const first = Number(w[1]);
-    const lockout = Number(f["lockout"]);
-    if (!(first >= lockout))
-      failures.push(
-        `line ${i + 1}: kick-eaten 说「等满锁定」但首次施法 ${w[1]}s < lockout ${f["lockout"] ?? "(缺)"}s`,
-      );
-  }
-  return failures;
+  new RegExp(String.raw`^${reEscape(KICK_CLAUSE_HEADS.waited)} \(${reEscape(KICK_CLAUSE_HEADS.first)} (\d+(?:\.\d+)?)s later\)(?:;|$)`);
+export function checkKickWaitedOutConsistency(
+  lines: string[],
+  observe?: CarrierObserver,
+): string[] {
+  return withCarriers(
+    lines,
+    "checkKickWaitedOutConsistency",
+    menuItem("kick", { requireTiming: true, requirePostKick: true }),
+    observe,
+    (rows, _relevant, checked) => {
+      const failures: string[] = [];
+      for (const { index: i, value: f } of rows) {
+        const w = (f["postKick"] ?? "").match(KICK_WAITED_OUT);
+        if (!w) continue;
+        checked(i);
+        if (f.postKick.includes(";"))
+          failures.push(
+            `line ${i + 1}: kick-eaten waited out with another postKick clause`,
+          );
+        const first = Number(w[1]);
+        const lockout = Number(f["lockout"]);
+        if (!(first >= lockout))
+          failures.push(
+            `line ${i + 1}: kick-eaten 说「等满锁定」但首次施法 ${w[1]}s < lockout ${f["lockout"] ?? "(缺)"}s`,
+          );
+      }
+      return failures;
+    },
+  );
 }
 
 /**
@@ -8523,7 +8541,9 @@ export function checkKickWaitedOutConsistency(lines: string[]): string[] {
  * may speak of successful casts only: never "waited out the lockout", never
  * "no cast …".
  */
-const POST_KICK_NEEDS_REFUSALS = /^(?:waited out the lockout|no cast )/;
+const POST_KICK_NEEDS_REFUSALS = new RegExp(
+  `^(?:${reEscape(KICK_CLAUSE_HEADS.waited)}|${reEscape(KICK_CLAUSE_HEADS.idle)} )`,
+);
 
 /**
  * What the prompt itself says of the log owner's refused presses. No log
@@ -8807,51 +8827,92 @@ const POST_KICK_OTHER_REASON_CLAUSE = new RegExp(
   "g",
 );
 const POST_KICK_COUNTED_CLAUSE = new RegExp(
-  `(pressed|outside the locked school|${reEscape(POST_KICK_NOT_STOPPED_HEAD.trim())}|${reEscape(POST_KICK_LATER_LOCK_HEAD.trim())}|${reEscape(POST_KICK_EARLIER_LOCK_HEAD.trim())}|${reEscape(POST_KICK_KICKED_AGAIN_HEAD.trim())}) (\\d+)x (?:(?:but rejected|not ready yet — its own cooldown or the GCD|not ready yet) )?${POST_KICK_PRESS_LIST}`,
+  `(${reEscape(KICK_CLAUSE_HEADS.pressed)}|${reEscape(KICK_CLAUSE_HEADS.outside)}|${reEscape(POST_KICK_NOT_STOPPED_HEAD.trim())}|${reEscape(POST_KICK_LATER_LOCK_HEAD.trim())}|${reEscape(POST_KICK_EARLIER_LOCK_HEAD.trim())}|${reEscape(POST_KICK_KICKED_AGAIN_HEAD.trim())}|${reEscape(OWN_COOLDOWN_PROVEN_HEAD.trim())}) (\\d+)x (?:(?:${reEscape(KICK_CLAUSE_HEADS.rejected)}|${reEscape(KICK_CLAUSE_HEADS.own)}|${reEscape(KICK_CLAUSE_HEADS.notReady)}|${reEscape(KICK_CLAUSE_HEADS.proven)}) )?${POST_KICK_PRESS_LIST}`,
   "g",
 );
-const pressesListed = (list: string) => (list.match(/\+\d+\.\d/g) ?? []).length;
+// joinPressesWithOffsets groups by spell. Check the multiplicity of
+// each group as well as the aggregate, including repeated kicks ("by X").
+function pressOffsets(list: string) {
+  const offsets: string[] = [];
+  for (const group of list.split("、")) {
+    const m = /^(.+?) (\+\d+\.\d(?:\/\+\d+\.\d)*)s(?: by .+)?$/.exec(group);
+    if (!m) return undefined;
+    const parts = m[2]!.split("/");
+    const count = /×(\d+)$/.exec(m[1]!);
+    if (
+      Number(count?.[1] ?? 1) !== parts.length ||
+      /×/.test(m[1]!.replace(/×\d+$/, ""))
+    )
+      return undefined;
+    offsets.push(...parts);
+  }
+  return offsets;
+}
+const pressesListed = (list: string) => pressOffsets(list)?.length ?? "invalid";
 export function checkKickEatenRefusedForAnotherReason(
   lines: string[],
+  observe?: CarrierObserver,
 ): string[] {
-  const failures: string[] = [];
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]!;
-    if (!line.includes("type=kick-eaten ")) continue;
-    const m = line.match(MENU_LINE_FACTS);
-    if (!m) continue;
-    const postKick = parseFactsBlock(m[1]!)["postKick"] ?? "";
-    const heads = postKick.split(POST_KICK_OTHER_REASON_HEAD).length - 1;
-    const clauses = [...postKick.matchAll(POST_KICK_OTHER_REASON_CLAUSE)];
-    if (clauses.length !== heads)
-      failures.push(
-        `line ${i + 1}: kick-eaten postKick has a "${POST_KICK_OTHER_REASON_HEAD.trim()}" clause that is not "Nx — <a reason the product words> (presses)"`,
-      );
-    const seen = new Set<string>();
-    for (const c of clauses) {
-      if (seen.has(c[2]!))
-        failures.push(
-          `line ${i + 1}: kick-eaten postKick states "${c[2]}" in two clauses`,
-        );
-      seen.add(c[2]!);
-      if (Number(c[1]) !== pressesListed(c[3]!))
-        failures.push(
-          `line ${i + 1}: kick-eaten postKick says ${c[1]}x refused (${c[2]}) and lists ${pressesListed(c[3]!)} press(es)`,
-        );
-    }
-    for (const c of postKick.matchAll(POST_KICK_COUNTED_CLAUSE))
-      if (Number(c[2]) !== pressesListed(c[3]!))
-        failures.push(
-          `line ${i + 1}: kick-eaten postKick says "${c[1]} ${c[2]}x" and lists ${pressesListed(c[3]!)} press(es)`,
-        );
-  }
-  return failures;
+  return withCarriers(
+    lines,
+    "checkKickEatenRefusedForAnotherReason",
+    menuItem("kick", { requireTiming: true, requirePostKick: true }),
+    observe,
+    (rows, _relevant, checked) => {
+      const failures: string[] = [];
+      for (const { index: i, value: f } of rows) {
+        const postKick = f["postKick"] ?? "";
+        const heads =
+          discover(postKick)
+            .toLowerCase()
+            .replace(/\s+/g, " ")
+            .split(POST_KICK_OTHER_REASON_HEAD).length - 1;
+        const clauses = [...postKick.matchAll(POST_KICK_OTHER_REASON_CLAUSE)];
+        if (clauses.length !== heads)
+          failures.push(
+            `line ${i + 1}: kick-eaten postKick has a "${POST_KICK_OTHER_REASON_HEAD.trim()}" clause that is not "Nx — <a reason the product words> (presses)"`,
+          );
+        const seen = new Set<string>();
+        for (const c of clauses) {
+          checked(i);
+          if (seen.has(c[2]!))
+            failures.push(
+              `line ${i + 1}: kick-eaten postKick states "${c[2]}" in two clauses`,
+            );
+          seen.add(c[2]!);
+          const idle =
+            postKick.startsWith(KICK_CLAUSE_HEADS.idle + " ") ||
+            postKick.startsWith(KICK_CLAUSE_HEADS.idleSuccess + " ");
+          if (
+            !idle &&
+            pressOffsets(c[3]!)?.some((o) => Number(o) > Number(f.lockout))
+          )
+            failures.push(
+              `line ${i + 1}: refused for another reason after the lock ended`,
+            );
+          if (Number(c[1]) !== pressesListed(c[3]!))
+            failures.push(
+              `line ${i + 1}: kick-eaten postKick says ${c[1]}x refused (${c[2]}) and lists ${pressesListed(c[3]!)} press(es)`,
+            );
+        }
+        for (const c of postKick.matchAll(POST_KICK_COUNTED_CLAUSE)) {
+          checked(i);
+          if (Number(c[2]) !== pressesListed(c[3]!))
+            failures.push(
+              `line ${i + 1}: kick-eaten postKick says "${c[1]} ${c[2]}x" and lists ${pressesListed(c[3]!)} press(es)`,
+            );
+        }
+      }
+      return failures;
+    },
+  );
 }
 
 /** The `postKick` clauses for "not ready" presses that were not this lock's
  * doing — its own cooldown, the GCD or another kick's lock. */
 const POST_KICK_OWN_CD_HEADS: ReadonlySet<string> = new Set([
-  "outside the locked school",
+  OWN_COOLDOWN_PROVEN_HEAD.trim(),
+  KICK_CLAUSE_HEADS.outside,
   POST_KICK_NOT_STOPPED_HEAD.trim(),
   POST_KICK_LATER_LOCK_HEAD.trim(),
   POST_KICK_EARLIER_LOCK_HEAD.trim(),
@@ -8860,7 +8921,7 @@ const POST_KICK_OWN_CD_HEADS: ReadonlySet<string> = new Set([
 /**
  * kick-eaten `postKick`, ruling R203 (2026-12-08; GH #268 D2, pipeline
  * T647): outside the idle form ("no cast …" / "no successful cast …", which
- * covers the whole 5 s window and says so), the four own-cooldown clauses
+ * covers the whole 5 s window and says so), the five own-cooldown clauses
  * list only the presses made before the lock's end, as the in-school and
  * other-reason lists do (ruling A′18). They were not cut there: f170d4e6
  * listed a Moonfire refused 3.142 s after the kick as "outside the locked
@@ -8873,28 +8934,54 @@ const POST_KICK_OWN_CD_HEADS: ReadonlySet<string> = new Set([
  * that end: this is a lower bound, `candidateFindings.test.ts` pins the
  * boundary itself on the producer.
  */
-export function checkKickEatenOwnCdInsideLockout(lines: string[]): string[] {
-  const failures: string[] = [];
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]!;
-    if (!line.includes("type=kick-eaten ")) continue;
-    const m = line.match(MENU_LINE_FACTS);
-    if (!m) continue;
-    const f = parseFactsBlock(m[1]!);
-    const postKick = f["postKick"] ?? "";
-    const lockout = Number(f["lockout"]);
-    if (!Number.isFinite(lockout) || /^no (successful )?cast /.test(postKick))
-      continue;
-    for (const c of postKick.matchAll(POST_KICK_COUNTED_CLAUSE)) {
-      if (!POST_KICK_OWN_CD_HEADS.has(c[1]!)) continue;
-      for (const o of c[3]!.match(/\+\d+\.\d/g) ?? [])
-        if (Number(o) > lockout)
-          failures.push(
-            `line ${i + 1}: kick-eaten postKick lists a press ${o}s after the kick under "${c[1]}", after the lock ended (lockout=${f["lockout"]})`,
-          );
-    }
-  }
-  return failures;
+export function checkKickEatenOwnCdInsideLockout(
+  lines: string[],
+  observe?: CarrierObserver,
+): string[] {
+  return withCarriers(
+    lines,
+    "checkKickEatenOwnCdInsideLockout",
+    menuItem("kick", { requireTiming: true, requirePostKick: true }),
+    observe,
+    (rows, _relevant, checked) => {
+      const failures: string[] = [];
+      for (const { index: i, value: f } of rows) {
+        const postKick = f["postKick"] ?? "";
+        const lockout = Number(f["lockout"]);
+        const idle =
+          postKick.startsWith(KICK_CLAUSE_HEADS.idle + " ") ||
+          postKick.startsWith(KICK_CLAUSE_HEADS.idleSuccess + " ");
+        const decoded = [...postKick.matchAll(POST_KICK_COUNTED_CLAUSE)];
+        for (const c of decoded) {
+          const inside =
+            c[1] === KICK_CLAUSE_HEADS.pressed &&
+            postKick.startsWith(
+              " " + KICK_CLAUSE_HEADS.inside,
+              c.index! + c[0].length,
+            );
+          if (
+            !inside &&
+            c[1] !== OWN_COOLDOWN_PROVEN_HEAD.trim() &&
+            (idle || !POST_KICK_OWN_CD_HEADS.has(c[1]!))
+          )
+            continue;
+          const offsets = pressOffsets(c[3]!) ?? [];
+          if (offsets.length !== Number(c[2]))
+            failures.push(
+              `line ${i + 1}: checkKickEatenOwnCdInsideLockout 格式错误 — invalid offsets`,
+            );
+          for (const o of offsets) {
+            checked(i);
+            if (Number(o) > lockout)
+              failures.push(
+                `line ${i + 1}: kick-eaten postKick lists a press ${o}s after the kick under "${c[1]}", after the lock ended (lockout=${f["lockout"]})`,
+              );
+          }
+        }
+      }
+      return failures;
+    },
+  );
 }
 
 /**
@@ -8905,32 +8992,63 @@ export function checkKickEatenOwnCdInsideLockout(lines: string[]): string[] {
  * raw-checked rows it was the only reading at or below 40 (1bad0a5c,
  * 2c6e85ec, 3306e8ee).
  */
-export function checkKickEatenLowInsideLockout(lines: string[]): string[] {
-  const failures: string[] = [];
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]!;
-    if (!line.includes("type=kick-eaten ")) continue;
-    const m = line.match(MENU_LINE_FACTS);
-    if (!m) continue;
-    const f = parseFactsBlock(m[1]!);
-    const t = Number(f["t"]);
-    const lockout = Number(f["lockout"]);
-    if (!Number.isFinite(t) || !Number.isFinite(lockout)) continue;
-    // …and inside the round (codex 60-POSTHOC-09h #2: a low read after a
-    // Solo Shuffle round's ending death passed, still inside the lockout)
-    const roundEnd = statedRoundEnd(lines)?.second ?? Infinity;
-    const last = Math.min(Math.floor(t + lockout + 1e-9), roundEnd);
-    for (const side of ["our", "their"]) {
-      const atRaw = f[`${side}LowT`];
-      if (atRaw === undefined) continue;
-      const at = Number(atRaw);
-      if (at < Math.floor(t) || at > last)
+export function checkKickEatenLowInsideLockout(
+  lines: string[],
+  observe?: CarrierObserver,
+): string[] {
+  return withCarriers(
+    lines,
+    "checkKickEatenLowInsideLockout",
+    menuItem("kick", { requireTiming: true }),
+    observe,
+    (rows, _relevant, checked) => {
+      const failures: string[] = [];
+      if (rows.length)
         failures.push(
-          `line ${i + 1}: kick-eaten ${side}LowT=${atRaw} is outside the lockout's seconds ${Math.floor(t)}–${last} (t=${f["t"]}, lockout=${f["lockout"]})`,
+          ...scanCarriers(
+            lines,
+            "checkKickEatenLowInsideLockout",
+            tagged("matchEnd", "timeline", read),
+          ).failures,
         );
-    }
-  }
-  return failures;
+      const sides = new Map(
+        rows.length
+          ? menuRoster(lines, "checkKickEatenLowInsideLockout", failures).map(
+              (u) => [u.name, u.role],
+            )
+          : [],
+      );
+      for (const { index: i, value: f } of rows) {
+        const t = Number(f["t"]);
+        const lockout = Number(f["lockout"]);
+        if (!Number.isFinite(t) || !Number.isFinite(lockout)) continue;
+        // …and inside the round (codex 60-POSTHOC-09h #2: a low read after a
+        // Solo Shuffle round's ending death passed, still inside the lockout)
+        const roundEnd = statedRoundEnd(lines)?.second ?? Infinity;
+        const last = Math.min(Math.floor(t + lockout + 1e-9), roundEnd);
+        for (const side of ["our", "their"]) {
+          const atRaw = f[`${side}LowT`];
+          if (atRaw === undefined) continue;
+          checked(i);
+          const role = sides.get(f[side + "LowUnit"]!);
+          if (sides.size && !role)
+            failures.push(
+              `line ${i + 1}: kick-eaten ${side}LowUnit missing from roster`,
+            );
+          if (role && (role === "enemy") !== (side === "their"))
+            failures.push(
+              `line ${i + 1}: kick-eaten ${side}LowUnit on wrong team`,
+            );
+          const at = Number(atRaw);
+          if (at < Math.floor(t) || at > last)
+            failures.push(
+              `line ${i + 1}: kick-eaten ${side}LowT=${atRaw} is outside the lockout's seconds ${Math.floor(t)}–${last} (t=${f["t"]}, lockout=${f["lockout"]})`,
+            );
+        }
+      }
+      return failures;
+    },
+  );
 }
 
 /**
@@ -9042,65 +9160,124 @@ export function checkKickEatenKickSilence(lines: string[]): string[] {
 const KICK_RANGE_FACT_KEYS = ["kickRangeYd", "yourReachYd", "maxKickRangeYd"];
 const KICK_DISTANCE_FACT_KEYS = ["sourceDistYd", "nearestKickerDistYd"];
 const APPROX_DISTANCE_FACT = /^~(\d+) \(position samples (\d+\.\d)s apart\)$/;
-export function checkKickEatenRangeFacts(lines: string[]): string[] {
-  const failures: string[] = [];
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]!;
-    if (!line.includes("type=kick-eaten ")) continue;
-    const m = line.match(MENU_LINE_FACTS);
-    if (!m) continue;
-    const f = parseFactsBlock(m[1]!);
-    const fail = (msg: string) =>
-      failures.push(`line ${i + 1}: kick-eaten ${msg}`);
-    for (const key of KICK_RANGE_FACT_KEYS) {
-      const v = f[key];
-      if (v !== undefined && !(Number(v) < PLACEHOLDER_RANGE_YD))
-        fail(
-          `${key}=${v} is not a range (a table placeholder is ${PLACEHOLDER_RANGE_YD} yd or more)`,
-        );
-    }
-    for (const key of KICK_DISTANCE_FACT_KEYS) {
-      const v = f[key];
-      if (v === undefined || /^\d+\.\d$/.test(v)) continue;
-      const approx = v.match(APPROX_DISTANCE_FACT);
-      if (!approx)
-        fail(`${key}=${v} is neither N.N nor an approximate distance`);
-      else if (
-        v !== distanceFact(Number(approx[1]), Number(approx[2])) ||
-        // one decimal: a spacing just above the bound prints as the bound
-        !(Number(approx[2]) * 1000 >= INTERP_MAX_GAP_MS)
-      )
-        fail(
-          `${key}=${v} is marked approximate with samples less than ${INTERP_MAX_GAP_MS} ms apart`,
-        );
-    }
-    const range = f["kickRangeYd"];
-    const landed = f["kickLandedFromYd"];
-    if (
-      landed !== undefined &&
-      !(range !== undefined && Number(landed) > Number(range))
-    )
-      fail(
-        `kickLandedFromYd=${landed} is printed without a kickRangeYd below it (${range ?? "absent"})`,
-      );
-    if (!(f["outRangeable"] ?? "").startsWith("yes")) continue;
-    const dist = f["sourceDistYd"] ?? "";
-    if (!/^\d+\.\d$/.test(dist) || range === undefined) {
-      fail(
-        `outRangeable=yes without a measured sourceDistYd and a kickRangeYd (sourceDistYd=${dist || "absent"})`,
-      );
-      continue;
-    }
-    if (!(Number(dist) > Number(range) + RANGE_HITBOX_SLACK_YD - 0.5))
-      fail(
-        `outRangeable=yes with the kicker ${dist} yd away from a ${range} yd kick`,
-      );
-    if (landed !== undefined && !(Number(dist) > Number(landed)))
-      fail(
-        `outRangeable=yes with the kicker ${dist} yd away at cast start and the kick landing from ${landed} yd`,
-      );
-  }
-  return failures;
+export function checkKickEatenRangeFacts(
+  lines: string[],
+  observe?: CarrierObserver,
+): string[] {
+  return withCarriers(
+    lines,
+    "checkKickEatenRangeFacts",
+    menuItem("kick", { requireTiming: true }),
+    observe,
+    (rows, _relevant, checked) => {
+      const failures: string[] = [];
+      if (!rows.length) return failures;
+      const units = menuRoster(lines, "checkKickEatenRangeFacts", failures);
+      const victim = units.find((u) => u.role === "log owner");
+      const kicks = lines.flatMap((line) => {
+        const m = line.match(KICK_INTERRUPTED_LINE);
+        if (!m || !victim || !m[3]!.startsWith(victim.id + "(")) return [];
+        const label = /^(\d+)\([^)]*\)(.*)$/.exec(m[2]!);
+        const src = units.find((u) => u.id === label?.[1]);
+        if (!src || !label) return [];
+        return [
+          {
+            at: m[1],
+            source: src.name + label[2],
+            spell: m[4]!.split("; ")[0],
+            interrupted: m[3]!.replace(/^\d+\([^)]*\)'s /, ""),
+          },
+        ];
+      });
+      for (const { index: i, value: f } of rows) {
+        const fail = (msg: string) =>
+          failures.push(`line ${i + 1}: kick-eaten ${msg}`);
+        // Match the whole tuple, never combine two interrupts within a second.
+        const same = kicks.filter((k) => k.at === fmtTime(Number(f.t)));
+        if (
+          same.length &&
+          !same.some(
+            (k) =>
+              k.source === f.source &&
+              k.spell === f.kick &&
+              k.interrupted === f.interrupted,
+          )
+        )
+          fail("source, kick or interrupted differs from [KICK]");
+        for (const key of KICK_RANGE_FACT_KEYS) {
+          const v = f[key];
+          if (v !== undefined && !/^\d+$/.test(v))
+            fail(`${key} must be whole yards`);
+          if (v !== undefined && !(Number(v) < PLACEHOLDER_RANGE_YD))
+            fail(
+              `${key}=${v} is not a range (a table placeholder is ${PLACEHOLDER_RANGE_YD} yd or more)`,
+            );
+        }
+        for (const key of KICK_DISTANCE_FACT_KEYS) {
+          const v = f[key];
+          if (v === undefined || /^\d+\.\d$/.test(v)) continue;
+          const approx = v.match(APPROX_DISTANCE_FACT);
+          if (!approx)
+            fail(`${key}=${v} is neither N.N nor an approximate distance`);
+          else if (
+            v !== distanceFact(Number(approx[1]), Number(approx[2])) ||
+            // one decimal: a spacing just above the bound prints as the bound
+            !(Number(approx[2]) * 1000 >= INTERP_MAX_GAP_MS)
+          )
+            fail(
+              `${key}=${v} is marked approximate with samples less than ${INTERP_MAX_GAP_MS} ms apart`,
+            );
+        }
+        const range = f["kickRangeYd"];
+        const landed = f["kickLandedFromYd"];
+        if (landed !== undefined && !/^\d+\.\d$/.test(landed))
+          fail("kickLandedFromYd must have one decimal");
+        if (
+          landed !== undefined &&
+          !(range !== undefined && Number(landed) > Number(range))
+        )
+          fail(
+            `kickLandedFromYd=${landed} is printed without a kickRangeYd below it (${range ?? "absent"})`,
+          );
+        if (!(f["outRangeable"] ?? "").startsWith("yes")) continue;
+        checked(i);
+        if (f.outRangeable !== KICK_OUTRANGE_YES)
+          fail("outRangeable=yes reason differs from producer");
+        // Both ranges round to yards. Equal printed values may conceal
+        // a strict advantage, but an inverted order cannot.
+        if (
+          range !== undefined &&
+          f.yourReachYd !== undefined &&
+          Number(f.yourReachYd) < Number(range)
+        )
+          fail("outRangeable=yes with yourReachYd below kickRangeYd");
+        const dist = f["sourceDistYd"] ?? "";
+        if (!/^\d+\.\d$/.test(dist) || range === undefined) {
+          fail(
+            `outRangeable=yes without a measured sourceDistYd and a kickRangeYd (sourceDistYd=${dist || "absent"})`,
+          );
+          continue;
+        }
+        if (f.yourReachYd === undefined)
+          fail("outRangeable=yes without yourReachYd");
+        if (
+          f.channelS !== undefined ||
+          f.youImmobileAtCastStart ||
+          f.phase === "channel"
+        )
+          fail("outRangeable=yes while immobilized or channeling");
+        if (!(Number(dist) > Number(range) + RANGE_HITBOX_SLACK_YD - 0.5))
+          fail(
+            `outRangeable=yes with the kicker ${dist} yd away from a ${range} yd kick`,
+          );
+        if (landed !== undefined && !(Number(dist) > Number(landed)))
+          fail(
+            `outRangeable=yes with the kicker ${dist} yd away at cast start and the kick landing from ${landed} yd`,
+          );
+      }
+      return failures;
+    },
+  );
 }
 
 /**
@@ -9539,6 +9716,47 @@ export function checkBacklashDispelWasPressed(lines: string[]): string[] {
   return failures;
 }
 
+// The quality gate owns the audit of serialized readyCds entries. A
+// second holder must not turn a teammate's cooldown into an owner's one.
+function syncMenuReader() {
+  const menu = menuItem("sync", { requireTiming: true });
+  return {
+    ...menu,
+    parse(line: string) {
+      const result = menu.parse(line);
+      if (
+        "value" in result &&
+        result.value.readyCds?.split("、").some((entry) => {
+          const inner = parseSyncReadyCdEntry(
+            parseSyncReadyCdEntry(entry).spell,
+          );
+          return inner.yours || inner.holder !== null;
+        })
+      )
+        return malformed("duplicate readyCds holder");
+      return result;
+    },
+  };
+}
+
+/** Menu joins need an unambiguous name-to-id mapping. A menu
+ * excerpt without loadouts is allowed, a malformed supplied roster isn't. */
+function menuRoster(lines: string[], gate: string, failures: string[]) {
+  const normalized = lines.map((l) => l.replace(/<unit\s+id=/g, "<unit id="));
+  const units = unitKitsOf(normalized);
+  const candidates = normalized.filter((l) =>
+    /^\s*<\s*unit\b/i.test(discover(l)),
+  );
+  if (
+    candidates.length !== units.length ||
+    units.some((u) => !["enemy", "teammate", "log owner"].includes(u.role)) ||
+    new Set(units.map((u) => u.id)).size !== units.length ||
+    new Set(units.map((u) => u.name)).size !== units.length
+  )
+    failures.push(`${gate} 格式错误 — malformed or ambiguous unit roster`);
+  return units;
+}
+
 /** `0:47  [CC ON ENEMY]   4(HPaladin) ← Kidney Shot (by …` — the second,
  *  the unit's `<unit>` id, the control and the rest of the line. The source
  *  label nests parentheses (`(by 3(ORogue))`), so the length is searched for
@@ -9550,6 +9768,62 @@ const CC_ON_ENEMY_AT_LINE =
 const CC_ON_ENEMY_TAIL_SECONDS = new RegExp(
   String.raw`\) \((${CC_STILL_ON_AT_ROUND_END}, )?(<1|\d+)s(?: in)?\)|ended this CC after (<1|\d+)s `,
 );
+
+function syncControls(lines: string[], gate: string, failures: string[]) {
+  const evidence = scanCarriers(
+    lines,
+    gate,
+    tagged("enemyCc", "timeline", (line) => {
+      const c = line.match(CC_ON_ENEMY_AT_LINE);
+      const tail = c?.[5]?.match(CC_ON_ENEMY_TAIL_SECONDS);
+      if (!c || !tail) return malformed("invalid enemy CC or duration");
+      return read({
+        at: Number(c[1]) * 60 + Number(c[2]),
+        unitId: c[3]!,
+        spell: c[4]!,
+        caster: c[5]?.match(/^(\d+)\(/)?.[1],
+        seconds: (tail[2] ?? tail[3])!,
+        cut: tail[1] !== undefined,
+      });
+    }),
+  );
+  failures.push(...evidence.failures);
+  return evidence.parsed.map((row) => row.value);
+}
+
+// Compare the producer's run-length encoding, including repeated spells.
+// Missing components can be folded on the timeline. Keep partial matches
+// for the per-component bounds even when the full join is unavailable.
+function matchSyncControls(
+  f: Record<string, string>,
+  unitId: string | undefined,
+  controls: ReturnType<typeof syncControls>,
+) {
+  const t = Number(f.t);
+  const cc = f.cc!;
+  const chain = cc.includes("→") || / ×\d+$/.test(cc);
+  const spells = cc.split("→").map((s) => s.replace(/ ×\d+$/, ""));
+  const rings = controls.filter(
+    (c) =>
+      c.unitId === unitId &&
+      spells.includes(c.spell) &&
+      (chain ? c.at >= t && c.at <= Number(f.windowEndT) : c.at === t),
+  );
+  // A new, disjoint lock can start in the same floored second as
+  // this chain ends. Prefer the exact prefix, keeping genuine last links.
+  const matches = () =>
+    rings[0]?.at === t && lockChainName(rings.map((c) => c.spell)) === cc;
+  if (chain) {
+    while (
+      rings.length &&
+      rings.at(-1)?.at === Number(f.windowEndT) &&
+      !matches()
+    )
+      rings.pop();
+  }
+  const complete = matches();
+  return { chain, spells, rings, complete };
+}
 
 /**
  * Hard invariant (F06a): a missed-sync-window row states its lock's length
@@ -9575,69 +9849,138 @@ const CC_ON_ENEMY_TAIL_SECONDS = new RegExp(
  * ended on the control (16 of them 1–6 s off: `durationS=5` for a Kidney
  * Shot the round ended 1 s into).
  */
-export function checkSyncWindowLockLength(lines: string[]): string[] {
-  const failures: string[] = [];
-  const idOfName = new Map<string, string>();
-  const ccLines: Array<{
-    at: number;
-    unitId: string;
-    spell: string;
-    seconds: string;
-    cut: boolean;
-  }> = [];
-  for (const line of lines) {
-    const u = line.match(UNIT_ROSTER_LINE);
-    if (u) idOfName.set(u[2]!, u[1]!);
-    const c = line.match(CC_ON_ENEMY_AT_LINE);
-    if (!c) continue;
-    const tail = c[5]!.match(CC_ON_ENEMY_TAIL_SECONDS);
-    if (!tail) continue;
-    ccLines.push({
-      at: Number(c[1]) * 60 + Number(c[2]),
-      unitId: c[3]!,
-      spell: c[4]!,
-      seconds: (tail[2] ?? tail[3])!,
-      cut: tail[1] !== undefined,
-    });
-  }
-  const end = statedRoundEnd(lines);
-  lines.forEach((line, i) => {
-    if (!line.includes("type=missed-sync-window ")) return;
-    const m = line.match(/facts=\{(.*)\}\s*$/);
-    if (!m) return; // `checkSyncWindowRefConsistency` reports it
-    const f = parseFactsBlock(m[1]!);
-    const fail = (why: string) =>
-      failures.push(
-        `line ${i + 1}: missed-sync-window ${why} —— t=${f.t} windowEndT=${f.windowEndT} durationS=${f.durationS} cc=${f.cc}${f.endedBy ? ` endedBy=${f.endedBy}` : ""}`,
+export function checkSyncWindowLockLength(
+  lines: string[],
+  observe?: CarrierObserver,
+): string[] {
+  return withCarriers(
+    lines,
+    "checkSyncWindowLockLength",
+    syncMenuReader(),
+    observe,
+    (rows, _relevant, checked, unjudged) => {
+      const failures: string[] = [];
+      if (rows.length)
+        failures.push(
+          ...scanCarriers(
+            lines,
+            "checkSyncWindowLockLength",
+            tagged("matchEnd", "timeline", read),
+          ).failures,
+        );
+      if (!rows.length) return [];
+      const units = menuRoster(lines, "checkSyncWindowLockLength", failures);
+      const idOfName = new Map(units.map((u) => [u.name, u.id]));
+      const ccLines = syncControls(
+        lines,
+        "checkSyncWindowLockLength",
+        failures,
       );
-    const t = Number(f.t);
-    const windowEndT = Number(f.windowEndT);
-    if (end !== null && Number.isFinite(windowEndT) && windowEndT > end.second)
-      fail(
-        `的 windowEndT 在回合结束之后(${end.says}在 ${fmtTime(end.second)})`,
-      );
-    const cc = f.cc ?? "";
-    if (!cc || cc.includes("→") || / ×\d+$/.test(cc)) return;
-    const unitId = idOfName.get(f.healer ?? "");
-    if (unitId === undefined) return;
-    const paired = ccLines.filter(
-      (c) => c.at === t && c.unitId === unitId && c.spell === cc,
-    );
-    if (paired.length !== 1) return; // none, or two in one second: not judged
-    const cl = paired[0]!;
-    if (f.durationS !== cl.seconds)
-      fail(
-        `的 durationS=${f.durationS ?? "(缺)"} 与同秒 [CC ON ENEMY] 行印的 ${cl.seconds}s 不一致`,
-      );
-    const rowCut = f.endedBy === SYNC_LOCK_ENDED_BY_ROUND_END;
-    if (rowCut !== cl.cut)
-      fail(
-        cl.cut
-          ? `的 [CC ON ENEMY] 行写「${CC_STILL_ON_AT_ROUND_END}」,该行却没有 endedBy=${SYNC_LOCK_ENDED_BY_ROUND_END}`
-          : `写 endedBy=${SYNC_LOCK_ENDED_BY_ROUND_END},[CC ON ENEMY] 行却没有被回合结束截断`,
-      );
-  });
-  return failures;
+      const end = statedRoundEnd(lines);
+      for (const { index: i, value: f } of rows) {
+        const fail = (why: string) =>
+          failures.push(
+            `line ${i + 1}: missed-sync-window ${why} —— t=${f.t} windowEndT=${f.windowEndT} durationS=${f.durationS} cc=${f.cc}${f.endedBy ? ` endedBy=${f.endedBy}` : ""}`,
+          );
+        const t = Number(f.t);
+        const windowEndT = Number(f.windowEndT);
+        if (windowEndT < t) fail("windowEndT before t");
+        // Endpoints are floored independently, length is rounded.
+        const duration = f.durationS === "<1" ? 0 : Number(f.durationS);
+        if (Math.abs(windowEndT - t - duration) > 1)
+          fail("windowEndT - t disagrees with durationS");
+        if (
+          end !== null &&
+          Number.isFinite(windowEndT) &&
+          windowEndT > end.second
+        )
+          fail(
+            `的 windowEndT 在回合结束之后(${end.says}在 ${fmtTime(end.second)})`,
+          );
+        const cc = f.cc ?? "";
+        if (
+          cc
+            .split("→")
+            .some(
+              (part) =>
+                !part ||
+                part.trim() !== part ||
+                /\s{2,}/.test(part) ||
+                (part.includes("×") &&
+                  !/^[^×]+ ×(?:[2-9]|[1-9]\d+)$/.test(part)),
+            )
+        ) {
+          unjudged(i, "malformed chain");
+          fail("格式错误 — invalid control chain");
+          continue;
+        }
+        const unitId = idOfName.get(f.healer ?? "");
+        if (unitId === undefined) {
+          unjudged(i, "missing healer roster");
+          if (units.some((u) => u.role === "enemy"))
+            fail("格式错误 — healer missing from roster");
+          continue;
+        }
+        const {
+          chain,
+          spells,
+          rings: paired,
+          complete,
+        } = matchSyncControls(f, unitId, ccLines);
+        const starts = ccLines.filter((c) => c.unitId === unitId && c.at === t);
+        if (starts.length && !starts.some((c) => c.spell === spells[0])) {
+          unjudged(i, "different spell");
+          fail("different spell at the start of the control window");
+          continue;
+        }
+        if (chain) {
+          let latest = t;
+          for (const ring of paired) {
+            const length = ring.seconds === "<1" ? 0 : Number(ring.seconds);
+            const until = ring.at + length;
+            if (length > duration + 1 || until > windowEndT + 1)
+              fail("control extends beyond chain");
+            if (complete && ring.at > latest + 1) fail("gap in control chain");
+            latest = Math.max(latest, until);
+          }
+          if (!complete) {
+            unjudged(i, "incomplete control chain");
+            continue;
+          }
+          checked(i);
+          if (latest < windowEndT - 1)
+            fail("control chain ends before windowEndT");
+          if (
+            paired.some((r) => r.cut) !==
+            (f.endedBy === SYNC_LOCK_ENDED_BY_ROUND_END)
+          )
+            fail("chain round cut disagrees with endedBy");
+          continue;
+        }
+        if (paired.length !== 1) {
+          unjudged(
+            i,
+            paired.length ? "ambiguous control" : "no same-second control",
+          );
+          continue;
+        }
+        checked(i);
+        const cl = paired[0]!;
+        if (f.durationS !== cl.seconds)
+          fail(
+            `的 durationS=${f.durationS ?? "(缺)"} 与同秒 [CC ON ENEMY] 行印的 ${cl.seconds}s 不一致`,
+          );
+        const rowCut = f.endedBy === SYNC_LOCK_ENDED_BY_ROUND_END;
+        if (rowCut !== cl.cut)
+          fail(
+            cl.cut
+              ? `的 [CC ON ENEMY] 行写「${CC_STILL_ON_AT_ROUND_END}」,该行却没有 endedBy=${SYNC_LOCK_ENDED_BY_ROUND_END}`
+              : `写 endedBy=${SYNC_LOCK_ENDED_BY_ROUND_END},[CC ON ENEMY] 行却没有被回合结束截断`,
+          );
+      }
+      return failures;
+    },
+  );
 }
 
 /** missed-sync-window (GH #13 resurrection, 2026-09-02): every rendered line
@@ -9840,57 +10183,104 @@ export function checkCdWasteSharedCooldown(lines: string[]): string[] {
  * ms_sync_holder_text.py): 726 rows, none stating a holder; by the kits, 211
  * name only the owner's cooldowns, 74 some, 441 none.
  */
-export function checkSyncWindowReadyCdHolders(lines: string[]): string[] {
-  const failures: string[] = [];
-  const units = unitKitsOf(lines);
-  const owner = units.filter((u) => u.role === "log owner").at(-1);
-  const inKit = (kit: Map<string, string>, spell: string) =>
-    // the facts serializer turns a spell name's ", " into ",\u00a0"
-    kit.get(spell.replace(/\u00a0/g, " "));
-  lines.forEach((line, i) => {
-    if (!line.includes("type=missed-sync-window ")) return;
-    const m = line.match(/facts=\{(.*)\}\s*$/);
-    if (!m) return; // `checkSyncWindowRefConsistency` reports it
-    const f = parseFactsBlock(m[1]!);
-    const fail = (why: string) =>
-      failures.push(
-        `line ${i + 1}: missed-sync-window ${why} —— t=${f.t} readyCds=${f.readyCds ?? "(缺)"}`,
+export function checkSyncWindowReadyCdHolders(
+  lines: string[],
+  observe?: CarrierObserver,
+): string[] {
+  return withCarriers(
+    lines,
+    "checkSyncWindowReadyCdHolders",
+    syncMenuReader(),
+    observe,
+    (rows, _relevant, checked) => {
+      const failures: string[] = [];
+      if (!rows.length) return [];
+      const units = menuRoster(
+        lines,
+        "checkSyncWindowReadyCdHolders",
+        failures,
       );
-    if (!f.readyCds) {
-      fail("没有 readyCds");
-      return;
-    }
-    for (const entry of f.readyCds.split("、")) {
-      const e = parseSyncReadyCdEntry(entry);
-      if (!e.yours && e.holder === null) {
-        fail(
-          `的「${entry}」没写是谁的冷却(应为 (${SYNC_READY_CD_YOURS}) 或 (Name's))`,
-        );
-        continue;
+      for (const u of units)
+        if (u.role !== "enemy" && !u.kit)
+          failures.push(
+            "checkSyncWindowReadyCdHolders 格式错误 — missing or malformed friendly <cooldowns>",
+          );
+      if (
+        rows.length &&
+        units.length &&
+        units.filter((u) => u.role === "log owner").length !== 1
+      )
+        return [
+          "checkSyncWindowReadyCdHolders 格式错误 — expected one log owner",
+        ];
+      const owner = units.filter((u) => u.role === "log owner").at(-1);
+      const inKit = (kit: Map<string, string>, spell: string) =>
+        // the facts serializer turns a spell name's ", " into ",\u00a0"
+        kit.get(spell.replace(/\u00a0/g, " "));
+      for (const { index: i, value: f } of rows) {
+        const fail = (why: string) =>
+          failures.push(
+            `line ${i + 1}: missed-sync-window ${why} —— t=${f.t} readyCds=${f.readyCds ?? "(缺)"}`,
+          );
+        if (!f.readyCds) {
+          fail("没有 readyCds");
+          continue;
+        }
+        const entries = f.readyCds.split("、");
+        if (new Set(entries).size !== entries.length)
+          fail("duplicate ready cooldown");
+        for (const ret of f.readyFrom?.split("; ") ?? []) {
+          const m = /^(.+) ([+-]\d+\.\d)s$/.exec(ret);
+          if (
+            !m ||
+            Number(m[2]) < -SYNC_ENTER_LEAD_S ||
+            Number(m[2]) > Number(f.windowEndT) - Number(f.t) + 1 ||
+            !entries.some((e) => parseSyncReadyCdEntry(e).spell === m[1])
+          )
+            fail("readyFrom outside window or not in readyCds");
+        }
+        for (const entry of entries) {
+          const e = parseSyncReadyCdEntry(entry);
+          if (!e.yours && e.holder === null) {
+            fail(
+              `的「${entry}」没写是谁的冷却(应为 (${SYNC_READY_CD_YOURS}) 或 (Name's))`,
+            );
+            continue;
+          }
+          if (units.length === 0) continue;
+          if (e.yours) {
+            if (!owner?.kit) continue;
+            checked(i);
+            const kitEntry = inKit(owner.kit, e.spell);
+            if (kitEntry === undefined)
+              fail(`写 ${e.spell} 是录制者的,录制者的 <cooldowns> 里没有它`);
+            else if (/\[passive\b/i.test(discover(kitEntry)))
+              fail(`写 ${e.spell} 是录制者的,它在 <cooldowns> 里是 [PASSIVE]`);
+            continue;
+          }
+          checked(i);
+          const holder = units.find((u) => u.name === e.holder);
+          if (!holder) fail(`的「${entry}」的持有者不在技能栏的单位里`);
+          else if (holder.role === "log owner")
+            fail(
+              `的「${entry}」按名字写了录制者(自己的冷却应写 (${SYNC_READY_CD_YOURS}))`,
+            );
+          else if (holder.role !== "teammate")
+            fail(`的「${entry}」的持有者是 ${holder.role},不是队友`);
+          else if (holder.kit) {
+            const item = inKit(holder.kit, e.spell);
+            if (item === undefined)
+              fail(
+                `写 ${e.spell} 是 ${holder.name} 的,其 <cooldowns> 里没有它`,
+              );
+            else if (/\[passive\b/i.test(discover(item)))
+              fail(`写 ${e.spell} 是队友的,它在 <cooldowns> 里是 [PASSIVE]`);
+          }
+        }
       }
-      if (units.length === 0) continue;
-      if (e.yours) {
-        if (!owner?.kit) continue;
-        const kitEntry = inKit(owner.kit, e.spell);
-        if (kitEntry === undefined)
-          fail(`写 ${e.spell} 是录制者的,录制者的 <cooldowns> 里没有它`);
-        else if (kitEntry.includes("[PASSIVE"))
-          fail(`写 ${e.spell} 是录制者的,它在 <cooldowns> 里是 [PASSIVE]`);
-        continue;
-      }
-      const holder = units.find((u) => u.name === e.holder);
-      if (!holder) fail(`的「${entry}」的持有者不在技能栏的单位里`);
-      else if (holder.role === "log owner")
-        fail(
-          `的「${entry}」按名字写了录制者(自己的冷却应写 (${SYNC_READY_CD_YOURS}))`,
-        );
-      else if (holder.role !== "teammate")
-        fail(`的「${entry}」的持有者是 ${holder.role},不是队友`);
-      else if (holder.kit && inKit(holder.kit, e.spell) === undefined)
-        fail(`写 ${e.spell} 是 ${holder.name} 的,其 <cooldowns> 里没有它`);
-    }
-  });
-  return failures;
+      return failures;
+    },
+  );
 }
 
 /**
@@ -9907,23 +10297,90 @@ export function checkSyncWindowReadyCdHolders(lines: string[]): string[] {
  * Solo Shuffle rows, in 202 menus, had neither (61 of the 177 3v3 rows do,
  * and stay).
  */
-export function checkSyncWindowOwnerPart(lines: string[]): string[] {
-  const failures: string[] = [];
-  const headerBracket = lines
-    .map((l) => l.match(BRACKET_HEADER)?.[1])
-    .find((b) => b !== undefined);
-  lines.forEach((line, i) => {
-    if (!line.includes("type=missed-sync-window ")) return;
-    const m = line.match(/facts=\{(.*)\}\s*$/);
-    if (!m) return; // `checkSyncWindowRefConsistency` reports it
-    const f = parseFactsBlock(m[1]!);
-    if (!syncRowNarrowedToOwnerPart(headerBracket ?? f.cellKey)) return;
-    if (!syncRowHasOwnerPart(f))
-      failures.push(
-        `line ${i + 1}: ${SOLO_SHUFFLE_BRACKET} 的 missed-sync-window 行没有录制者的份(没有 (${SYNC_READY_CD_YOURS}) 的冷却,也没有 setupBy)—— t=${f.t} cc=${f.cc} readyCds=${f.readyCds ?? "(缺)"}`,
+export function checkSyncWindowOwnerPart(
+  lines: string[],
+  observe?: CarrierObserver,
+): string[] {
+  return withCarriers(
+    lines,
+    "checkSyncWindowOwnerPart",
+    syncMenuReader(),
+    observe,
+    (rows, _relevant, checked, unjudged) => {
+      const failures: string[] = [];
+      if (!rows.length) return [];
+      const units = menuRoster(lines, "checkSyncWindowOwnerPart", failures);
+      const controls = syncControls(
+        lines,
+        "checkSyncWindowOwnerPart",
+        failures,
       );
-  });
-  return failures;
+      const owner = units.find((u) => u.role === "log owner");
+      const headers = lines.filter((l) =>
+        /\|\s*(?:bracket\b|[^|]*\|\s*result:)/i.test(discover(l)),
+      );
+      const headerBracket = headers[0]?.match(BRACKET_HEADER)?.[1]?.trim();
+      if (headers.length > 1 || (headers.length && !headerBracket))
+        failures.push(
+          "checkSyncWindowOwnerPart 格式错误 — malformed or duplicate bracket",
+        );
+      for (const { index: i, value: f } of rows) {
+        const target = units.find((u) => u.name === f.healer);
+        const { spells, rings, complete } = matchSyncControls(
+          f,
+          target?.id,
+          controls,
+        );
+        if (owner && complete) {
+          const expected = syncSetupBy(
+            rings.map((r) => ({ casterName: r.caster, spellName: r.spell })),
+            owner.id,
+          );
+          if ((f.setupBy ?? "") !== expected)
+            failures.push(
+              `line ${i + 1}: setupBy disagrees with control caster`,
+            );
+        }
+        const parts = f.setupBy?.match(/^you \((.+)\)$/)?.[1]?.split("、");
+        if (
+          parts &&
+          (new Set(parts).size !== parts.length ||
+            parts.some((p) => !spells.includes(p)) ||
+            !/→| ×\d+/.test(f.cc!))
+        )
+          failures.push(`line ${i + 1}: setupBy not part of cc chain`);
+        if (!headerBracket && !f.cellKey) {
+          failures.push(
+            `line ${i + 1}: checkSyncWindowOwnerPart 格式错误 — missing bracket and cellKey`,
+          );
+          continue;
+        }
+        const bracket = headerBracket ?? f.cellKey;
+        if (!bracket || !lookupSyncWindowPrior(bracket)) {
+          failures.push(
+            `line ${i + 1}: checkSyncWindowOwnerPart 格式错误 — unknown bracket`,
+          );
+          continue;
+        }
+        if (headerBracket && f.cellKey && headerBracket !== f.cellKey) {
+          failures.push(
+            `line ${i + 1}: checkSyncWindowOwnerPart 格式错误 — bracket and cellKey disagree`,
+          );
+          continue;
+        }
+        if (!syncRowNarrowedToOwnerPart(bracket)) {
+          unjudged(i, "fixed team");
+          continue;
+        }
+        checked(i);
+        if (!syncRowHasOwnerPart(f))
+          failures.push(
+            `line ${i + 1}: ${SOLO_SHUFFLE_BRACKET} 的 missed-sync-window 行没有录制者的份(没有 (${SYNC_READY_CD_YOURS}) 的冷却,也没有 setupBy)—— t=${f.t} cc=${f.cc} readyCds=${f.readyCds ?? "(缺)"}`,
+          );
+      }
+      return failures;
+    },
+  );
 }
 
 /** The roster line that assigns every player the numeric id each [STATE]
@@ -11420,6 +11877,13 @@ export function checkMatch(
       rejected: 0,
       ignoredByReason: {},
     });
+    if (counts.checked !== undefined) {
+      total.checked = (total.checked ?? 0) + counts.checked;
+      total.checkedRows = (total.checkedRows ?? 0) + (counts.checkedRows ?? 0);
+      const reasons = (total.unjudged ??= {});
+      for (const [reason, n] of Object.entries(counts.unjudged ?? {}))
+        reasons[reason] = (reasons[reason] ?? 0) + n;
+    }
     for (const key of ["recognized", "ignored", "parsed", "rejected"] as const)
       total[key] += counts[key];
     for (const [reason, n] of Object.entries(ignoredByReason))
@@ -11465,9 +11929,9 @@ export function checkMatch(
   hardFailures.push(...checkBurstLedgerSpellSpans(lines, observe));
   hardFailures.push(...checkDmgSpikeListCap(lines));
   hardFailures.push(...checkSyncWindowRefConsistency(lines, observe));
-  hardFailures.push(...checkSyncWindowLockLength(lines));
-  hardFailures.push(...checkSyncWindowReadyCdHolders(lines));
-  hardFailures.push(...checkSyncWindowOwnerPart(lines));
+  hardFailures.push(...checkSyncWindowLockLength(lines, observe));
+  hardFailures.push(...checkSyncWindowReadyCdHolders(lines, observe));
+  hardFailures.push(...checkSyncWindowOwnerPart(lines, observe));
   hardFailures.push(...checkCdWasteSharedCooldown(lines));
   hardFailures.push(...checkBacklashRefConsistency(lines));
   hardFailures.push(...checkBacklashDispelWasPressed(lines));
@@ -11491,7 +11955,7 @@ export function checkMatch(
   hardFailures.push(...checkOwnReflectNote(lines));
   hardFailures.push(...checkSaveAllocationNote(lines));
   hardFailures.push(...checkCjkLeak(lines));
-  hardFailures.push(...checkKickWaitedOutConsistency(lines));
+  hardFailures.push(...checkKickWaitedOutConsistency(lines, observe));
   hardFailures.push(...checkKickClaimNeedsRefusedPresses(lines));
   hardFailures.push(...checkKickOrderNeedsRefusedPresses(lines));
   hardFailures.push(...checkPressClaimNeedsRefusedPresses(lines));
@@ -11502,11 +11966,11 @@ export function checkMatch(
   hardFailures.push(...checkBareRosterPossessive(lines));
   hardFailures.push(...checkStayedInForcedMove(lines));
   hardFailures.push(...checkShieldOnEnemyLines(lines));
-  hardFailures.push(...checkKickEatenRefusedForAnotherReason(lines));
-  hardFailures.push(...checkKickEatenLowInsideLockout(lines));
-  hardFailures.push(...checkKickEatenOwnCdInsideLockout(lines));
+  hardFailures.push(...checkKickEatenRefusedForAnotherReason(lines, observe));
+  hardFailures.push(...checkKickEatenLowInsideLockout(lines, observe));
+  hardFailures.push(...checkKickEatenOwnCdInsideLockout(lines, observe));
   hardFailures.push(...checkKickEatenKickSilence(lines));
-  hardFailures.push(...checkKickEatenRangeFacts(lines));
+  hardFailures.push(...checkKickEatenRangeFacts(lines, observe));
   hardFailures.push(...checkEnemyDefRefConsistency(lines));
   hardFailures.push(...checkEnemyDefSaveEffect(lines));
   hardFailures.push(...checkInvisibilityIsNoDefense(lines));
