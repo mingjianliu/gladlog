@@ -5048,6 +5048,18 @@ export function eventReductionOwner(
   return r.talentSpellId ?? key;
 }
 
+/** `EVENT_COOLDOWN_REDUCTIONS` by the spell a row shortens, in its order. */
+const REDUCTIONS_OF: ReadonlyMap<
+  string,
+  ReadonlyArray<readonly [key: string, row: IEventCooldownReduction]>
+> = (() => {
+  const out = new Map<string, Array<readonly [string, IEventCooldownReduction]>>();
+  for (const row of Object.entries(EVENT_COOLDOWN_REDUCTIONS))
+    for (const target of new Set(row[1].targets))
+      out.set(target, [...(out.get(target) ?? []), row]);
+  return out;
+})();
+
 export function eventReductionsFor(
   spellId: string,
   holds: (talentSpellId: string) => boolean,
@@ -5058,10 +5070,9 @@ export function eventReductionsFor(
    * snapshot). Absent: no such row applies. */
   piecesOf?: (itemSetId: string) => number,
 ): IEventCooldownReduction[] {
-  return Object.entries(EVENT_COOLDOWN_REDUCTIONS)
+  return (REDUCTIONS_OF.get(spellId) ?? [])
     .filter(
       ([key, r]) =>
-        r.targets.includes(spellId) &&
         (r.ownedBySetBonus
           ? piecesOf !== undefined &&
             setBonusHeld(r.ownedBySetBonus, specId, piecesOf)

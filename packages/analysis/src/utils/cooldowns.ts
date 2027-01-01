@@ -5399,6 +5399,14 @@ export function canonicalSpellId(
 const EMPYREAL_WARD_TALENT_ID = "387791";
 const EMPYREAL_WARD_LAY_ON_HANDS_ID = "471195";
 
+/** `SPELL_CANONICAL_IDS` the other way round, in its order. */
+const ALIASES_OF: ReadonlyMap<string, readonly string[]> = (() => {
+  const out = new Map<string, string[]>();
+  for (const [alias, canon] of Object.entries(SPELL_CANONICAL_IDS))
+    if (alias !== canon) out.set(canon, [...(out.get(canon) ?? []), alias]);
+  return out;
+})();
+
 /** All known spell IDs representing the same ability (including itself),
  * dated as `canonicalSpellId`. */
 export function spellAliasIds(
@@ -5406,16 +5414,12 @@ export function spellAliasIds(
   logEpochMs?: LogInstant,
 ): string[] {
   const canon = canonicalSpellId(spellId, logEpochMs);
-  const aliases = [canon];
-  for (const [alias, target] of Object.entries(SPELL_CANONICAL_IDS)) {
-    if (
-      target === canon &&
-      alias !== canon &&
-      variantSharesCooldownAt(alias, logEpochMs)
-    )
-      aliases.push(alias);
-  }
-  return aliases;
+  return [
+    canon,
+    ...(ALIASES_OF.get(canon) ?? []).filter((alias) =>
+      variantSharesCooldownAt(alias, logEpochMs),
+    ),
+  ];
 }
 
 // The aura-only activation tables live in data/auraActivation.ts (no
@@ -5527,6 +5531,15 @@ export function isVariantPress(spellId: string): boolean {
  *
  * Memoised per unit, like `playerTalentIdSets` it reads.
  */
+/** The rows `talentReplacementsOf` reads, in the table's order: the table is
+ * generated and never written to. */
+const REPLACING_MODS: ReadonlyArray<
+  readonly [spellId: string, mod: (typeof CD_TALENT_MODIFIERS)[string][number]]
+> = Object.entries(CD_TALENT_MODIFIERS).flatMap(([spellId, mods]) =>
+  mods
+    .filter((m) => m.effect === "replace_spell" && !m.isConditional)
+    .map((m) => [spellId, m] as const),
+);
 const talentReplacementsCache = new WeakMap<
   ICombatUnit,
   { procOnly: ReadonlySet<string>; pressedAs: ReadonlyMap<string, string[]> }
@@ -5540,22 +5553,17 @@ export function talentReplacementsOf(unit: ICombatUnit): {
   const { talentedSpellIds, pvpTalentIds } = playerTalentIdSets(unit);
   const procOnly = new Set<string>();
   const pressedAs = new Map<string, string[]>();
-  for (const [spellId, mods] of Object.entries(CD_TALENT_MODIFIERS))
-    for (const m of mods) {
-      if (m.effect !== "replace_spell" || m.isConditional) continue;
-      if (
-        !talentedSpellIds?.has(m.talentSpellId) &&
-        !pvpTalentIds.has(m.talentSpellId)
-      )
-        continue;
-      const replacement = String(m.value);
-      if ((effectiveCooldownSeconds(replacement) ?? 0) > 0)
-        pressedAs.set(spellId, [
-          ...(pressedAs.get(spellId) ?? []),
-          replacement,
-        ]);
-      else procOnly.add(spellId);
-    }
+  for (const [spellId, m] of REPLACING_MODS) {
+    if (
+      !talentedSpellIds?.has(m.talentSpellId) &&
+      !pvpTalentIds.has(m.talentSpellId)
+    )
+      continue;
+    const replacement = String(m.value);
+    if ((effectiveCooldownSeconds(replacement) ?? 0) > 0)
+      pressedAs.set(spellId, [...(pressedAs.get(spellId) ?? []), replacement]);
+    else procOnly.add(spellId);
+  }
   const result = { procOnly, pressedAs };
   talentReplacementsCache.set(unit, result);
   return result;
@@ -5956,13 +5964,14 @@ export function effectEvidenceCastSeconds(
     .flatMap((u) => u.auraEvents ?? [])
     .filter(
       (a) =>
+        // (asked first: it turns most rows of the round away)
+        sources.has(a.srcUnitId) &&
         a.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
         !!a.spellId &&
         (effects.includes(a.spellId) ||
           (ownIdOnOthersOf(a.spellId) &&
             a.destUnitId !== unit.id &&
             !petCopy(a))) &&
-        sources.has(a.srcUnitId) &&
         a.logLine.timestamp >= combat.startTime &&
         !variantsEffect(a.logLine.timestamp) &&
         // a low-HP proc's own activation (`isProcOwnActivationAt`, the
@@ -6747,11 +6756,34 @@ interface IPlayerTalentIdSets {
   classSetPieces: Readonly<Record<string, number>>;
 }
 const talentIdSetsCache = new WeakMap<ICombatUnit, IPlayerTalentIdSets>();
+const setsOfInfo = new WeakMap<
+  object,
+  Map<string, { from: readonly unknown[]; sets: IPlayerTalentIdSets }>
+>();
 
 export function playerTalentIdSets(unit: ICombatUnit): IPlayerTalentIdSets {
   const cached = talentIdSetsCache.get(unit);
   if (cached !== undefined) return cached;
-  const result = readPlayerTalentIdSets(unit);
+  // A round cut at a place (`actionWindows/roundPrefix.ts`) has units of its
+  // own and the players' one COMBATANT_INFO: everything the sets are read off
+  // is in the key or compared, and nothing is kept before the talent tables
+  // are in.
+  const { info } = unit;
+  const from = [talentsOf(unit), info?.equipment] as const;
+  const key = [
+    unit.spec,
+    info?.pvpTalents?.join(),
+    JSON.stringify(unitLogInstant(unit)),
+  ].join("|");
+  let byKey = info && setsOfInfo.get(info);
+  const known = byKey?.get(key);
+  const result = known?.from.every((x, i) => x === from[i])
+    ? known.sets
+    : readPlayerTalentIdSets(unit);
+  if (info && result !== known?.sets && result.talentedSpellIds) {
+    if (!byKey) setsOfInfo.set(info, (byKey = new Map()));
+    byKey.set(key, { from, sets: result });
+  }
   talentIdSetsCache.set(unit, result);
   return result;
 }

@@ -75,6 +75,44 @@ type TalentTuple = { id1: number; id2: number; count: number } | null;
 const talentsOfCache = new WeakMap<object, TalentTuple[] | undefined>();
 
 /**
+ * A walk of one loadout, kept by the loadout's own array and the spec: a round
+ * cut at hundreds of places (`actionWindows/roundPrefix.ts`) has a new unit
+ * object at each, and the one `talents` array of its player. Nothing is kept
+ * before the talent tables are in. What is handed out is shared: read-only.
+ */
+function perLoadout<T extends object>(
+  read: (specId: number, talents: TalentTuple[]) => T | null,
+): (specId: number, talents: TalentTuple[]) => T | null {
+  const kept = new WeakMap<object, Map<number, { of: number; made: T }>>();
+  return (specId, talents) => {
+    // (an array a test fills after it was read is another loadout)
+    let of = talents.length;
+    for (const t of talents)
+      if (t) for (const n of [t.id1, t.id2, t.count]) of = (Math.imul(of, 31) + n) | 0;
+    const bySpec = kept.get(talents) ?? new Map<number, { of: number; made: T }>();
+    const known = bySpec.get(specId);
+    if (known?.of === of) return known.made;
+    const made = read(specId, talents);
+    if (made) kept.set(talents, bySpec.set(specId, { of, made }));
+    return made;
+  };
+}
+
+/** The entries whose definition traded spells on 12.1.5, traded back. */
+const traded = perLoadout((_spec, talents) =>
+  talents.map((t) => {
+    if (!t) return t;
+    for (const [a, b] of PRE_1215_ENTRY_SWAPS) {
+      if (t.id1 === a[0] && t.id2 === a[1])
+        return { ...t, id1: b[0], id2: b[1] };
+      if (t.id1 === b[0] && t.id2 === b[1])
+        return { ...t, id1: a[0], id2: a[1] };
+    }
+    return t;
+  }),
+);
+
+/**
  * The unit's COMBATANT_INFO talents as the talent map (12.1.5) reads them:
  * on a log from before 12.1.5 went live, the entries whose definition
  * traded spells are swapped (`PRE_1215_ENTRY_SWAPS`), and so on one within
@@ -104,16 +142,7 @@ export function talentsOf(unit: {
       unitLogInstant(unit),
     ) === 1
   )
-    out = talents.map((t) => {
-      if (!t) return t;
-      for (const [a, b] of PRE_1215_ENTRY_SWAPS) {
-        if (t.id1 === a[0] && t.id2 === a[1])
-          return { ...t, id1: b[0], id2: b[1] };
-        if (t.id1 === b[0] && t.id2 === b[1])
-          return { ...t, id1: a[0], id2: a[1] };
-      }
-      return t;
-    });
+    out = traded(0, talents) ?? undefined;
   talentsOfCache.set(unit, out);
   return out;
 }
@@ -193,13 +222,7 @@ export function heroBuildGroupOf(
   return hero?.name ?? "*";
 }
 
-/**
- * Returns a mapping of spell IDs the player actually has from their talent tree
- * to their entry type ('active' for buttons, 'passive' for modifications).
- * For choice nodes, only the chosen entry's spell is included.
- * Returns null if talent data is unavailable (no filtering should be applied).
- */
-export function getPlayerTalentedSpellInfo(
+function readTalentedSpellInfo(
   specId: number,
   talents: ({ id1: number; id2: number; count: number } | null)[],
 ): Map<string, { type: string; name: string }> | null {
@@ -254,6 +277,14 @@ export function getPlayerTalentedSpellInfo(
 }
 
 /**
+ * Returns a mapping of spell IDs the player actually has from their talent tree
+ * to their entry type ('active' for buttons, 'passive' for modifications).
+ * For choice nodes, only the chosen entry's spell is included.
+ * Returns null if talent data is unavailable (no filtering should be applied).
+ */
+export const getPlayerTalentedSpellInfo = perLoadout(readTalentedSpellInfo);
+
+/**
  * Is the player's selection on the choice / subtree node that grants
  * `spellId` actually readable? `getPlayerTalentedSpellInfo` treats a choice
  * node listed with `id2: 0` as "all entries active", and an `id2` matching no
@@ -290,18 +321,7 @@ export function choiceSelectionResolved(
   return true;
 }
 
-/**
- * Purchased rank (`count` in COMBATANT_INFO), per talented spell id — the same
- * node walk as `getPlayerTalentedSpellInfo`, keeping the rank instead of
- * discarding it. Needed by modifiers whose value is stated PER RANK: the DB2
- * SpellEffect row carries one rank's worth, so a maxRanks=2 node applies it
- * twice. Worked example (`BUFF_DURATION_TALENT_MODIFIERS`): Timeless Magic is
- * +15 % duration per rank on a maxRanks=2 node, and the corpus shows all three
- * tiers of Time Dilation cleanly separated — 8.0 s / 9.2 s / 10.4 s at 0 / 1 /
- * 2 ranks.
- * Returns null if talent data is unavailable (no judgement should be made).
- */
-export function getPlayerTalentRanks(
+function readTalentRanks(
   specId: number,
   talents: ({ id1: number; id2: number; count: number } | null)[],
 ): Map<string, number> | null {
@@ -343,6 +363,19 @@ export function getPlayerTalentRanks(
 
   return result;
 }
+
+/**
+ * Purchased rank (`count` in COMBATANT_INFO), per talented spell id — the same
+ * node walk as `getPlayerTalentedSpellInfo`, keeping the rank instead of
+ * discarding it. Needed by modifiers whose value is stated PER RANK: the DB2
+ * SpellEffect row carries one rank's worth, so a maxRanks=2 node applies it
+ * twice. Worked example (`BUFF_DURATION_TALENT_MODIFIERS`): Timeless Magic is
+ * +15 % duration per rank on a maxRanks=2 node, and the corpus shows all three
+ * tiers of Time Dilation cleanly separated — 8.0 s / 9.2 s / 10.4 s at 0 / 1 /
+ * 2 ranks.
+ * Returns null if talent data is unavailable (no judgement should be made).
+ */
+export const getPlayerTalentRanks = perLoadout(readTalentRanks);
 
 /**
  * Returns the set of spell IDs the player actually has from their talent tree.
@@ -542,16 +575,7 @@ export const getSpecTalentButtonGrants = memoizeWhenReady(
   },
 );
 
-/**
- * The buttons of `getSpecTalentButtonGrants` THIS loadout holds: the same
- * node walk as `getPlayerTalentedSpellInfo`, keeping the purchased entry's
- * button. Stricter than that walk on one point, because it adds a claim
- * about a button nobody pressed: a choice / subtree / tiered node counts
- * only when the loadout says WHICH entry was taken (a row whose entry id
- * selects none grants nothing here; `getPlayerTalentedSpellInfo` lists every
- * entry of such a node). Returns null if talent data is unavailable.
- */
-export function getPlayerTalentGrantedButtonIds(
+function readTalentGrantedButtonIds(
   specId: number,
   talents: ({ id1: number; id2: number; count: number } | null)[],
 ): Set<string> | null {
@@ -580,3 +604,14 @@ export function getPlayerTalentGrantedButtonIds(
   }
   return result;
 }
+
+/**
+ * The buttons of `getSpecTalentButtonGrants` THIS loadout holds: the same
+ * node walk as `getPlayerTalentedSpellInfo`, keeping the purchased entry's
+ * button. Stricter than that walk on one point, because it adds a claim
+ * about a button nobody pressed: a choice / subtree / tiered node counts
+ * only when the loadout says WHICH entry was taken (a row whose entry id
+ * selects none grants nothing here; `getPlayerTalentedSpellInfo` lists every
+ * entry of such a node). Returns null if talent data is unavailable.
+ */
+export const getPlayerTalentGrantedButtonIds = perLoadout(readTalentGrantedButtonIds);

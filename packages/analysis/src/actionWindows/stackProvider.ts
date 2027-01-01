@@ -139,7 +139,12 @@ interface Frame {
   controls: Map<string, ControlRead | undefined>;
   /** the players as the roster has them, no row of theirs */
   roster: Map<string, ICombatUnit>;
+  /** the buttons that are asked about at the same places, by each of them
+   * (`buttonKey`): one cut answers for all */
+  together: Map<string, readonly Button[]>;
 }
+type Button = readonly [unitId: string, spellId: string];
+const buttonKey = ([unitId, spellId]: Button) => `${unitId}|${spellId}`;
 const frames = new WeakMap<StackRound, Frame>();
 const KEPT_PREFIXES = 16;
 
@@ -165,6 +170,7 @@ function frameOf(round: StackRound): Frame {
       answers: new Map(),
       controls: new Map(),
       roster: new Map(),
+      together: new Map(),
     };
     frames.set(round, frame);
   }
@@ -431,28 +437,75 @@ export function stackCooldownAt(
   target: string | undefined,
   cut: StackCut = "before",
 ): StackAnswer | undefined {
-  const { foeOpening } = ACTION_STACK_FLAGS;
   return askOf(
     round,
     atMs,
     cut,
-    `cooldown|${unitId}|${asked}|${target}|${foeOpening}`,
-    (at) => {
+    cooldownQuestion(unitId, asked, target),
+    (at, here) => {
       const read = at();
-      const state = unitState(read, unitId);
-      if (!state) return undefined;
-      const own = cooldownOf(read, state, asked, target ?? unitId);
-      // The button's own state. A lockout on the presser (Forbearance) stops
-      // only the press at itself: a button that also goes to an ally is read
-      // at one it is free for.
-      if (target !== undefined || own.code !== "forbearance-active") return own;
-      for (const ally of alliesOf(read, state, asked)) {
-        const there = cooldownOf(read, state, asked, ally.id);
-        if (there.code !== "forbearance-active") return there;
-      }
-      return own;
+      const said = buttonAt(read, unitId, asked, target);
+      if (target === undefined) answerTogether(round, read, here, [unitId, asked]);
+      return said;
     },
   );
+}
+
+const cooldownQuestion = (unitId: string, asked: string, target?: string) =>
+  `cooldown|${unitId}|${asked}|${target}|${ACTION_STACK_FLAGS.foeOpening}`;
+
+/** Undefined for a player the cut has not listed. */
+function buttonAt(
+  read: PrefixRead,
+  unitId: string,
+  asked: string,
+  target: string | undefined,
+): StackAnswer | undefined {
+  const state = unitState(read, unitId);
+  if (!state) return undefined;
+  const own = cooldownOf(read, state, asked, target ?? unitId);
+  // The button's own state. A lockout on the presser (Forbearance) stops
+  // only the press at itself: a button that also goes to an ally is read
+  // at one it is free for.
+  if (target !== undefined || own.code !== "forbearance-active") return own;
+  for (const ally of alliesOf(read, state, asked)) {
+    const there = cooldownOf(read, state, asked, ally.id);
+    if (there.code !== "forbearance-active") return there;
+  }
+  return own;
+}
+
+/** The same place answers for the buttons that will be asked about there next,
+ * while its cut is at hand. Only what would be said anyway is kept: a button
+ * that throws, or has no answer, is left to its own question. */
+function answerTogether(
+  round: StackRound,
+  read: PrefixRead,
+  here: string,
+  first: Button,
+): void {
+  const { together, answers } = frameOf(round);
+  // (off the whole seconds a place is one button's own: its press, a row that
+  // may have turned it)
+  const sinceMs = read.ms - ROWS_READ_MS - round.combat.startTime;
+  if (sinceMs % 1000 !== 0) return;
+  for (const button of together.get(buttonKey(first)) ?? []) {
+    const key = `${here}|${cooldownQuestion(...button)}`;
+    if (button === first || answers.has(key)) continue;
+    try {
+      const said = buttonAt(read, ...button, undefined);
+      if (said) answers.set(key, said);
+    } catch {
+      continue;
+    }
+  }
+}
+
+/** These buttons are about to be asked about at the same places. What is
+ * answered does not turn on it, only how often the round is cut. */
+function askedTogether(round: StackRound, buttons: readonly Button[]): void {
+  const { together } = frameOf(round);
+  for (const button of buttons) together.set(buttonKey(button), buttons);
 }
 
 /** Whom else a button a lockout can stop goes to. */
@@ -1092,4 +1145,5 @@ registerStackProvider({
   controlEnds: (unit) => guardedRead(() => controlApplications(unit)),
   cooldownPlaces: (...ask) => guardedRead(() => stackCooldownPlaces(...ask)),
   everPlaces: (...ask) => guardedRead(() => stackEverPlaces(...ask)),
+  together: (...ask) => void guardedRead(() => askedTogether(...ask)),
 });

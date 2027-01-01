@@ -442,6 +442,8 @@ interface RoundIndex {
   failed: RowList<RawStreams["castFailed"][number]>;
   mana: RowList<RawStreams["manaSamples"][number]>;
   fallbacks: readonly string[];
+  /** what the players' names say of the region, by the names there are */
+  regions: Map<string, string | undefined>;
 }
 const indexes = new WeakMap<StackRound, RoundIndex>();
 
@@ -617,6 +619,7 @@ function indexOf(round: StackRound): RoundIndex {
     failed: rowList(streams?.castFailed ?? [], atS, (f) => f.lineIndex),
     mana: rowList(streams?.manaSamples ?? [], atS, (m) => m.lineIndex),
     fallbacks,
+    regions: new Map(),
   };
   indexes.set(round, index);
   return index;
@@ -837,13 +840,14 @@ class RoundAt {
   }
 
   region(): string | undefined {
-    return this.index.roster.size === 0
-      ? this.whole.logRegion
-      : regionOfNames(
-          [...this.index.units.keys()]
-            .filter((id) => isPlayer(id) && this.isThere(id))
-            .map((id) => [id, this.nameOf(id)] as const),
-        );
+    const { roster, units, regions } = this.index;
+    if (roster.size === 0) return this.whole.logRegion;
+    const names: Array<readonly [id: string, name: string]> = [];
+    for (const id of units.keys())
+      if (isPlayer(id) && this.isThere(id)) names.push([id, this.nameOf(id)]);
+    const key = names.join();
+    if (!regions.has(key)) regions.set(key, regionOfNames(names));
+    return regions.get(key);
   }
 
   /** Whose list the rows of `src` are in, beside its own. */

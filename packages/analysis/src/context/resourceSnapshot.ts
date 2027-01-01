@@ -70,7 +70,7 @@ import { fmtTime, toRenderSecond } from "../utils/renderGrid";
 import { affordableAt, type ManaFallback } from "../utils/resourceAt";
 import type { RosterSides } from "../utils/rosterSide";
 import { playableEndMs } from "../utils/roundEnd";
-import { type Readiness, STANDING, untold } from "../utils/stackReadiness";
+import { type Readiness, readTogether, STANDING, untold } from "../utils/stackReadiness";
 import { getPvpToolkit } from "../utils/talentBehaviors";
 import { unitLogInstant } from "../utils/talents";
 import { DEATH_CASCADE_MS, isDeadAt } from "../utils/unitDeath";
@@ -855,6 +855,8 @@ function everyResCd(
   /** whose cooldown it is (the owner only when `deaths` names it) */
   holder: ICombatUnit | undefined;
 }> {
+  // (a row asks every one of them at its second)
+  readTogether([...ownerCDs, ...teammateCDs.flatMap((t) => t.cds)]);
   // "dead before the row's second": `isDeadAt` 1 ms before it, so a death at
   // exactly 67.000 keeps the 1:07 row like one at 67.030 (codex review — the
   // shared predicate's own `<=` is unchanged)

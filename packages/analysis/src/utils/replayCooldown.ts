@@ -10,6 +10,7 @@ import {
 import { CASTLESS_PRESSES } from "../data/auraActivation";
 import { classMetadata } from "../data/classSpells";
 import { FORM_COOLDOWN_BUFF_BY_CAST_ID } from "../data/druidForms";
+import { analysisDataEpoch } from "../data/ensure";
 import {
   racialTrinketLockoutMs,
   SHARED_CD_RACIAL_SPELL_IDS,
@@ -46,6 +47,7 @@ import {
   GUARDIAN_SPIRIT_SAVE_WINDOW_S,
   GUARDIAN_SPIRIT_SPELL_ID,
   guardianSpiritCastCooldownSeconds,
+  type IMajorCooldownInfo,
   isHealerSpec,
   isPassiveProcCast,
   isPressOfCooldown,
@@ -267,6 +269,36 @@ function metadataAtOpen(unit: ICombatUnit): ICombatUnit {
   return open;
 }
 
+const openMenus = new WeakMap<object, Map<string, readonly IMajorCooldownInfo[]>>();
+/** The buttons of a player with no row yet, for the stack, which asks at every
+ * place of a round: which they are, and what they are called, is in the
+ * player's COMBATANT_INFO and the round's head. The round's length so far
+ * (`endTime`) is in neither and is left out: it only ends the stretches a
+ * button was in hand, which nobody here reads off this list. */
+function menuAtOpen(
+  combat: AtomicArenaCombat,
+  unit: ICombatUnit,
+  read: (unit: ICombatUnit) => IMajorCooldownInfo[],
+): readonly IMajorCooldownInfo[] {
+  if (!unit.info) return read(unit);
+  const scalars = (o: object, without: readonly string[]) =>
+    Object.entries(o).filter(
+      ([k, v]) => (v === null || typeof v !== "object") && !without.includes(k),
+    );
+  const key = JSON.stringify([
+    scalars(unit, []),
+    scalars(combat, ["endTime", "durationInSeconds"]),
+    combat.startInfo,
+    unit.info.pvpTalents,
+    analysisDataEpoch(),
+  ]);
+  const byKey = openMenus.get(unit.info) ?? new Map<string, IMajorCooldownInfo[]>();
+  openMenus.set(unit.info, byKey);
+  let menu = byKey.get(key);
+  if (!menu) byKey.set(key, (menu = read(unit)));
+  return menu;
+}
+
 /** What a reading takes beyond the presses' own rows. Every reader of the
  * product reads without it, as it did before the action stack: only the stack
  * asks (stackOffSurface.test.ts holds the rest to that). */
@@ -313,7 +345,7 @@ export function makeReplayCooldown(
       { ...combat, units: { [unit.id]: holder } },
       { withBaselineOnly: true },
     );
-  const open = menu(inPrefix);
+  const open = evidenceOf.landings ? menuAtOpen(combat, inPrefix, menu) : menu(inPrefix);
   // UNIT_DIED with the unconscious flag can establish Feign Death without
   // a success row. Preserve its review entry, but date any new membership
   // from the first in-round witness. Membership alone does not price a CD.

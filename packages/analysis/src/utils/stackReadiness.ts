@@ -22,9 +22,10 @@
  */
 import type { AtomicArenaCombat, ICombatUnit } from "@gladlog/parser-compat";
 
-import { registerMemoInput } from "./combatMemo";
+import { registerBesideInput, registerMemoInput } from "./combatMemo";
 import type { ControlApplication } from "./controlLifecycle";
 import type { RawStreams } from "./rawStreams";
+import { roundDigest } from "./roundDigest";
 
 export type StackState = "ready" | "down" | "unknown";
 
@@ -79,10 +80,10 @@ export function stackOn(): boolean {
   return inside === 0 && anySwitch();
 }
 
-// A kept reading was made with the switches one way, on one binding.
-registerMemoInput("ACTION_STACK_FLAGS", () =>
-  stackOn() ? `${stackSetting()}|${bindings}` : "",
-);
+// A kept reading was made with the switches one way, and the round and every
+// unit it was handed on one binding.
+registerMemoInput("ACTION_STACK_FLAGS", () => stackSetting());
+registerBesideInput((o) => (stackOn() ? (roundOf.get(o)?.no ?? 0) : 0));
 /** How the stack is set, for a cache that outlives a switch: its switches and
  * which provider answers. Empty with the stack off. */
 export const stackSetting = (): string =>
@@ -316,6 +317,10 @@ export interface StackRound {
   streams: RawStreams | undefined;
   /** what the evidence was when it was bound */
   shape?: string;
+  /** its own number, for what is kept of a reading elsewhere */
+  no: number;
+  /** how many rows it had then */
+  rows: number;
 }
 // Held beside the round and its units, never on them: a frozen object binds
 // like any other, and nothing is left half bound.
@@ -366,9 +371,36 @@ const shapeOf = (streams: RawStreams | undefined): string => {
     return "unreadable";
   }
 };
-/** Moves with every change of binding: what `combatMemo` kept of a round was
- * read under the evidence before it. */
-let bindings = 0;
+let rounds = 0;
+
+/** The rounds bound, by all that is in them: a second copy of one — another
+ * page's, another read of the same file — is the same round, and what the
+ * stack worked out for the first is said of it. Held weakly: a round nobody
+ * shows any more goes, with its answers. */
+const roundsByContent = new Map<string, WeakRef<StackRound>>();
+/** Test seam: the next copy of a round is asked afresh. */
+export const forgetRoundsForTest = (): void => roundsByContent.clear();
+
+/** The same text for two copies of one round on the same evidence, whoever
+ * recorded it included (the recorder's own rows are read otherwise). None
+ * where that is not to be seen from the objects: without evidence, or with the
+ * round's own lines, which are read beside it. */
+function contentOf(
+  combat: AtomicArenaCombat,
+  streams: RawStreams | undefined,
+): string | undefined {
+  if (!streams?.roundLines || combat.rawLines?.length) return undefined;
+  const own = roundDigest(combat);
+  const evidence = own && roundDigest(streams);
+  return evidence && `${own}|${evidence}`;
+}
+
+/** A round written to since it was bound (only a test does) is not the one its
+ * text says. */
+const rowsIn = (combat: AtomicArenaCombat): number =>
+  unitsOf(combat)
+    .flatMap((u) => Object.values(u) as unknown[])
+    .reduce<number>((n, v) => n + (Array.isArray(v) ? v.length + 1 : 0), 0);
 
 function bindingFor(
   combat: AtomicArenaCombat,
@@ -380,7 +412,17 @@ function bindingFor(
   const shape = shapeOf(streams);
   const known = held.get(key);
   if (known?.shape === shape) return known;
-  const round = { combat, streams, shape };
+  const content = contentOf(combat, streams);
+  const same = content ? roundsByContent.get(content)?.deref() : undefined;
+  let round = same?.rows === rowsIn(combat) && rowsIn(same.combat) === same.rows ? same : undefined;
+  if (!round) {
+    round = { combat, streams, shape, no: ++rounds, rows: rowsIn(combat) };
+    if (content) {
+      for (const [other, ref] of roundsByContent)
+        if (!ref.deref()) roundsByContent.delete(other);
+      roundsByContent.set(content, new WeakRef(round));
+    }
+  }
   held.set(key, round);
   return round;
 }
@@ -409,7 +451,6 @@ export function attachStackRound(
     const bound = [combat, ...unitsOf(round.combat)];
     if (bound.every((o) => roundOf.get(o) === round)) return;
     for (const o of bound) roundOf.set(o, round);
-    bindings++;
   });
 }
 
@@ -584,7 +625,6 @@ export function stackRoundOf(combat: AtomicArenaCombat): StackRound {
   roundOf.set(combat, round);
   for (const unit of unitsOf(combat))
     if (!roundOf.has(unit)) roundOf.set(unit, round);
-  bindings++;
   return round;
 }
 
@@ -619,6 +659,23 @@ export function heldEntry<E extends { spellId: string }>(
 
 export function holderOf(entry: object): Holder | undefined {
   return (entry as { [HOLDER]?: Holder })[HOLDER];
+}
+
+/** These entries are about to be read at the same instants
+ * (`StackProvider.together`). */
+export function readTogether(entries: ReadonlyArray<object | undefined>): void {
+  if (!stackReads("cooldown")) return;
+  const byRound = new Map<StackRound, Array<readonly [string, string]>>();
+  for (const entry of entries) {
+    const holder = entry && holderOf(entry);
+    const round = holder && roundOf.get(holder.combat);
+    if (!round) continue;
+    const list = byRound.get(round) ?? [];
+    byRound.set(round, list);
+    list.push([holder.unitId, holder.spellId]);
+  }
+  for (const [round, buttons] of byRound)
+    stackProvider().together?.(round, buttons);
 }
 
 /** One application of a control: when it opened and whose it is. */
@@ -924,6 +981,12 @@ export interface StackProvider {
   /** …and the ones that turn it without a press or a return date (a lockout on
    * anybody, a player listed); the first is where the unit's time begins */
   everPlaces(round: StackRound, unitId: string): readonly number[] | undefined;
+  /** the buttons about to be asked about at the same places: for the work it
+   * saves, no answer turns on it */
+  together?(
+    round: StackRound,
+    buttons: ReadonlyArray<readonly [unitId: string, spellId: string]>,
+  ): void;
   cooldown(
     round: StackRound,
     unitId: string,

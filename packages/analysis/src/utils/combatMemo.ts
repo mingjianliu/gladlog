@@ -54,9 +54,17 @@ export function unitTokens(units: readonly object[]): string {
 
 const mix = (h: number, n: number): number => (Math.imul(h, 31) + n) | 0;
 
+/** What is held beside a round or one of its units and the readings see
+ * (stackReadiness.ts: the evidence they are bound to), as a number: part of
+ * every fingerprint the object is in. */
+let beside: (o: object) => number = () => 0;
+export function registerBesideInput(read: (o: object) => number): void {
+  beside = read;
+}
+
 function mixUnit(h: number, u: unknown): number {
   if (u === null || typeof u !== "object") return mix(h, -1);
-  h = mix(h, tokenOf(u));
+  h = mix(mix(h, tokenOf(u)), beside(u));
   for (const v of Object.values(u as Record<string, unknown>))
     if (Array.isArray(v)) h = mix(h, v.length);
   return h;
@@ -74,6 +82,7 @@ export function roundFingerprint(
   ...unitLists: ReadonlyArray<readonly unknown[]>
 ): number {
   let h = mix(mix(17, combat.startTime | 0), combat.endTime | 0);
+  h = mix(h, beside(combat));
   h = mix(h, Math.round((combat.endTime - combat.startTime) * 1000) | 0);
   const own = combat.units
     ? Array.isArray(combat.units)

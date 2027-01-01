@@ -68,7 +68,7 @@ import {
 } from "./kwAuraReadPresses";
 import { fmtTime, renderedWindowSeconds, toRenderSecond } from "./renderGrid";
 import { roundEndMs } from "./roundEnd";
-import { dropsUnknown, stackOn } from "./stackReadiness";
+import { dropsUnknown, readTogether, stackOn } from "./stackReadiness";
 // GH #31 ② (2026-09-02): the hand list is replaced by the shared official-face
 // predicate; the curated remainder lives as its registered fallback floor.
 import { summonOwnerById } from "./summonOwner";
@@ -993,6 +993,25 @@ export function computeOffensiveWindowsUncached(
         );
     }
   }
+
+  // (the stretches below ask the same seconds of every one of these)
+  if (stackOn())
+    readTogether(
+      enemies.flatMap((enemy) =>
+        [
+          ...new Set([
+            ...enemy.spellCastEvents.flatMap((c) =>
+              c.spellId && countsAsKillWindowDefensiveInHand(c.spellId)
+                ? [c.spellId]
+                : [],
+            ),
+            ...unusedKitRows(enemy, combat)
+              .map((r) => r.spellId)
+              .filter(unpressedKitDefensiveInHand),
+          ]),
+        ].map((id) => unitCooldownEntry(enemy, combat, id)),
+      ),
+    );
 
   for (const enemy of enemies) {
     // ── 1. Build event list for this enemy's major defensives ─────────────────
