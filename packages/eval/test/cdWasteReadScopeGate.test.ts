@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { checkCdWasteReadScope } from "../src/quality/promptQualityCheck";
 
 const row = (extra: string) =>
-  `  - id=cd-waste:P4:342245 type=cd-waste t=0.0s units=P4 facts={spell=Alter Time, unit=P4${extra}}`;
+  `  - id=cd-waste:P4:342245 type=cd-waste t=whole-round units=P4 facts={spell=Alter Time, unit=P4${extra}}`;
 const END_CUT =
   "1:18 [MATCH END] damp: 10% (the log runs on to 3:00; nothing after this death is read)";
 const END = "3:00 [MATCH END] damp: 40%";

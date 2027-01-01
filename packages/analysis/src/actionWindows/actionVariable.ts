@@ -65,6 +65,8 @@ import { openingSide, verifiedOpeningTalents } from "./actionOpening";
 import { swiftmendWait } from "./actionSwiftmendCharges";
 import { devastationTimeStopWait } from "./actionTimeStopCooldown";
 import { prefixUnit } from "./actionUnitPrefix";
+import { armamentOpportunities, isArmamentButton } from "./armamentOpportunities";
+import { possibleRapidFireReset } from "./rapidFireReset";
 
 export const allyButtons = ["2050", "33206", "357170"];
 
@@ -1060,6 +1062,7 @@ export function buildVariableProbe(
       if (!closed) return;
       refs.push(...closed);
     }
+    if (possibleRapidFireReset(actor, id, past, ms)) return;
     const bound = variableLowerBound(entry, price.floor, queryS, assumeFullAt, !!pair);
     // A clean suffix containing every recorded spend also starts
     // with the most optimistic possible stock for a negative check.
@@ -1074,10 +1077,14 @@ export function buildVariableProbe(
       (entry.charges ?? 1) === capacity &&
       exact.remainingS > 0
     ) {
-      if (cleanSince === combat.startTime && id === "471195") {
+      if (cleanSince === combat.startTime && isArmamentButton(id)) {
         const wait = armamentWait(actor, entry, combat.startTime, ms,
           exact.remainingS, price.floor, FLOOR_ALLOWANCE_FRACTION, { combat, compressedAt });
         if (wait) return { ...wait, refs: [...refs, ...wait.refs] };
+        if (compressedAt && !compressedAt(past.timestamp, ms)) {
+          const bound = armamentOpportunities(combat, actor, entry, ms, exact.remainingS, FLOOR_ALLOWANCE_FRACTION);
+          if (bound) return { ...bound, refs: [...refs, ...bound.refs] };
+        }
       }
       if (cleanSince === combat.startTime && id === "363916") {
         const scales = scalesStock(combat, actor, entry, ms, exact.remainingS, price.floor);

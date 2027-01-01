@@ -12,6 +12,7 @@ import { resolveRecordingDir } from "../shared/managedObsPrefs";
 import type { WorkerConfig } from "../shared/protocol";
 import { realClientFactory, stopAllAiActivity } from "./ai";
 import { createAnalysisService } from "./analysis";
+import { createBatchOwnership } from "./batchOwnership";
 import type { CaptureBackend } from "./captureBackend";
 import { createCoachChatService } from "./coachChat";
 import { createCompareService } from "./compare";
@@ -671,7 +672,14 @@ else {
           ),
     ];
 
+    const ownership = createBatchOwnership({
+      lobbies: () => store.roundLobbyMap(),
+      roundsOf: (id) => store.roundsOf(id),
+      listed: (id) => store.isListed(id),
+      changed: () => page()?.webContents.send("gladlog:batch:changed"),
+    });
     const compare = createCompareService({
+      ownership,
       getSettings: effectiveSettings,
       matchesDir: join(userData(), "matches"),
       loadCorpus: loadBundledCorpus(
@@ -689,6 +697,7 @@ else {
     const learning = createLearningService({
       getSettings: effectiveSettings,
       matchesDir: join(userData(), "matches"),
+      ownership,
       learningDir: join(userData(), "learning"),
       roundLobbies: () => store.roundLobbyMap(),
       clientFactory: realClientFactory,
@@ -700,6 +709,7 @@ else {
       else page()?.webContents.send("gladlog:learning:rounds-ready");
     };
     const analysis = createAnalysisService({
+      ownership,
       getSettings: effectiveSettings,
       matchesDir: join(userData(), "matches"),
       clientFactory: realClientFactory,
@@ -791,6 +801,7 @@ else {
       listAudioDevices: () =>
         managedAssemblyState.backend?.listAudioDevices() ??
         Promise.resolve({ output: [], input: [] }),
+      ownership,
       compare,
       analysis,
       learning,

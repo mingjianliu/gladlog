@@ -112,6 +112,7 @@ import {
   cdNeverSpent,
   cdReadiness,
   computePressureWindows,
+  cooldownViewBefore,
   DEFENSIVE_TAGS,
   extractMajorCooldowns,
   type IMajorCooldownInfo,
@@ -151,12 +152,14 @@ import {
 import {
   annotateMissedPurgesWithKillWindows,
   canRemoveAtWindow,
+  expectedRemovalSpellIdsFor,
   type IMissedCleanseWindow,
   type IMissedPurgeWindow,
   occupancyWithin,
   reconstructDispelSummary,
   removalIdsInHandForWindow,
   removalSpellIdsFor,
+  RESERVED_REMOVAL_IDS,
   REVERSE_MAGIC_SPELL_ID,
 } from "../utils/dispelAnalysis";
 import { drResetMsAt } from "../utils/drAnalysis";
@@ -594,7 +597,7 @@ export function cdWasteEvents(
     out.push({
       ...(notPressed ? { provenNotPressed: true as const } : {}),
       id: `cd-waste:${healer.id}:${cd.spellId}`,
-      type: "cd-waste",
+      type: MENU_TYPES.waste,
       t: 0, // whole-round observation, not time-specific
       unitNames: [healer.name],
       spell: cd.spellName,
@@ -1683,13 +1686,13 @@ export function missedCleanseEvents(
         : [];
       const attempted =
         ownerCanDispel && occupancy?.rawStreams
-          ? cleanseAttemptedFact(
+          ? cleanseAttemptedFacts(
               owner,
               w,
               occupancy.matchStartMs,
               occupancy.rawStreams,
             )
-          : undefined;
+          : {};
       const used =
         ownerCanDispel && occupancy
           ? cleanseUsedFact(owner, w, occupancy.matchStartMs)
@@ -1787,7 +1790,7 @@ export function missedCleanseEvents(
               }
             : {}),
           // F-C14: the owner pressed the cleanse and was rejected
-          ...(attempted ? { attempted } : {}),
+          ...attempted,
           // …and where it did go out inside the window (fix 9)
           ...(used ? { ownerDispelUsed: used } : {}),
           // #34(b2): what the owner's hands were doing during the window.
@@ -1841,8 +1844,12 @@ export function missedCleanseEvents(
  * (`filterIntentGuardEvidence` / `formatAttemptedFact`): a press just before
  * a same-spell success, or a not-ready inside the owner's own GCD, is not
  * blocked intent.
+ *
+ * `attempted` is unnamed and reads as the card's own button, so it holds only
+ * the expected removals; a refused reserved one (Mass Dispel, ruling 34) is a
+ * fact of its own, under its own name.
  */
-function cleanseAttemptedFact(
+function cleanseAttemptedFacts(
   owner: any,
   w: Pick<
     IMissedCleanseWindow,
@@ -1854,15 +1861,14 @@ function cleanseAttemptedFact(
   >,
   matchStartMs: number,
   rawStreams: RawStreams,
-): string | undefined {
+): { attempted?: string; reservedDispelAttempted?: string } {
   // presses only — no Stasis replays (`ownerPressEvents`)
   const successes = (ownerPressEvents(owner) as any[]).filter(
     (c) => c.logLine?.event === LogEvent.SPELL_CAST_SUCCESS,
   );
   const sec = (c: any) => (c.logLine.timestamp - matchStartMs) / 1000;
   const ownCastSuccessSeconds = successes.map(sec);
-  const ids = removalSpellIdsFor(owner, w.dispelType, w.targetCharmed);
-  const hits = ids.flatMap((id) =>
+  const refused = (id: string) =>
     filterIntentGuardEvidence(
       castFailedInWindow(
         rawStreams,
@@ -1892,9 +1898,24 @@ function cleanseAttemptedFact(
           );
         },
       },
+    );
+  const attempted = formatAttemptedFact(
+    expectedRemovalSpellIdsFor(owner, w.dispelType, w.targetCharmed).flatMap(
+      refused,
     ),
   );
-  return formatAttemptedFact(hits);
+  const reserved = removalSpellIdsFor(owner, w.dispelType, w.targetCharmed)
+    .filter((id) => RESERVED_REMOVAL_IDS.has(id))
+    .flatMap((id) => {
+      const fact = formatAttemptedFact(refused(id));
+      return fact ? [`${getEnglishSpellName(id)} ${fact}`] : [];
+    });
+  return {
+    ...(attempted ? { attempted } : {}),
+    ...(reserved.length
+      ? { reservedDispelAttempted: reserved.join("、") }
+      : {}),
+  };
 }
 
 /** `dispellerPressed`: a teammate dispeller's successful casts inside the
@@ -5201,6 +5222,8 @@ function teamPlayEvents(
     }
   }
 
+  // PAUSED 2027-01-01 (user ruling 37): the registry row is `retired`, so the
+  // flag below is false until a value model prices a Mass Dispel.
   // md-cyclone-window (GH #25 MD 特例, user-ruled four-gate criterion
   // 2026-08-21): priest owner only. Every input is a shared predicate —
   // cyclone landings via buildAuraIntervals, chain gap via drResetMsAt (the

@@ -58,6 +58,7 @@ import type { TimelineCtx } from "./ctx";
  * (`promptQualityCheck.checkCastStoppedLines`) look for. Not one of
  * `PRESS_HP_LINE_TAGS`: the line prints no HP. */
 export const CAST_STOPPED_TAG = "[CAST STOPPED]";
+export const CAST_STOPPED_AFTER = "cast bar stopped after ";
 
 /** What stands for a refusal reason the product does not word
  * (`refusalWhy` → `REJECT_WHY_UNWORDED`), in brackets. */
@@ -133,7 +134,7 @@ export function castStoppedText(
     // unreachable by construction (a stop before the round's end with
     // nothing near it IS a cancel); no wording is guessed for it
     if (near === null) return null;
-    return `cast bar stopped after ${elapsed(o.t, end.atS)}${CAST_STOPPED_NEAR_TEXT[near]}`;
+    return `${CAST_STOPPED_AFTER}${elapsed(o.t, end.atS)}${CAST_STOPPED_NEAR_TEXT[near]}`;
   }
   if (statedByRejected.has(end.row)) return null;
   // the report's words for every reason it has words for (`refusalWhy`,

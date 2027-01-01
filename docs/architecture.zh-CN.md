@@ -137,6 +137,7 @@ worker 内部(`src/worker/`):
 | `analysis.ts`                     | AI 复盘:`run`、`deepen`、`analyzeWindow`、`cancel`、`getState`、`getCached`、`getFlags`/`setFlag`、`aggregate`、`notebook`、`listAnalyzed` | 每场的 `analysis-v2.<lang>.json`、`windowAnalysis.<lang>.json`、标记 |
 | `learning.ts`                     | 跨场教练闭环:台账 → 确定性模式扫描 → AI 提炼 → 规则                                                                                        | `<userData>/learning/rules.json`(台账见下行)                         |
 | `learningLedger.ts`               | 只追加 NDJSON,一行一次分析 run;读取按场取最新一行(last-run-wins);冗余超 1.2 倍才重写归并                                                   | `<userData>/learning/ledger.ndjson`                                  |
+| `batchOwnership.ts` | 没人点的付费调用谁能起:跑着的批量拥有它的对局;取消之后那些对局不再自动起 | – |
 | `compare.ts`                      | 与参照语料对比;`N_FLOOR = 30`;流式吐 delta                                                                                                 | 每场一个 `compare.json`                                              |
 | `recorder.ts`                     | 按 `segmentOpen`/`segmentClose` 外控 OBS;40 分钟安全阀;起停走单条 promise 链串行化                                                         | 自己不落盘(委托 `recordingsStore`)                                   |
 | `recordingsStore.ts`              | 录像索引及其与对局的关联(`TOLERANCE_MS = 60_000` 重叠判据);按 `recordingKeepCount` 清理                                                    | `<userData>/recordings/` NDJSON 索引 + 视频文件                      |
@@ -191,8 +192,8 @@ worker 内部(`src/worker/`):
 App.tsx                    四个顶层视图:对局 / 战绩 / 设置 / 开发者
 bridge.ts                  window.__gladlogFixture ?? window.gladlog(一行;整个测试缝就在这)
 fixtureBridge.ts           基于一份签入对局的假 GladlogApi,供纯浏览器开发用
-batch/batchAnalysis.ts     串行批量分析驱动器(队列、取消、已缓存则跳过)
-batch/autoAnalyze.ts       新对局自动分析;只对 live===true 的 payload 触发
+batch/batchAnalysis.ts     批量分析驱动器,三个单元并行(队列、取消、已缓存则跳过);每个单元依次做分析、深挖、对比
+batch/autoAnalyze.ts       新对局经批量驱动器自动分析;只对 live===true 的 payload 触发
 components/                列表行、筛选、设置、战绩仪表盘、开发者面板、批量条
 report/derive/             纯函数,doc → 视图模型
 report/components/         战报的 React 组件

@@ -1,7 +1,8 @@
 /**
  * Pipeline T631 (user ruling R185, 2026-12-08): a pet's dispel (the Imp's
- * Singe Magic) and Mass Dispel count as feasible cleanses, behind the usual
- * cooldown, range and control doors.
+ * Singe Magic) counts as a feasible cleanse, behind the usual cooldown, range
+ * and control doors. Mass Dispel did too until ruling 34 (2027-01-01): it is
+ * still priced and its removals still read, but no window expects it.
  */
 import {
   CombatUnitReaction,
@@ -22,6 +23,7 @@ import {
   dispelTypesRemovedBy,
   reconstructDispelSummary,
   removalIdsInHandOver,
+  removalSpellIdsFor,
 } from "../src/utils/dispelAnalysis";
 import {
   warlockCleansePetSpans,
@@ -134,6 +136,7 @@ describe("T631 按键计冷却的驱散", () => {
     expect(
       CURATED_ID_TABLES.some((t) => t.name === "CAST_PRICED_REMOVAL_PRESS_IDS"),
     ).toBe(true);
+    expect(CURATED_ID_TABLES.some((t) => t.name === "RESERVED_REMOVAL_IDS")).toBe(true);
   });
 });
 
@@ -196,7 +199,7 @@ describe("T631 审查第一轮", () => {
     toMs: START + toS * 1000,
   });
 
-  it("#1 这个人手里的驱散:群体驱散按过 33.7 秒时不在手里,冷却转好后在", () => {
+  it("#1 这个人手里的驱散:群体驱散按过 33.7 秒时不在手里,转好后也不算(裁决 34)", () => {
     const priest = makeUnit("p", { spec: CombatUnitSpec.Priest_Shadow });
     Object.assign(priest, {
       spellCastEvents: [cast("p", "32375", START + 90_758)] as never,
@@ -206,7 +209,7 @@ describe("T631 审查第一轮", () => {
     ).toEqual([]);
     expect(
       removalIdsInHandOver(priest, "Magic", false, win(211, 217), [priest]),
-    ).toEqual(["32375"]);
+    ).toEqual([]);
     expect(
       (castPricedRemovalBackAtMs(priest, "32375", START + 124_506, []) -
         START) /
@@ -230,9 +233,14 @@ describe("T631 审查第一轮", () => {
     ).toEqual(["89808"]);
   });
 
-  it("#4 群体驱散够得着的距离是射程加半径", () => {
-    const priest = makeUnit("p", { spec: CombatUnitSpec.Priest_Shadow });
-    expect(cleanseReachYardsAt(priest, "Magic", START, [])).toBe(45);
+  it("#4 群体驱散的射程加半径不借给驱散窗口(裁决 34)", () => {
+    const priest = makeUnit("p", {
+      spec: CombatUnitSpec.Priest_Discipline,
+      info: {},
+      spellCastEvents: [cast("p", "32375", START - 200_000)] as never,
+    });
+    expect(removalSpellIdsFor(priest, "Magic")).toContain("32375");
+    expect(cleanseReachYardsAt(priest, "Magic", START, [])).toBe(40);
     const paladin = makeUnit("h", { spec: CombatUnitSpec.Paladin_Holy });
     expect(cleanseReachYardsAt(paladin, "Magic", START, [])).toBe(40);
   });

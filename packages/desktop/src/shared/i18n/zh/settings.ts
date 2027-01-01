@@ -105,7 +105,7 @@ export const zhSettings = {
     "未检测到 {tool},请安装后重开设置页,或填写完整路径",
   "settings.autoAnalyze.label": "自动分析新对局",
   "settings.autoAnalyze.note":
-    "实时监听到新对局入库后,自动用当前默认模型分析(历史导入不触发)。",
+    "实时监听到新对局入库后,自动用当前默认模型分析(历史导入不触发)。通常每场 3 次 AI 调用(分析、深挖、对比),shuffle 每盘 3 次。",
   "settings.autoAnalyze.offSaved": "已停用自动分析",
   "settings.autoAnalyze.onSaved": "已启用自动分析",
   "settings.selfReview.label": "AI 自查",

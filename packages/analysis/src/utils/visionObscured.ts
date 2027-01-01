@@ -41,6 +41,7 @@ import {
   VISION_OBSCURING_AURAS,
 } from "../data/visionObscuringAuraGenerated";
 import { buildAuraIntervals } from "./auraIntervals";
+import { epochWeakMap } from "./epochCache";
 import type { CastFailedEvent, RawStreams } from "./rawStreams";
 import { withStealthActionEnds } from "./stealthActionEnd";
 
@@ -93,7 +94,7 @@ interface CombatLike {
   units?: Readonly<Record<string, ICombatUnit>>;
 }
 
-const windowsCache = new WeakMap<object, Map<number, IObscuringWindow[]>>();
+const windowsCache = epochWeakMap<object, Map<number, IObscuringWindow[]>>();
 
 /** Every window in the round where something obscured a target (seconds since
  * `combat.startTime`, the rawStreams clock), auras on a unit first. */
@@ -211,7 +212,7 @@ export function isVisionObscuredReason(reason: string): boolean {
 }
 
 const tagged = new WeakSet<object>();
-const taggedCache = new WeakMap<object, WeakMap<object, RawStreams>>();
+const taggedCache = epochWeakMap<object, WeakMap<object, RawStreams>>();
 
 /**
  * The round's raw streams with every vision-obscured refusal carrying its

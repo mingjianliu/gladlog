@@ -659,7 +659,7 @@ describe("createCompareService", () => {
       matchesDir: mkdtempSync(join(tmpdir(), "cmp-throw-")),
       emit: (ch, p) => emitted.push({ ch, p: p as Sent }),
     });
-    await expect(s.run(input)).resolves.toBeUndefined();
+    expect(await s.run(input)).toBe("unsaved");
     expect(emitted.find((e) => e.ch === "gladlog:compare:error")).toBeTruthy();
   });
 

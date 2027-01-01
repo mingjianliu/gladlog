@@ -39,6 +39,7 @@ import type { ReportSource } from "../derive/types";
 import type { VulnBand } from "../derive/vulnWindows";
 import { ChipIcon } from "./SpellInline";
 import { TeamDot } from "./TeamDot";
+import { useAnalysisDataEpoch } from "./useAnalysisData";
 
 /** Spell icon on an event row: if the id is not in the generated table, render
  * nothing (an empty label keeps the fallback initial from duplicating the spell
@@ -285,10 +286,11 @@ export function EventsPanel({
     }
   };
   // namesVersion: the English spell names (en) arrive after first paint
+  const dataEpoch = useAnalysisDataEpoch();
   const allRows = useMemo(
     () => deriveEventRows(source, lang),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [source, lang, namesVersion],
+    [source, lang, namesVersion, dataEpoch],
   );
   // Short name → side. These cells only ever hold a display name, and 来源 and
   // 目标 on one row routinely belong to opposite teams — which is exactly why

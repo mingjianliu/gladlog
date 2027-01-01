@@ -22,6 +22,7 @@ import {
 } from "vitest";
 
 import { PROMPT_VERSION } from "../shared/promptVersion";
+import { __letStrangersAsk } from "./aiQuit";
 import { createAnalysisService } from "./analysis";
 import { createCoachChatService } from "./coachChat";
 import {
@@ -37,6 +38,9 @@ import {
   stopAllCliCalls,
   withVersionHint,
 } from "./localAiBackends";
+
+// these call the clients directly, on nobody's behalf
+__letStrangersAsk(true);
 
 // 真进程,什么都不假:启动器是一段 node,它再起一个一直活着的工作进程。在
 // Windows 上跑的就是真的 taskkill —— 合入前的真机清单靠这个文件。

@@ -20,9 +20,33 @@ export interface AnalysisInput {
 
 /** A first round the batch asks for. Main answers whether it may start. */
 export interface BatchRun {
+  /** The number `batch.begin` gave it. */
+  id: number;
   /** false = 重新分析: a match with a current result runs again. */
   skipAnalyzed: boolean;
 }
+
+/** A comparison the batch asks for. Main answers whether it is needed. */
+export interface BatchCompare {
+  /** The number `batch.begin` gave it. */
+  id: number;
+  /** 重新分析: one saved before the batch began is made again. */
+  again: boolean;
+}
+
+/** What became of one `compare.run`. */
+export type CompareOutcome =
+  /** Saved, or nothing to say and that is saved: not asked for again. The
+   * batch gets this too when it was there already. */
+  | "saved"
+  /** It failed, or its result did not reach the disk. For the batch also: it
+   * is missing, and this unit does not start it. */
+  | "unsaved"
+  /** Nothing was started: not needed, or nobody may start it by itself
+   * (main/batchOwnership.ts). */
+  | "refused"
+  /** Cancelled, or replaced by another run of the match. */
+  | "stopped";
 
 export interface FileCheckpoint {
   offset: number; // byte offset past the last fully consumed line (safe boundary)

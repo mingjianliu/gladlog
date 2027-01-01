@@ -27,7 +27,6 @@ import { core } from "../actionWindows/actionCocoon";
 import { allowedRateCarriers, excludedRecoveryTalents, RECHARGE_AURAS } from "../actionWindows/actionDevastationRecovery";
 import { competing } from "../actionWindows/actionDevotion";
 import { disputed, executeCasts, infusionTriggers, paidSpells,priestInstants } from "../actionWindows/actionGcd";
-import { GCD_FLOOR_MANA } from "../actionWindows/gcdFloorCosts";
 import { competingHealCasts } from "../actionWindows/actionGerminationReceipt";
 import { directHit, incomingDirectHit } from "../actionWindows/actionHostile";
 import { naturesSwiftness,regrowthConsumers, rootsConsumers } from "../actionWindows/actionNextUse";
@@ -38,8 +37,12 @@ import { effects } from "../actionWindows/actionSwiftmend";
 import { directCastRows, selectedInstantRules } from "../actionWindows/actionTiming";
 import { invocationAuras,invocationChildren } from "../actionWindows/actionTriggered";
 import { allyButtons, openingAuras, rateAuras, rateCarriers, selfButtons, tolerances } from "../actionWindows/actionVariable";
-import { eruptionDiscountAuras, regrowthManaRules } from "../actionWindows/stepPower";
+import { armamentOpportunityIds } from "../actionWindows/armamentOpportunities";
 import { BASELINE_BUTTONS_BY_SPEC } from "../actionWindows/foeOpening";
+import { GCD_FLOOR_MANA } from "../actionWindows/gcdFloorCosts";
+import { eruptionDiscountAuras, regrowthManaRules } from "../actionWindows/stepPower";
+import { temporaryChargeTalents } from "../actionWindows/temporaryCharge";
+import { temporaryChargeIds } from "../actionWindows/temporaryCharge";
 import {
   ANTI_MAGIC_SHELL_ANSWER_IDS,
   BURST_LEAD_CD_EXCLUDED_IDS,
@@ -210,6 +213,7 @@ import {
   PURGE_BLOCKLIST,
   PURGE_GATE_SPELL_BY_SPEC,
   PURGE_SPELLS_BY_SPEC,
+  RESERVED_REMOVAL_IDS,
   STELLAR_PROTECTION_PENALIZED_SPELLS,
   UNPURGEABLE_MAGIC_AURAS,
 } from "../utils/dispelAnalysis";
@@ -1481,6 +1485,10 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   t("CAST_PRICED_REMOVAL_PRESS_IDS", "utils/dispelAnalysis.ts", "cast", () =>
     set(Object.values(CAST_PRICED_REMOVAL_PRESS_IDS).flatMap((ids) => ids)),
   ),
+  // ruling 34: removals no missed / late cleanse judgment expects
+  t("RESERVED_REMOVAL_IDS", "utils/dispelAnalysis.ts", "cast", () =>
+    set(RESERVED_REMOVAL_IDS),
+  ),
   t("GRIMOIRE_IMP_LORD_CLEANSE_IDS", "utils/grimoireImpLord.ts", "cast", () =>
     [GRIMOIRE_IMP_LORD_ID, WARLOCK_SINGE_MAGIC_ID],
   ),
@@ -2679,4 +2687,7 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   t("HAND_UNPARRYABLE_SPELL_IDS", "data/spellParry.ts", "mixed", () =>
     set(HAND_UNPARRYABLE_SPELL_IDS),
   ),
+  t("temporaryCharge", "actionWindows/temporaryCharge.ts", "mixed", temporaryChargeIds),
+  t("temporaryChargeTalents", "actionWindows/temporaryCharge.ts", "mixed", temporaryChargeTalents),
+  t("armamentOpportunities", "actionWindows/armamentOpportunities.ts", "mixed", armamentOpportunityIds),
 ];

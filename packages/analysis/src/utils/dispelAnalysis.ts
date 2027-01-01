@@ -524,9 +524,9 @@ function cleansePetSpansCover(
 
 /**
  * The removals `unit` holds for `dispelType` that are in hand over a
- * window — `removalSpellIdsFor` less what the window itself rules out for
- * THIS unit (codex 85-tk-L13-T631-1 #1 / #5): a cast-priced removal (Mass
- * Dispel, Singe Magic) returning too late to act, and the Imp's Singe Magic when the Imp is not the pet out for the
+ * window — `expectedRemovalSpellIdsFor` less what the window itself rules out
+ * for THIS unit (codex 85-tk-L13-T631-1 #1 / #5): a cast-priced removal
+ * (Singe Magic) returning too late to act, and the Imp's Singe Magic when the Imp is not the pet out for the
  * reaction floor of the window. A returning removal must leave the same
  * reaction floor for the owner and team. The window's team-level doors
  * ask whether ANYONE could act; a line that names one unit's button asks
@@ -550,7 +550,7 @@ export function removalIdsInHandOver(
 ): readonly string[] {
   // The ordinary cleanse is not read here by the ledger; the action stack is
   // asked for it too.
-  const held = removalSpellIdsFor(unit, dispelType, !!targetCharmed).filter(
+  const held = expectedRemovalSpellIdsFor(unit, dispelType, !!targetCharmed).filter(
     (id) =>
       isCastPricedRemoval(id) ||
       DISPEL_COOLDOWNS_BY_SPELL.get(id) === 0 ||
@@ -621,7 +621,7 @@ export function removalIdsInHandForWindow(
       .filter((c) => c.unitId === unit.id &&
         (say ?? STANDING).ready(pressReadiness(true, unit, c.spellId, c.fromMs)))
       .map((c) => c.spellId);
-  const ids = removalSpellIdsFor(unit, w.dispelType, w.targetCharmed);
+  const ids = expectedRemovalSpellIdsFor(unit, w.dispelType, w.targetCharmed);
   if (round.matchStartMs === undefined || !round.units) return ids;
   return removalIdsInHandOver(
     unit,
@@ -703,11 +703,9 @@ export function cleanseReachUnitAt(
 
 /**
  * How far a dispeller's cleanse of `dispelType` reaches at `atMs`: the
- * longest reach of the removals in hand then (a cast-priced one inside its
- * cooldown is left out while another remains) — a targeted cleanse by its
- * range, Mass Dispel by its range plus its radius (`spellReachForCaster`;
- * codex 85-tk-L13-T631-1 #4: 30 yd to the centre dropped the 15 yd the
- * area covers). `DISPEL_MAX_RANGE_YARDS` when the table knows none. One
+ * longest range of the expected removals in hand then (a cast-priced one
+ * inside its cooldown is left out while another remains; Mass Dispel's wider
+ * reach is never lent, `RESERVED_REMOVAL_IDS`). `DISPEL_MAX_RANGE_YARDS` when the table knows none. One
  * reading for the reach door and its gate (scan5/singles14b).
  */
 export function cleanseReachYardsAt(
@@ -716,15 +714,14 @@ export function cleanseReachYardsAt(
   atMs: number,
   units: readonly ICombatUnit[],
 ): number {
-  const held = removalSpellIdsFor(dispeller, dispelType);
+  const held = expectedRemovalSpellIdsFor(dispeller, dispelType);
   const ready = held.filter(
     (id) => !castPricedRemovalOnCooldown(dispeller, id, atMs, units),
   );
   let best: number | null = null;
   for (const id of ready.length ? ready : held) {
-    // an area removal reaches its radius past its range: Mass Dispel's
-    // 30 + 15 yd, Reverse Magic's 10 yd around the Demon Hunter (no range)
-    const r = AREA_REMOVAL_IDS.has(id)
+    // Reverse Magic is an area around the Demon Hunter: its radius (no range)
+    const r = id === REVERSE_MAGIC_SPELL_ID
       ? spellReachForCaster(dispeller, id)
       : spellRangeForCaster(dispeller, id);
     if (r !== null && (best === null || r > best)) best = r;
@@ -744,7 +741,7 @@ export function cleanseReachSourcesAt(
   const special = type === "Magic"
     ? impLordCleanseAt(unit, target.name, fromMs, Math.min(toMs, fromMs + MISSED_CLEANSE_THRESHOLD_S * 1000), units)
     : undefined;
-  const normal = canDefensiveCleanse(unit, type) &&
+  const normal = holdsExpectedCleanse(unit, type) &&
     (special === undefined || !castPricedRemovalOnCooldown(unit, SINGE_MAGIC_ID, fromMs, units));
   const sources = normal ? [{
     caster: cleanseReachUnitAt(unit, type, units, fromMs),
@@ -943,8 +940,8 @@ export const CLEANSE_SPELLS_BY_TYPE: Readonly<
 > = {
   Magic: {
     [CombatUnitSpec.Paladin_Holy]: ["4987"], // Cleanse
-    // Purify; Mass Dispel 32375 where talented (T631, ruling R185: it
-    // counts as a feasible cleanse, behind its own cooldown)
+    // Purify; Mass Dispel 32375 where talented (T631) — what the button
+    // removes. No late / missed judgment expects it (`RESERVED_REMOVAL_IDS`)
     [CombatUnitSpec.Priest_Discipline]: ["527", "32375"],
     [CombatUnitSpec.Priest_Holy]: ["527", "32375"],
     [CombatUnitSpec.Priest_Shadow]: ["32375"],
@@ -1801,13 +1798,6 @@ export const DEFENSIVE_REMOVALS_NOT_CLEANSES: Readonly<
   "403922": { name: "Poison Cleansing Totem", types: ["Poison"] },
 };
 
-/** Removals that reach an area: their radius counts on top of their range
- * (`spellReachForCaster`). */
-const AREA_REMOVAL_IDS: ReadonlySet<string> = new Set([
-  MASS_DISPEL_SPELL_ID,
-  REVERSE_MAGIC_SPELL_ID,
-]);
-
 const DEMON_HUNTER_SPECS: ReadonlySet<string> = new Set([
   CombatUnitSpec.DemonHunter_Havoc,
   CombatUnitSpec.DemonHunter_Vengeance,
@@ -1830,15 +1820,11 @@ export function reverseMagicIsTheRemoval(
 
 /**
  * Could Reverse Magic holder `holder` use it on a debuff that sat on
- * `target` over [fromMs, toMs] (ruling R242)? All of these must hold:
- *  - it is off cooldown at `fromMs` (`castPricedRemovalOnCooldown`);
- *  - the holder is not locked out over the reaction floor (the
- *    dispellers-locked-out door, for this holder alone);
- *  - the target is the holder, or is in its 10 yd on the shared reach sweep
- *    over the reaction floor (`anyDispellerReachable` with
- *    `cleanseReachYardsAt`).
- * No position data reads null, and null credits nothing. The missed-cleanse
- * window (`capableFor`) and its gate (scan5/singles14b) both ask this.
+ * `target` over [fromMs, toMs] (ruling R242)? The cleanses' own test
+ * (`removalOpportunity`): three seconds on end with it off cooldown, the
+ * holder free to cast, and the target the holder or within its 10 yd. No
+ * position data credits nothing. The missed-cleanse window (`capableFor`)
+ * and its gate (scan5/singles14b) both ask this.
  */
 export function reverseMagicReadyForWindow(
   holder: ICombatUnit,
@@ -1854,36 +1840,26 @@ export function reverseMagicReadyForWindow(
     pets: Iterable<ICombatUnit>;
     zoneId: string | undefined;
     matchStartMs: number;
-    /** the caller's own cannot-cast source, to share its memo */
-    cannotCastSrc?: CannotCastSrc;
   },
 ): boolean {
-  const reactMs = MISSED_CLEANSE_THRESHOLD_S * 1000;
-  const src: CannotCastSrc = ctx.cannotCastSrc ?? {
-    enemyIds: new Set(ctx.enemyIds),
-    units: ctx.units,
-    memo: new Map(),
-  };
   return (
-    !castPricedRemovalOnCooldown(
-      holder,
-      REVERSE_MAGIC_SPELL_ID,
-      fromMs,
-      ctx.pets,
-    ) &&
-    !dispellersLockedOutForWindow([holder], fromMs, toMs, src, reactMs, () => [
-      REVERSE_MAGIC_SPELL_ID,
-    ]) &&
-    (holder.id === target.id ||
-      anyDispellerReachable(
-        [holder],
-        target,
-        fromMs,
-        reactMs,
-        ctx.zoneId,
-        (d) => cleanseReachYardsAt(d, dispelType, fromMs, [...ctx.pets]),
-        ctx.matchStartMs,
-      ) === true)
+    removalOpportunity(
+      holder, REVERSE_MAGIC_SPELL_ID, dispelType, target, fromMs, toMs, false,
+      {
+        cannotCastSrc: {
+          enemyIds: new Set(ctx.enemyIds),
+          units: ctx.units,
+          memo: new Map(),
+        },
+        pets: [...ctx.pets],
+        roundUnits: ctx.units,
+        rosterUnits: ctx.units,
+        zoneId: ctx.zoneId,
+        startMs: ctx.matchStartMs,
+        // (it is priced from its presses)
+        cleanses: [],
+      },
+    ).fromMs !== undefined
   );
 }
 
@@ -1907,6 +1883,22 @@ export function holdsReverseMagic(
 }
 
 /**
+ * Removals a player is never expected to spend on an ordinary debuff (user
+ * ruling 34, 2027-01-01, narrowing R185: 「保守起见，我们不应该算」). Mass
+ * Dispel is kept for an enemy immunity or a kill it opens; until a value model
+ * prices that, its being ready makes nobody able to cleanse in a missed / late
+ * window, nor an available dispeller of a backlash debuff (ruling 37, the same
+ * day). What it did remove is still printed.
+ *
+ * A hand list, not a cooldown threshold: DB2 gives Grimoire: Imp Lord the
+ * same 120 s and Cauterizing Flame 60 s, and the ruling is about Mass Dispel
+ * alone.
+ */
+export const RESERVED_REMOVAL_IDS: ReadonlySet<string> = new Set([
+  MASS_DISPEL_SPELL_ID,
+]);
+
+/**
  * Returns true if the unit can defensively cleanse the given debuff type from an ally,
  * accounting for talent-gated abilities (e.g. Shadow Priest Purify Disease).
  */
@@ -1919,8 +1911,8 @@ export function canDefensiveCleanse(
     case "Magic":
       if (MAGIC_REMOVERS.has(unit.spec)) return true;
       // T631 (user ruling R185, 2026-12-08): Mass Dispel and a pet's
-      // dispel count as feasible cleanses, behind the cooldown, range and
-      // control doors. A Shadow priest holds Mass Dispel as a class talent
+      // dispel are cleanses the unit holds (the missed / late judgments
+      // leave Mass Dispel out, `RESERVED_REMOVAL_IDS`). A Shadow priest holds Mass Dispel as a class talent
       // (Discipline / Holy are removers by Purify already); a warlock's
       // Singe Magic is the Imp's, so the Imp must be the pet the log shows
       // (`warlockRanCleansePet`; no pet logged = not claimed).
@@ -1993,6 +1985,33 @@ export function removalSpellIdsFor(
   );
   return f.length ? f : ids;
 }
+
+/** The removals a missed / late judgment expects of `unit`: what it holds
+ * (`removalSpellIdsFor`) less the reserved ones. */
+export function expectedRemovalSpellIdsFor(
+  unit: ICombatUnit,
+  dispelType: DispelType,
+  targetCharmed = false,
+): readonly string[] {
+  return removalSpellIdsFor(unit, dispelType, targetCharmed).filter(
+    (id) => !RESERVED_REMOVAL_IDS.has(id),
+  );
+}
+
+/** Can `unit` cleanse `dispelType` with more than a reserved removal? A spec
+ * whose button the table does not list stays able, as `canDefensiveCleanse`
+ * reads it. */
+export function holdsExpectedCleanse(
+  unit: ICombatUnit,
+  dispelType: DispelType,
+): boolean {
+  return (
+    canDefensiveCleanse(unit, dispelType) &&
+    (removalSpellIdsFor(unit, dispelType).length === 0 ||
+      expectedRemovalSpellIdsFor(unit, dispelType).length > 0)
+  );
+}
+
 export function cleanseSpellNamesFor(
   unit: ICombatUnit,
   dispelType: DispelType,
@@ -2243,16 +2262,16 @@ export interface IDispelEvent {
 }
 
 export interface IMissedCleanseWindow extends Pick<ICleanseWindowRef, "spentOrdinary" | "actionableRemovals"> {
-  /** R242 (T679): the Reverse Magic holders who could use it on this
-   * window (`reverseMagicReadyField`); absent = no holder among the
-   * dispellers */
-  reverseMagicReadyIds?: string[];
   /** Who ended the control, even when only a teammate could act earlier. */
   actualRemoverId?: string;
   /** Later opportunities prevent a false denial without changing the team clock. */
   laterDispellerIds?: readonly string[];
   /** Missing positions could have concealed a full opportunity. */
   unknownReachIds?: readonly string[];
+  /** R242 (T679): the Reverse Magic holders who could use it on this
+   * window (`reverseMagicReadyField`); absent = no holder among the
+   * dispellers */
+  reverseMagicReadyIds?: string[];
   timeSeconds: number;
   durationSeconds: number;
   targetName: string;
@@ -4074,28 +4093,124 @@ function purgeButtonBackAtMs(unit: ICombatUnit, id: string, atMs: number, startM
   ) * 1000);
 }
 
-/** Earliest return of this particular button, in absolute milliseconds. */
-function removalBackAtMs(
+/** Earliest return of this particular button, in absolute milliseconds: its
+ * own charges, spent by its own deliberate presses. Shared with the backlash
+ * points (`candidates/backlashDispel.ts` `readyAt`). */
+export function removalBackAtMs(
   unit: ICombatUnit, id: string, atMs: number, startMs: number,
   cleanses: readonly IDispelEvent[], pets: readonly ICombatUnit[], charmed: boolean,
   /** what an unknown counts as (`stackReadiness.ts`) */
   say: Say = STANDING,
+  date?: ReturnDate,
 ): number {
   if (charmed)
-    return backAtMs(purgeButtonBackAtMs(unit, id, atMs, startMs), unit, id, atMs, undefined, say);
+    return backAtMs(purgeButtonBackAtMs(unit, id, atMs, startMs), unit, id, atMs, undefined, say, date);
   if (isCastPricedRemoval(id))
-    return castPricedRemovalBackAtMs(unit, id, atMs, pets, undefined, say);
+    return castPricedRemovalBackAtMs(unit, id, atMs, pets, undefined, say, date);
   const at = (atMs - startMs) / 1000;
   const times = ordinaryCleanseHistory(unit, id, cleanses, at).map(c => c.timeSeconds);
   const back = startMs + Math.round(ordinaryCleanseBackAt(unit, id, times, at) * 1000);
   return DISPEL_COOLDOWNS_BY_SPELL.get(id) === 0
     ? back
-    : backAtMs(back, unit, id, atMs, undefined, say);
+    : backAtMs(back, unit, id, atMs, undefined, say, date);
 }
 
 /** Compare whole milliseconds so an exact three seconds remains actionable. */
 function hasCleanseReactionTime(backMs: number, endMs: number): boolean {
   return Math.round(endMs) - Math.round(backMs) >= MISSED_CLEANSE_THRESHOLD_S * 1000;
+}
+
+/** What one caster's use of one removal is read from. */
+export interface RemovalOpportunityCtx {
+  cannotCastSrc: CannotCastSrc;
+  /** the caster side's pets */
+  pets: readonly ICombatUnit[];
+  /** every unit of the round, for whose body a removal leaves from */
+  roundUnits: readonly ICombatUnit[];
+  rosterUnits: readonly ICombatUnit[];
+  zoneId: string | undefined;
+  startMs: number;
+  /** the side's ordinary cleanses */
+  cleanses: readonly IDispelEvent[];
+}
+
+/** One continuous opportunity belongs to one caster and one button: from when
+ * in [fromMs, toMs] `unit` had `id` in hand, was free to cast and in its reach
+ * of `target` for three seconds on end (`fromMs` absent: never).
+ * Sample reach on the round grid and at exact changes in readiness/control.
+ * A missing position cannot establish reach or bridge two shorter runs;
+ * `unknownReach`: it could have hidden such a run. */
+export function removalOpportunity(
+  unit: ICombatUnit, id: string, type: DispelType, target: ICombatUnit,
+  fromMs: number, toMs: number, charmed: boolean,
+  { cannotCastSrc, pets, roundUnits, rosterUnits, zoneId, startMs, cleanses }: RemovalOpportunityCtx,
+): { fromMs?: number; unknownReach: boolean } {
+  const end = Math.min(toMs, firstDeathMs(unit));
+  const backAt = (at: number) =>
+    removalBackAtMs(unit, id, at, startMs, cleanses, pets, charmed);
+  const start = Math.max(fromMs, backAt(fromMs));
+  if (!hasCleanseReactionTime(start, end)) return { unknownReach: false };
+  const blocks = mergeIntervals(cannotCastOf(cannotCastSrc, unit, [id]));
+  const cuts = new Set([start, end]);
+  for (const { from, to } of blocks) {
+    if (from > start && from < end) cuts.add(from);
+    if (to > start && to < end) cuts.add(to);
+  }
+  // A removal spent on another target can interrupt the opportunity.
+  // Read just after each press because the cooldown queries exclude ties.
+  const spends = charmed || isCastPricedRemoval(id)
+    ? [...(unit.spellCastEvents ?? []), ...(unit.petSpellCastEvents ?? []),
+        ...pets.filter(p => p.ownerId === unit.id).flatMap(p => p.spellCastEvents ?? [])]
+        .filter(c => c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+          (charmed || CAST_PRICED_REMOVAL_PRESS_IDS[id]?.includes(c.spellId)))
+        .map(c => c.logLine.timestamp)
+    : ordinaryCleanseHistory(unit, id, cleanses, (end - startMs) / 1000)
+        .map(c => startMs + Math.round(c.timeSeconds * 1000));
+  for (const t of spends) {
+    if (t < fromMs || t >= end) continue;
+    const back = Math.min(end, backAt(t + 1));
+    if (back > Math.max(t, start)) {
+      blocks.push({ from: t, to: back });
+      cuts.add(Math.max(start, t));
+      cuts.add(back);
+    }
+  }
+  for (let t = dispelReachSweepStartMs(start, startMs); t < end; t += 1000)
+    cuts.add(t);
+  const ticks = [...cuts].sort((a, b) => a - b);
+  // (Reverse Magic is an area around the Demon Hunter: its radius, R242)
+  const yards = id === REVERSE_MAGIC_SPELL_ID
+    ? spellReachForCaster(unit, id) ?? DISPEL_MAX_RANGE_YARDS
+    : id === GRIMOIRE_IMP_LORD_ID ? 0
+    : id === WARLOCK_SINGE_MAGIC_ID ? spellRangeForCaster(unit, id) ?? 30
+    : dispelReachYards(unit, [id]);
+  let unknownReach = false;
+  let possibleSince: number | undefined;
+  let since: number | undefined;
+  for (let i = 0; i + 1 < ticks.length; i++) {
+    const at = ticks[i]!;
+    const caster = id === SINGE_MAGIC_ID ? cleanseReachUnitAt(unit, type, roundUnits, at)
+      : id === DEVOUR_MAGIC_ID ? petCastersOf(unit, rosterUnits, id).find(p => firstDeathMs(p) > at) ?? unit
+      : unit;
+    const reach = blocks.some(b => b.from <= at && at < b.to)
+      ? false : caster === target || pairInReachAt(caster, target, at, zoneId, yards);
+    // Count unknown samples only for deciding whether a denial is safe.
+    // They never establish a positive opportunity.
+    if (reach === false) possibleSince = undefined;
+    else possibleSince ??= at;
+    if (possibleSince !== undefined &&
+        hasCleanseReactionTime(possibleSince, ticks[i + 1]!))
+      unknownReach = true;
+    if (reach !== true) {
+      since = undefined;
+      continue;
+    }
+    since ??= at;
+    if (hasCleanseReactionTime(since, ticks[i + 1]!)) {
+      return { fromMs: since, unknownReach };
+    }
+  }
+  return { unknownReach };
 }
 
 export function outOfCleanses(
@@ -4106,7 +4221,7 @@ export function outOfCleanses(
   startMs: number,
   cleanses: readonly IDispelEvent[],
   pets: readonly ICombatUnit[],
-  held: readonly string[] = removalSpellIdsFor(unit, type),
+  held: readonly string[] = expectedRemovalSpellIdsFor(unit, type),
   charmed = false,
   onBurn?: (event: IDispelEvent) => void,
   /** what an unknown counts as (`stackReadiness.ts`) */
@@ -4609,7 +4724,7 @@ export function cleanseOpportunitiesForRound(
     fromMs: number,
     toMs: number,
   ): readonly string[] => {
-      const base = removalSpellIdsFor(d, type, charmed);
+      const base = expectedRemovalSpellIdsFor(d, type, charmed);
       if (!holdsGrimoireImpLord(d, rosterUnits) || type !== "Magic" || charmed) return base;
       const special = impLordCleanseAt(d, target.name, fromMs, Math.min(toMs, fromMs + MISSED_CLEANSE_THRESHOLD_S * 1000), rosterUnits);
       const ordinary = canDefensiveCleanse(d, type) && cleansePetOutDuring(d, fromMs, toMs) ? base : [];
@@ -4640,43 +4755,56 @@ export function cleanseOpportunitiesForRound(
               (type !== "Magic" ||
                 (holdsGrimoireImpLord(u, rosterUnits)
                   ? removalIdsForOpportunity(u, type, false, target, fromMs, toMs).length > 0
-                  : cleansePetOutDuring(u, fromMs, toMs))) &&
+                  : holdsExpectedCleanse(u, type) && cleansePetOutDuring(u, fromMs, toMs))) &&
               // R242: a Reverse Magic holder only where it could use it
               (!reverseMagicIsTheRemoval(u, type, false) ||
-                reverseMagicReady(u, target, type, fromMs, toMs)),
+                reverseMagicOn(u, target, type, fromMs, toMs).fromMs !== undefined),
           ),
           charmed: false,
           // someone holds a removal of this type this round, in the window
-          // or not (the no-one-alive guard reads it)
+          // or not, a reserved one included (the no-one-alive guard reads it:
+          // a team whose only Magic removal is Mass Dispel has no window)
           heldThisRound: (teamDispelCapability.get(type) ?? []).length > 0,
         };
-  // R242 (T679): a Reverse Magic holder is a window's dispeller only when
-  // `reverseMagicReadyForWindow` says it could use it then; the window
-  // records the ones that could (`reverseMagicReadyIds`), which is what
-  // the owner / teammate credit reads (`canRemoveAtWindow`)
-  const reverseMagicReadyMemo = new Map<string, boolean>();
-  const reverseMagicReady = (
+  const opportunityCtx = {
+    cannotCastSrc, pets: friendlyPets, roundUnits, rosterUnits, zoneId,
+    startMs: combat.startTime,
+  };
+  // R242 (T679): a Reverse Magic holder is a window's dispeller only when it
+  // had its opportunity in it; the window records the ones that had
+  // (`reverseMagicReadyIds`), which is what the owner / teammate credit of an
+  // older summary reads (`canRemoveAtWindow`). One whose missing positions
+  // may hide the opportunity is no dispeller, and is not denied either
+  // (`unknownReachIds`).
+  const reverseMagicMemo = new Map<string, ReturnType<typeof removalOpportunity>>();
+  const reverseMagicOn = (
     d: ICombatUnit,
     target: ICombatUnit,
     type: DispelType,
     fromMs: number,
     toMs: number,
-  ): boolean => {
+  ) => {
     const k = `${d.id}|${target.id}|${type}|${fromMs}|${toMs}`;
-    let v = reverseMagicReadyMemo.get(k);
+    let v = reverseMagicMemo.get(k);
     if (v === undefined) {
-      v = reverseMagicReadyForWindow(d, target, type, fromMs, toMs, {
-        units: rosterUnits,
-        enemyIds: cannotCastSrc.enemyIds,
-        pets: friendlyPets,
-        zoneId,
-        matchStartMs: combat.startTime,
-        cannotCastSrc,
-      });
-      reverseMagicReadyMemo.set(k, v);
+      v = removalOpportunity(
+        d, REVERSE_MAGIC_SPELL_ID, type, target, fromMs, toMs, false,
+        { ...opportunityCtx, cleanses: [] },
+      );
+      reverseMagicMemo.set(k, v);
     }
     return v;
   };
+  const reverseMagicUnknown = (
+    type: DispelType, target: ICombatUnit, fromMs: number, toMs: number, charmed: boolean,
+  ): string[] =>
+    (charmed ? [] : teamDispelCapability.get(type) ?? [])
+      .filter((u) => {
+        if (!reverseMagicIsTheRemoval(u, type, charmed)) return false;
+        const o = reverseMagicOn(u, target, type, fromMs, toMs);
+        return o.fromMs === undefined && o.unknownReach;
+      })
+      .map((u) => u.id);
   const reverseMagicReadyField = (
     dispellers: readonly ICombatUnit[],
     type: DispelType,
@@ -4720,83 +4848,24 @@ export function cleanseOpportunitiesForRound(
       toMs, zoneId, (d) => sources.get(d)!, combat.startTime,
     );
   };
-  // One continuous opportunity belongs to one caster and one button.
-  // Sample reach on the round grid and at exact changes in readiness/control.
-  // A missing position cannot establish reach or bridge two shorter runs.
+  // Each caster's own opportunity with each button (`removalOpportunity`).
   const actionableFor = (
     type: DispelType, target: ICombatUnit, fromMs: number, toMs: number,
     cleanses: readonly IDispelEvent[], late: boolean,
   ) => {
     const { activeDispellers, removalIds, charmed } = activeFor(type, target, fromMs, toMs);
     const choices: { unitId: string; spellId: string; fromMs: number }[] = [];
-    const unknownReach = new Set<string>();
+    const unknownReach = new Set<string>(
+      reverseMagicUnknown(type, target, fromMs, toMs, charmed),
+    );
     for (const unit of activeDispellers) {
-      const end = Math.min(toMs, firstDeathMs(unit));
       for (const id of removalIds(unit)) {
-        const backAt = (at: number) =>
-          removalBackAtMs(unit, id, at, combat.startTime, cleanses, friendlyPets, charmed);
-        const start = Math.max(fromMs, backAt(fromMs));
-        if (!hasCleanseReactionTime(start, end)) continue;
-        const blocks = mergeIntervals(cannotCastOf(cannotCastSrc, unit, [id]));
-        const cuts = new Set([start, end]);
-        for (const { from, to } of blocks) {
-          if (from > start && from < end) cuts.add(from);
-          if (to > start && to < end) cuts.add(to);
-        }
-        // A removal spent on another target can interrupt the opportunity.
-        // Read just after each press because the cooldown queries exclude ties.
-        const spends = charmed || isCastPricedRemoval(id)
-          ? [...(unit.spellCastEvents ?? []), ...(unit.petSpellCastEvents ?? []),
-              ...friendlyPets.filter(p => p.ownerId === unit.id).flatMap(p => p.spellCastEvents ?? [])]
-              .filter(c => c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
-                (charmed || CAST_PRICED_REMOVAL_PRESS_IDS[id]?.includes(c.spellId)))
-              .map(c => c.logLine.timestamp)
-          : ordinaryCleanseHistory(unit, id, cleanses, (end - combat.startTime) / 1000)
-              .map(c => combat.startTime + Math.round(c.timeSeconds * 1000));
-        for (const t of spends) {
-          if (t < fromMs || t >= end) continue;
-          const back = Math.min(end, backAt(t + 1));
-          if (back > Math.max(t, start)) {
-            blocks.push({ from: t, to: back });
-            cuts.add(Math.max(start, t));
-            cuts.add(back);
-          }
-        }
-        for (let t = dispelReachSweepStartMs(start, combat.startTime); t < end; t += 1000)
-          cuts.add(t);
-        const ticks = [...cuts].sort((a, b) => a - b);
-        // (Reverse Magic too is an area: its radius, R242)
-        const yards = id === MASS_DISPEL_SPELL_ID || id === REVERSE_MAGIC_SPELL_ID
-          ? spellReachForCaster(unit, id) ?? DISPEL_MAX_RANGE_YARDS
-          : id === GRIMOIRE_IMP_LORD_ID ? 0
-          : id === WARLOCK_SINGE_MAGIC_ID ? spellRangeForCaster(unit, id) ?? 30
-          : dispelReachYards(unit, [id]);
-        let possibleSince: number | undefined;
-        let since: number | undefined;
-        for (let i = 0; i + 1 < ticks.length; i++) {
-          const at = ticks[i]!;
-          const caster = id === SINGE_MAGIC_ID ? cleanseReachUnitAt(unit, type, roundUnits, at)
-            : id === DEVOUR_MAGIC_ID ? petCastersOf(unit, rosterUnits, id).find(p => firstDeathMs(p) > at) ?? unit
-            : unit;
-          const reach = blocks.some(b => b.from <= at && at < b.to)
-            ? false : caster === target || pairInReachAt(caster, target, at, zoneId, yards);
-          // Count unknown samples only for deciding whether a denial is safe.
-          // They never establish a positive opportunity.
-          if (reach === false) possibleSince = undefined;
-          else possibleSince ??= at;
-          if (possibleSince !== undefined &&
-              hasCleanseReactionTime(possibleSince, ticks[i + 1]!))
-            unknownReach.add(unit.id);
-          if (reach !== true) {
-            since = undefined;
-            continue;
-          }
-          since ??= at;
-          if (hasCleanseReactionTime(since, ticks[i + 1]!)) {
-            choices.push({ unitId: unit.id, spellId: id, fromMs: since });
-            break;
-          }
-        }
+        const o = removalOpportunity(unit, id, type, target, fromMs, toMs, charmed, {
+          ...opportunityCtx, cleanses,
+        });
+        if (o.unknownReach) unknownReach.add(unit.id);
+        if (o.fromMs !== undefined)
+          choices.push({ unitId: unit.id, spellId: id, fromMs: o.fromMs });
       }
     }
     const first = Math.min(...choices.map(c => c.fromMs));

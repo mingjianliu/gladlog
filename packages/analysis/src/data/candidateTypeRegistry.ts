@@ -276,16 +276,6 @@ export const CANDIDATE_TYPE_REGISTRY: Readonly<
     reason:
       '"A thing that happened TO you" — coachable (fake-casting is discriminative: +6.8~+10.9pp win/loss gap) but not an assertion of a mistake. User ruling: the LLM coaches it, the mistake list does not show it, and both are correct. Most-fired type in the corpus (44.2 % of 400 rounds).',
   },
-  "md-cyclone-window": {
-    status: "live",
-    surface: "menu-only",
-    origin: "candidate",
-    flag: "mdCycloneWindow",
-    since: "2026-08-21",
-    issue: "GH #25",
-    reason:
-      'MD 特例:用户当日拍板四门判据(链条/压力/战略预留/可用)并签字 15s 缓冲与 CD_HOARD_CRISIS_HP_PCT 对齐。红线=默认不指控,四门缺一即静默;a strategic "window worth considering" must never render as a mistake card.',
-  },
   death: {
     status: "live",
     surface: "menu-only",
@@ -324,6 +314,16 @@ export const CANDIDATE_TYPE_REGISTRY: Readonly<
     issue: "GH #50 (a)",
     reason:
       "用户逐条裁定「降级为上下文事实」:触发率 63–79%(有高价值可偷增益的回合)、梯度 +4.0 但非单调(峰在中段);可行性门(purgeWasOnCD / purgersLockedOut / losReachable)齐全,所以不是可行性问题 —— 高分玩家同样不偷,「值不值得偷」这个价值判断不在判据里(getPriority 是先验非后果)。formatDispelContextForAI 的 [PURGEABLE] 事实行照旧进 prompt。Was menu-only even while live (DispelDashboard renders purge misses; the card would double count) — that is why it is in both the flag file and the desktop ignore set, not a double-kill.",
+  },
+  "md-cyclone-window": {
+    status: "retired",
+    surface: "menu-only",
+    origin: "candidate",
+    flag: "mdCycloneWindow",
+    since: "2027-01-01",
+    issue: "GH #25; user ruling 37 (2027-01-01)",
+    reason:
+      'PAUSED, not rejected: the user ruled that whether a moment is worth a Mass Dispel waits for a value model (「先去掉」, the same basis as ruling 34). To restore: status back to "live" — emitter, legend, gate and fixtures are kept. Before the pause: 四门判据(链条/压力/战略预留/可用)由用户 2026-08-21 拍板并签字 15s 缓冲与 CD_HOARD_CRISIS_HP_PCT 对齐。红线=默认不指控,四门缺一即静默;a strategic "window worth considering" must never render as a mistake card.',
   },
 
   // ─── deleted (no emitter; legend / deep-dive text may remain) ────────────

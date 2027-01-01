@@ -110,7 +110,7 @@ export const enSettings = {
     "{tool} not found; install it and reopen Settings, or enter the full path",
   "settings.autoAnalyze.label": "Auto-analyze new matches",
   "settings.autoAnalyze.note":
-    "When a new live match is stored, analyze it automatically with the current default model (imported logs don't trigger it).",
+    "When a new live match is stored, analyze it automatically with the current default model (imported logs don't trigger it). Usually 3 AI calls per match (analysis, deep dive, comparison); for a shuffle, 3 per round.",
   "settings.autoAnalyze.offSaved": "Auto-analysis turned off",
   "settings.autoAnalyze.onSaved": "Auto-analysis turned on",
   "settings.selfReview.label": "AI self-review",

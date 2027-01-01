@@ -143,6 +143,10 @@ export function refusedControlBehindTag<
       );
 }
 
+export function renderEnemyCcDrTag(category: string, level: string): string {
+  return ` [DR: ${category} ${level}]`;
+}
+
 type OutgoingMiss = NonNullable<ICombatUnit["missesOut"]>[number];
 
 /** The tag of a friendly control the log says did not land and no other line
@@ -645,7 +649,7 @@ export function prepareTimelineSetup(ctx: Pick<TimelineCtx, "params">) {
           // tell which tier applied, and the observed span remains intact.
           return app.drInfo.level === "Immune"
             ? ""
-            : ` [DR: ${app.drInfo.category} ${app.drInfo.level}]`;
+            : renderEnemyCcDrTag(app.drInfo.category, app.drInfo.level);
     }
     return "";
   }

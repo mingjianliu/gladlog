@@ -10,8 +10,10 @@
 // analysisDataReady/ensureAnalysisData/englishNameIndex (so it does not depend
 // on the microtask timing of the real 12MB load and can reproduce the
 // "not loaded → healed" two-phase state deterministically).
-import { act, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { loadRealMatchFixture } from "../../../../../test/fixtures/loadFixture";
 
 const mockState = vi.hoisted(() => ({
   ready: false,
@@ -23,6 +25,7 @@ vi.mock("@gladlog/analysis", async (importOriginal) => {
   return {
     ...actual,
     analysisDataReady: () => mockState.ready,
+    analysisDataEpoch: () => (mockState.ready ? 7 : 0),
     ensureAnalysisData: () =>
       new Promise<void>((resolve) => {
         mockState.resolveEnsure = () => {
@@ -35,11 +38,11 @@ vi.mock("@gladlog/analysis", async (importOriginal) => {
     // real dynamic JSON import keeps the ordering deterministic.
     englishNameIndex: () =>
       mockState.ready ? new Map([["Tranquility", ["740"]]]) : null,
+    heroBuildGroupOf: () => (mockState.ready ? "Oracle" : "*"),
   };
 });
 
-// Must be imported after vi.mock so we get the stubbed module graph.
-import { ProComparisonVerified } from "./ProComparisonVerified";
+let ProComparisonVerified: typeof import("./ProComparisonVerified").ProComparisonVerified;
 
 const result = {
   verifiedComparison: { dims: [], facts: {} },
@@ -55,9 +58,13 @@ const result = {
   },
 };
 
-beforeEach(() => {
+beforeEach(async () => {
+  cleanup();
   mockState.ready = false;
   mockState.resolveEnsure = null;
+  // Each cold start needs a fresh page, including its shared table promise.
+  vi.resetModules();
+  ({ ProComparisonVerified } = await import("./ProComparisonVerified"));
   (window as any).__gladlogFixture = {
     compare: {
       getCached: vi.fn().mockResolvedValue(result),
@@ -91,5 +98,30 @@ describe("ProComparisonVerified rich memo 自愈(dataReady 门)", () => {
     });
 
     expect(container.querySelector('[title="Tranquility"]')).not.toBeNull();
+  });
+});
+
+// 第 6 单复审 t6r1:天赋表没载完时英雄天赋组是「*」,比批量问的那一格粗。
+describe("ProComparisonVerified 冷启动", () => {
+  it("表没载完:不自动补,按钮也按不了;载完后用算准的天赋组补一次", async () => {
+    const run = vi.fn().mockResolvedValue("saved");
+    const bridge = window.__gladlogFixture as unknown as {
+      compare: Record<string, unknown>;
+      analysis?: unknown;
+    };
+    bridge.compare.run = run;
+    bridge.compare.getCached = vi.fn().mockResolvedValue(null);
+    bridge.analysis = { getState: async () => ({ cached: { findings: [] } }) };
+    render(
+      <ProComparisonVerified source={loadRealMatchFixture()} matchId="m1" />,
+    );
+    const settle = () => act(() => new Promise((r) => setTimeout(r, 30)));
+    await settle();
+    expect(run).not.toHaveBeenCalled();
+    expect(screen.getByRole("button")).toHaveProperty("disabled", true);
+    mockState.resolveEnsure?.();
+    await settle();
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run.mock.calls[0]![0]).toMatchObject({ heroGroup: "Oracle" });
   });
 });

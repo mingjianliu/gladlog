@@ -83,6 +83,7 @@ import {
 } from "./dampening";
 import { isEffectHolderUnit } from "./effectHolder";
 import { isStolenAuraAcquisition } from "./enemyDefensives";
+import { epochWeakMap } from "./epochCache";
 import { pressRowsWithHidden } from "./hiddenPress";
 import { isRoundLandedDamageRow } from "./incomingPressure";
 import { logInstantOf } from "./logEra";
@@ -318,7 +319,7 @@ export const EFFECT_START_AFTER_S = 2;
  * totem or a guardian is not that — 9c6ab747: The Hunt's DoT left its player
  * target at 83.9 and sat on a Jade Serpent Statue until 85.1, and a kick at
  * 84.7 read `ourBurst=The Hunt`. */
-const AURA_INDEX = new WeakMap<
+const AURA_INDEX = epochWeakMap<
   object,
   Array<{ destId: string; iv: IAuraInterval }>
 >();
@@ -926,7 +927,7 @@ function oppositeReactionOf(
 
 /** Non-player units' aura intervals (pets, guardians, totems), the
  * counterpart of `auraIndexOf` for T323's second reading. */
-const OTHER_AURA_INDEX = new WeakMap<
+const OTHER_AURA_INDEX = epochWeakMap<
   AtomicArenaCombat,
   Array<{ destId: string; reaction: unknown; iv: IAuraInterval }>
 >();
@@ -1909,7 +1910,7 @@ export function cutAtRoundEnd(
 /** every unit's aura intervals (pets, totems and guardians included), once
  * per combat; `holder` = the unit is one an effect runs on
  * (`isEffectHolderUnit`) */
-const ALL_AURA_INDEX = new WeakMap<
+const ALL_AURA_INDEX = epochWeakMap<
   object,
   Array<{ iv: IAuraInterval; holder: boolean }>
 >();

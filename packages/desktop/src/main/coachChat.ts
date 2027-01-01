@@ -27,6 +27,7 @@ import {
   buildCoachSystemPrompt,
 } from "./ai";
 import { API_MAX_TOKENS } from "./aiBudgets";
+import { byClick } from "./aiQuit";
 import { type AnalysisResult, selfReviewMatches } from "./analysis";
 import {
   chatEventMenu,
@@ -344,146 +345,151 @@ export function createCoachChatService(deps: {
       };
     },
 
-    send: asAiJob(async function (input: {
-      matchId: string;
-      question: string;
-      lang: Language;
-      seed?: ChatSeed;
-      evidence?: ChatEvidence;
-    }): Promise<ChatSendResult> {
-      const { backend, lang, cmd, isCli, selfReviewOn } = ctx();
-      if (!isCli) return { status: "unsupported" };
-      // The thread written below is this language's: a question (and seed)
-      // pinned in another language, or untagged, must not land in it.
-      if (input.lang !== lang) return { status: "lang-mismatch" };
-      // The input crosses the IPC untyped; a question that is not text would
-      // be written into the thread and the match record as-is.
-      if (typeof input.question !== "string")
-        return { status: "error", message: "question must be a string" };
-      if (inFlight.has(input.matchId)) return { status: "busy" };
-      const askedAt = Date.now();
-      const evidence = readChatEvidence(input.evidence);
-      const path = chatPath(deps.matchesDir, input.matchId, lang);
-      const doc = readDoc(path);
-      let thread = doc.threads[backend];
-      if (!thread) {
-        const sess = findAnalysisSession(
-          deps.matchesDir,
-          input.matchId,
-          lang,
-          backend,
-          selfReviewOn,
-        );
-        if (!sess && !input.seed) return { status: "not-ready" };
-        thread = {
-          sessionId: sess?.sessionId ?? "",
-          model:
-            sess?.model ??
-            resolveAiModel({
-              aiBackend: backend as AiBackend,
-              aiModels: deps.getSettings().aiModels,
-            }),
-          messages: [],
-        };
-      }
-      // The stored name goes on a command line. One this app does not offer
-      // (retired, or a damaged file) is not resumed: a new session starts, on
-      // the model in the settings, with the messages so far.
-      if (!isKnownModel(backend, thread.model))
-        thread = {
-          ...thread,
-          sessionId: "",
-          model: resolveAiModel({
-            aiBackend: backend as AiBackend,
-            aiModels: deps.getSettings().aiModels,
-          }),
-        };
-      const ac = new AbortController();
-      inFlight.set(input.matchId, ac);
-      try {
-        let reply: string;
-        if (input.seed) {
-          // Self-healing / no-session seeding: a fresh session whose seed
-          // carries context + conclusions + history + the new question
-          const seeded = await seedNewSession({
-            backend: backend as CliChatBackend,
-            cmd,
-            lang,
-            model: thread.model,
-            seed: input.seed,
-            history: thread.messages,
-            question: input.question,
-            eventMenu: chatEventMenu(evidence),
-            signal: ac.signal,
-          });
-          thread.sessionId = seeded.sessionId;
-          reply = seeded.reply;
-        } else if (!thread.sessionId) {
-          // Nothing to resume (a reviewed analysis without a captured
-          // session): the renderer builds a seed and calls again.
-          return { status: "need-reseed" };
-        } else {
-          try {
-            reply = await chatRunner({
-              backend: backend as CliChatBackend,
-              cmd,
-              sessionId: thread.sessionId,
-              question: withAnalysisBlockInstruction(input.question),
-              model: thread.model,
-              signal: ac.signal,
+    send: asAiJob(
+      byClick(
+        "coach chat",
+        async function (input: {
+          matchId: string;
+          question: string;
+          lang: Language;
+          seed?: ChatSeed;
+          evidence?: ChatEvidence;
+        }): Promise<ChatSendResult> {
+          const { backend, lang, cmd, isCli, selfReviewOn } = ctx();
+          if (!isCli) return { status: "unsupported" };
+          // The thread written below is this language's: a question (and seed)
+          // pinned in another language, or untagged, must not land in it.
+          if (input.lang !== lang) return { status: "lang-mismatch" };
+          // The input crosses the IPC untyped; a question that is not text would
+          // be written into the thread and the match record as-is.
+          if (typeof input.question !== "string")
+            return { status: "error", message: "question must be a string" };
+          if (inFlight.has(input.matchId)) return { status: "busy" };
+          const askedAt = Date.now();
+          const evidence = readChatEvidence(input.evidence);
+          const path = chatPath(deps.matchesDir, input.matchId, lang);
+          const doc = readDoc(path);
+          let thread = doc.threads[backend];
+          if (!thread) {
+            const sess = findAnalysisSession(
+              deps.matchesDir,
+              input.matchId,
               lang,
-            });
-          } catch (err) {
+              backend,
+              selfReviewOn,
+            );
+            if (!sess && !input.seed) return { status: "not-ready" };
+            thread = {
+              sessionId: sess?.sessionId ?? "",
+              model:
+                sess?.model ??
+                resolveAiModel({
+                  aiBackend: backend as AiBackend,
+                  aiModels: deps.getSettings().aiModels,
+                }),
+              messages: [],
+            };
+          }
+          // The stored name goes on a command line. One this app does not offer
+          // (retired, or a damaged file) is not resumed: a new session starts, on
+          // the model in the settings, with the messages so far.
+          if (!isKnownModel(backend, thread.model))
+            thread = {
+              ...thread,
+              sessionId: "",
+              model: resolveAiModel({
+                aiBackend: backend as AiBackend,
+                aiModels: deps.getSettings().aiModels,
+              }),
+            };
+          const ac = new AbortController();
+          inFlight.set(input.matchId, ac);
+          try {
+            let reply: string;
+            if (input.seed) {
+              // Self-healing / no-session seeding: a fresh session whose seed
+              // carries context + conclusions + history + the new question
+              const seeded = await seedNewSession({
+                backend: backend as CliChatBackend,
+                cmd,
+                lang,
+                model: thread.model,
+                seed: input.seed,
+                history: thread.messages,
+                question: input.question,
+                eventMenu: chatEventMenu(evidence),
+                signal: ac.signal,
+              });
+              thread.sessionId = seeded.sessionId;
+              reply = seeded.reply;
+            } else if (!thread.sessionId) {
+              // Nothing to resume (a reviewed analysis without a captured
+              // session): the renderer builds a seed and calls again.
+              return { status: "need-reseed" };
+            } else {
+              try {
+                reply = await chatRunner({
+                  backend: backend as CliChatBackend,
+                  cmd,
+                  sessionId: thread.sessionId,
+                  question: withAnalysisBlockInstruction(input.question),
+                  model: thread.model,
+                  signal: ac.signal,
+                  lang,
+                });
+              } catch (err) {
+                if (ac.signal.aborted)
+                  return { status: "error", message: CHAT_STOPPED_MESSAGE };
+                // a new session would be a second call beside this one
+                if (mayStillRun(err)) throw err;
+                return { status: "need-reseed" }; // the renderer builds a seed and calls again
+              }
+            }
             if (ac.signal.aborted)
               return { status: "error", message: CHAT_STOPPED_MESSAGE };
-            // a new session would be a second call beside this one
-            if (mayStillRun(err)) throw err;
-            return { status: "need-reseed" }; // the renderer builds a seed and calls again
+            // The reply carries the analysis block the question asked for
+            // (coachChatAnalysis.ts). The player sees, and the thread keeps, the
+            // answer without it; the steps go into the match record below.
+            const { answer, block } = splitAnalysisBlock(reply);
+            const now = Date.now();
+            thread.messages = [
+              ...thread.messages,
+              { role: "user", content: input.question, at: now },
+              { role: "assistant", content: answer, at: now },
+            ];
+            doc.threads[backend] = thread;
+            writeDoc(deps.matchesDir, input.matchId, path, doc);
+            // The match record (GH #262): one turn per answered question, with
+            // the backend and model that actually answered, the analysis steps
+            // the reply's block gave (none when it is missing or unreadable) and
+            // the citations the match confirms. Best-effort: the thread above is
+            // what the chat itself reads.
+            try {
+              appendMatchTurn(deps.matchesDir, input.matchId, {
+                turnId: randomUUID(),
+                askedAt,
+                backend,
+                model: thread.model,
+                question: input.question,
+                analysis: parseAnalysisSteps(block, evidence),
+                answer,
+              });
+            } catch {
+              recordProductionFailure("coachChat.writeTurn");
+              /* a failed record write must not fail an answered question */
+            }
+            return { status: "ok", reply: answer };
+          } catch (err) {
+            return {
+              status: "error",
+              message: err instanceof Error ? err.message : String(err),
+            };
+          } finally {
+            inFlight.delete(input.matchId);
           }
-        }
-        if (ac.signal.aborted)
-          return { status: "error", message: CHAT_STOPPED_MESSAGE };
-        // The reply carries the analysis block the question asked for
-        // (coachChatAnalysis.ts). The player sees, and the thread keeps, the
-        // answer without it; the steps go into the match record below.
-        const { answer, block } = splitAnalysisBlock(reply);
-        const now = Date.now();
-        thread.messages = [
-          ...thread.messages,
-          { role: "user", content: input.question, at: now },
-          { role: "assistant", content: answer, at: now },
-        ];
-        doc.threads[backend] = thread;
-        writeDoc(deps.matchesDir, input.matchId, path, doc);
-        // The match record (GH #262): one turn per answered question, with
-        // the backend and model that actually answered, the analysis steps
-        // the reply's block gave (none when it is missing or unreadable) and
-        // the citations the match confirms. Best-effort: the thread above is
-        // what the chat itself reads.
-        try {
-          appendMatchTurn(deps.matchesDir, input.matchId, {
-            turnId: randomUUID(),
-            askedAt,
-            backend,
-            model: thread.model,
-            question: input.question,
-            analysis: parseAnalysisSteps(block, evidence),
-            answer,
-          });
-        } catch {
-          recordProductionFailure("coachChat.writeTurn");
-          /* a failed record write must not fail an answered question */
-        }
-        return { status: "ok", reply: answer };
-      } catch (err) {
-        return {
-          status: "error",
-          message: err instanceof Error ? err.message : String(err),
-        };
-      } finally {
-        inFlight.delete(input.matchId);
-      }
-    }),
+        },
+      ),
+    ),
 
     async cancel(matchId: string): Promise<void> {
       inFlight.get(matchId)?.abort();

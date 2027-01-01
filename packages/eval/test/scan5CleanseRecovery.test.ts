@@ -87,10 +87,12 @@ it("rejects a team accusation across the queued second Purify recharge", () => {
   check([0, 1, 8.5], 6.1);
   expect.soft(violate).toHaveBeenCalledTimes(2);
   check([0, 1, 8.5], 9);
-  check([0, 1, 8.5], 6, "ready");
   expect.soft(violate).toHaveBeenCalledTimes(2);
+  // ruling 34: a ready Mass Dispel does not carry the accusation
+  check([0, 1, 8.5], 6, "ready");
+  expect.soft(violate).toHaveBeenCalledTimes(3);
   check([0, 1, 8.5], 6, "spent");
-  expect(violate).toHaveBeenCalledTimes(3);
+  expect(violate).toHaveBeenCalledTimes(4);
 });
 
 it.each([false, true])("accounts for the Imp Lord replacement with a spent permanent Imp: %s", (petOut) => {

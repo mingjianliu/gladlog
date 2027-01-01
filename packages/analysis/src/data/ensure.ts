@@ -28,20 +28,19 @@ export async function ensureAnalysisData(): Promise<void> {
   ]);
 }
 
-/** Synchronous readiness probe (for the UI: skip one setState round-trip when
- * everything is already loaded). Testing only the talent gate is strictly
- * speaking not enough — all three datasets are ensured together — but
- * talentDataReady is kept as the conservative representative: all three
- * imports are kicked off in the same batch and finish at almost the same
- * moment, and the probe only ever saves one re-render, so a false negative is
- * harmless. */
-export const analysisDataReady = (): boolean => talentDataReady();
-
-/** Which of the three lazy tables are in, as a bit set — exact, unlike
- * `analysisDataReady`'s representative. A cache of a reading that may fall
- * back before a table loads keys on this (utils/combatMemo.ts), so a result
- * computed against a missing table is never served once the table is there. */
+/** Which of the three lazy tables are in, as a bit set. A cache
+ * of a reading that may fall back before a table loads keys on this
+ * (utils/combatMemo.ts, utils/epochCache.ts), so a result computed against a
+ * missing table is never served once the table is there. */
 export const analysisDataEpoch = (): number =>
   (spellNamesReady() ? 1 : 0) |
   (talentDataReady() ? 2 : 0) |
   (heroTalentsReady() ? 4 : 0);
+
+/** Every table is in — the synchronous form of "`ensureAnalysisData()` has
+ * resolved", and the only readiness there is to ask for: whatever is sent to
+ * a model or written to disk is built from a ready state, never from some of
+ * the tables. It used to answer for the talents alone ("all three finish at
+ * almost the same moment"); the names land up to half a second later, and a
+ * prompt built in between printed `47770` for Roll Dice. */
+export const analysisDataReady = (): boolean => analysisDataEpoch() === 7;

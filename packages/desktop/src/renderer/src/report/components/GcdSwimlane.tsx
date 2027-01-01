@@ -27,6 +27,7 @@ import type { VulnBand } from "../derive/vulnWindows";
 import { SpellIcon } from "./SpellIcon";
 import { TeamDot } from "./TeamDot";
 import { UnitName } from "./UnitName";
+import { useAnalysisDataEpoch } from "./useAnalysisData";
 
 const PX_PER_SEC = 16;
 const GCD_MS = 1500;
@@ -534,11 +535,13 @@ export function GcdSwimlane({
     [],
   );
 
+  const dataEpoch = useAnalysisDataEpoch();
   const castsByUnit = useMemo(() => {
     const map: Record<string, ReturnType<typeof deriveCasts>> = {};
     for (const tr of tracks) map[tr.unitId] = deriveGcdCasts(source, tr.unitId);
     return map;
-  }, [source, tracks]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [source, tracks, dataEpoch]);
 
   // Group by team: friendly columns on the left, enemy columns on the right,
   // with a divider drawn at the boundary.

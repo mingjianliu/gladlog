@@ -17,19 +17,23 @@ import type { BatchStatus } from "../src/renderer/src/batch/batchAnalysis";
 const status: { current: BatchStatus } = {
   current: {
     running: false,
+    starting: false,
     total: 0,
     done: 0,
     ok: 0,
     skipped: 0,
     failed: 0,
+    compareFailed: 0,
     currentLabels: [],
     cancelled: false,
     finishedAt: null,
+  noData: false,
   },
 };
 
 vi.mock("../src/renderer/src/batch/batchAnalysis", () => ({
   startBatch: vi.fn(),
+  reserveBatch: () => () => {},
   cancelBatch: vi.fn(),
   dismissBatchSummary: vi.fn(),
   getBatchStatus: () => status.current,
@@ -120,5 +124,45 @@ describe("批量栏:切换语言后状态文案跟着换", () => {
     expect(container.querySelector(".batch-progress")?.textContent).toBe(
       "Analyzing 1/3 · Nov 14 22:05 · 3v3 / abcd1234",
     );
+  });
+
+  it.each([
+    [
+      0,
+      "批量完成:成功 3 · 跳过 1 · 失败 0",
+      "Batch done: 3 succeeded · 1 skipped · 0 failed",
+    ],
+    [
+      1,
+      "批量完成:成功 3 · 跳过 1 · 失败 0 · 对比未完成 1 场",
+      "Batch done: 3 succeeded · 1 skipped · 0 failed · comparison unfinished in 1 match",
+    ],
+    [
+      2,
+      "批量完成:成功 3 · 跳过 1 · 失败 0 · 对比未完成 2 场",
+      "Batch done: 3 succeeded · 1 skipped · 0 failed · comparison unfinished in 2 matches",
+    ],
+  ])("小结:对比未完成 %i 场(没有就不提)", async (n, zh, en) => {
+    status.current = {
+      ...idle,
+      total: 4,
+      done: 4,
+      ok: 3,
+      skipped: 1,
+      compareFailed: n,
+      finishedAt: 1,
+    };
+    const { container } = render(
+      <LangProvider>
+        <ToEnglish />
+        <BatchAnalyzeBar metas={[]} />
+      </LangProvider>,
+    );
+    const text = () => container.querySelector(".batch-summary")?.textContent;
+    await waitFor(() => expect(text()).toBe(zh));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("to-en"));
+    });
+    expect(text()).toBe(en);
   });
 });

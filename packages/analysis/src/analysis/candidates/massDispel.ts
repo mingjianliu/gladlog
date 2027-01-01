@@ -4,6 +4,10 @@
  * the priest owner's MD sat ready and the strategic reasons to hold it were
  * demonstrably absent.
  *
+ * PAUSED since 2027-01-01 (user ruling 37): not assembled until a value model
+ * prices a Mass Dispel. The switch is the `md-cyclone-window` status in
+ * data/candidateTypeRegistry.ts.
+ *
  * Domain red line (user ruling 2026-08-20, verbatim constraint): MD is a
  * STRATEGIC ability — long CD, and the only removal for Ice Block / Divine
  * Shield. Holding it while the enemy's key abilities are unspent is often
@@ -50,10 +54,10 @@ import {
 import { chargesAvailableAt, ICE_BLOCK_SPELL_ID } from "../../utils/cooldowns";
 import { toRenderSecond } from "../../utils/renderGrid";
 import { PROVEN, type Say, STANDING } from "../../utils/stackReadiness";
+import { roomFor } from "../../utils/wholeLists";
 import { accusing } from "../accusedButtons";
 import { CandidateEvent } from "../types";
 import { CD_HOARD_CRISIS_HP_PCT, type ICrisisMoment } from "./cooldownTiming";
-import { roomFor } from "../../utils/wholeLists";
 
 export const MD_SPELL_ID = "32375";
 export const CYCLONE_SPELL_ID = "33786";

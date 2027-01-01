@@ -42,6 +42,7 @@ import {
   compareDroppedReason,
 } from "../shared/compareDropped";
 import type { Language } from "../shared/i18n/index";
+import type { BatchCompare, CompareOutcome } from "../shared/protocol";
 import {
   type AiBackend,
   type AnthropicLike,
@@ -51,10 +52,18 @@ import {
 import { API_MAX_TOKENS } from "./aiBudgets";
 import { recordAiDebug } from "./aiDebugLog";
 import { AiError, aiErrorDetail, publicAiError } from "./aiErrors";
+import { aiQuitting, freeToAsk, type Permit, withPermit } from "./aiQuit";
+import {
+  type AutoHold,
+  BATCH_WAIT_MS,
+  type BatchOwnership,
+  createBatchOwnership,
+} from "./batchOwnership";
 import { asAiJob, cliCallsEnding } from "./localAiBackends";
 import { quietEmit } from "./page";
+import { replyOf } from "./replyOf";
 
-type CompareInput = {
+export type CompareInput = {
   matchId: string;
   healerMetrics: Record<string, number | null>;
   /** P2: the enemy comp signature (enemyCompSignature); when it hits a comp
@@ -72,6 +81,9 @@ type CompareInput = {
    * 发起),不是用户点按钮。只影响 running 状态的解释文案;住 main 是为了
    * 重挂载后不丢(agy review #2)。 */
   autoTriggered?: boolean;
+  /** For one nobody pressed a button for: the language of the analysis it
+   * belongs to. Not started when that is no longer the current one. */
+  contentLang?: Language;
 };
 export type CompareResult = {
   verifiedComparison: VerifiedComparison;
@@ -140,7 +152,8 @@ function isCacheableCompareResult(result: CompareResult): boolean {
  * 永久结论。因此 getState 依旧内存优先、磁盘兜底。
  */
 type CompareState =
-  | { phase: "idle" }
+  /** hold: nothing starts here by itself, and why (batchOwnership.ts). */
+  | { phase: "idle"; hold?: AutoHold }
   /** startedAt(2026-08-05 生产反馈):CLI 后端整段返回、无中途 delta,跑一次
    * 是分钟级;renderer 靠这个时间戳在重挂载后仍能显示真实已耗时,证明
    * 「在跑」而不是「卡死」。autoTriggered 见 CompareInput。 */
@@ -164,6 +177,16 @@ const revisionKeyOf = (corpus: ReferenceCorpus, result: CompareResult) =>
 
 const major = (v: string) => v.split(".").slice(0, 2).join(".");
 
+/** `work`, or the abort if that comes first. */
+const orAborted = (work: Promise<unknown>, signal: AbortSignal) =>
+  Promise.race([
+    work,
+    new Promise<void>((res) => {
+      if (signal.aborted) res();
+      signal.addEventListener("abort", () => res(), { once: true });
+    }),
+  ]);
+
 export type CompareService = ReturnType<typeof createCompareService>;
 
 export function createCompareService(deps: {
@@ -180,24 +203,40 @@ export function createCompareService(deps: {
   gameBuild: () => string;
   matchesDir: string;
   emit: (channel: string, payload: unknown) => void;
+  /** Shared with the analysis service. */
+  ownership?: BatchOwnership;
 }) {
+  const ownership = deps.ownership ?? createBatchOwnership();
   const emit = quietEmit(deps.emit);
   /**
-   * The generation counter is bucketed **per matchId** (fixed 2026-08-02). It
-   * used to be one counter for the whole service, so "match A's comparison is
-   * still in flight and the user switches to match B and hits analyze again"
-   * made A's run hit a generation mismatch and bail with a bare return — no
-   * done, no error, no compare.json — leaving A's cohort panel blank forever
-   * with no trace of why. A local CLI backend takes minutes per call
-   * (TIMEOUT_MS=300s in localAiBackends), so that overlap window is wide; this
-   * is one of the causes behind the user's "sometimes it doesn't show up".
-   * Semantics: a re-run of the *same* match still supersedes the previous one
-   * (the new result overwrites it, and we must not emit two `done`s); different
-   * matches never interfere. Entries are never deleted — the count has to grow
-   * monotonically per matchId, otherwise "B finishes and clears it, C starts
-   * back at 1" would collide with an A (gen 1) that is still in flight.
+   * The comparison in flight, at most one **per matchId** (2026-08-02: one
+   * counter for the whole service made a run on match B throw match A's away,
+   * and A's panel stayed blank). Another run of the *same* match replaces it;
+   * different matches never interfere.
+   *
+   * Cancelled or replaced = its signal is aborted, which stops the model call
+   * for real, and `run` settles once a local CLI is over, or did not stop in
+   * time (`replyOf`).
    */
-  const generations = new Map<string, number>();
+  type Run = {
+    by: "user" | "page" | "batch";
+    permit: Permit & { refused?: boolean };
+    ac: AbortController;
+    settled: Promise<unknown>;
+  };
+  const runs = new Map<string, Run>();
+  /** The signals of ended runs whose CLI was not known to be over then. */
+  const left = new Map<string, Set<AbortSignal>>();
+  const callsEnding = (matchId: string) => {
+    const ending = cliCallsEnding(left.get(matchId) ?? []);
+    if (!ending) left.delete(matchId);
+    return ending;
+  };
+  const leave = (matchId: string, signal: AbortSignal) => {
+    if (!cliCallsEnding([signal])) return;
+    left.set(matchId, (left.get(matchId) ?? new Set()).add(signal));
+  };
+  const language = (): Language => deps.getSettings().language ?? "zh";
   /** Terminal comparison states known to this process (see CompareState). */
   const states = new Map<string, StoredCompareState>();
 
@@ -241,26 +280,142 @@ export function createCompareService(deps: {
     });
   };
 
-  async function run(input: CompareInput): Promise<void> {
-    const myGen = (generations.get(input.matchId) ?? 0) + 1;
-    generations.set(input.matchId, myGen);
-    const superseded = () => generations.get(input.matchId) !== myGen;
-    // The commentary language is pinned once, here: the cache write, the
-    // in-memory terminal state and the done event all carry this one value.
-    const settings = deps.getSettings();
-    const lang: Language = settings.language ?? "zh";
-    states.set(input.matchId, {
-      phase: "running",
-      startedAt: Date.now(),
-      autoTriggered: input.autoTriggered === true,
-    });
+  /** The analysis it belongs to is not in the current language. */
+  const otherLanguage = ({ contentLang }: CompareInput) =>
+    contentLang !== undefined && contentLang !== language();
+
+  /**
+   * The user's click always runs. One nobody pressed a button for is judged in
+   * the tick that would start it, by what is so then and not by what the asker
+   * saw: whether it may (`ownership`), and whether it is still needed.
+   */
+  async function run(
+    input: CompareInput,
+    batch?: BatchCompare,
+  ): Promise<CompareOutcome> {
+    if (batch) return runForBatch(input, batch);
+    const { matchId } = input;
+    if (!input.autoTriggered) {
+      ownership.clicked(matchId, "compare");
+      return start(input, "user", freeToAsk("comparison"));
+    }
+    if (
+      otherLanguage(input) ||
+      !ownership.mayAuto(matchId, "compare", language()) ||
+      runs.has(matchId) ||
+      callsEnding(matchId) ||
+      readCached(matchId)
+    )
+      return "refused";
+    return start(
+      input,
+      "page",
+      ownership.permit(matchId, "compare", language()),
+    );
+  }
+
+  /** The batch settles its unit with the answer, so it waits for a run that is
+   * in its way (the user's; one the page or another language began before the
+   * batch did) and then looks again. The wait has a limit, and stops nobody. */
+  async function runForBatch(
+    input: CompareInput,
+    { id, again }: BatchCompare,
+  ): Promise<CompareOutcome> {
+    const { matchId } = input;
+    const until = Date.now() + BATCH_WAIT_MS;
+    const over = ownership.over();
+    for (;;) {
+      if (over?.aborted) return "stopped";
+      if (otherLanguage(input)) return "refused";
+      if (!ownership.owns(matchId)) return "stopped";
+      const before = runs.get(matchId);
+      if (before) {
+        if (await ownership.waitFor(before.settled, until, over)) continue;
+        return over?.aborted ? "stopped" : "unsaved";
+      }
+      const lang = language();
+      if (
+        readCached(matchId) &&
+        (!again || ownership.fresh(matchId, "compare", lang))
+      )
+        return "saved";
+      if (callsEnding(matchId) || !ownership.admits(matchId, "compare", lang))
+        return "unsaved";
+      const outcome = await start(
+        input,
+        "batch",
+        ownership.batchPermit(id, matchId, "compare", lang),
+      );
+      // the user's click took its place
+      if (outcome === "stopped" && runs.has(matchId)) continue;
+      return outcome;
+    }
+  }
+
+  /** Takes the match; a run in the way is stopped. */
+  function start(
+    input: CompareInput,
+    by: Run["by"],
+    permit: Run["permit"],
+  ): Promise<CompareOutcome> {
+    const { matchId } = input;
+    const before = runs.get(matchId);
+    const mine: Run = {
+      permit,
+      by,
+      ac: new AbortController(),
+      settled: Promise.resolve(),
+    };
+    runs.set(matchId, mine);
+    if (before) {
+      before.ac.abort();
+      leave(matchId, before.ac.signal);
+    }
+    const result = own(input, mine);
+    mine.settled = result.catch(() => {});
+    return result;
+  }
+
+  async function own(input: CompareInput, mine: Run): Promise<CompareOutcome> {
+    const { matchId } = input;
+    const { signal } = mine.ac;
     try {
-      await runInner(input, superseded, lang);
-    } catch (err) {
-      // Superseded by a later run of the same match: stay silent (that run
-      // emits and records its own state).
-      if (superseded()) return;
-      emitError(input.matchId, err, settings);
+      // The commentary language is pinned once, here: the cache write, the
+      // in-memory terminal state and the done event all carry this one value.
+      const settings = deps.getSettings();
+      const lang: Language = settings.language ?? "zh";
+      states.set(matchId, {
+        phase: "running",
+        startedAt: Date.now(),
+        autoTriggered: input.autoTriggered === true,
+      });
+      try {
+        const ending = callsEnding(matchId);
+        if (ending) await orAborted(ending.confirmed, signal);
+        signal.throwIfAborted();
+        const outcome = await withPermit(mine.permit, () =>
+          runInner(input, mine, lang),
+        );
+        ownership.ended(matchId, "compare", lang, outcome === "saved");
+        return outcome;
+      } catch (err) {
+        const refused = mine.permit.refused && !aiQuitting();
+        if (!signal.aborted && !refused) {
+          ownership.ended(matchId, "compare", lang, false);
+          emitError(matchId, err, settings);
+          return "unsaved";
+        }
+        // Replaced: that run has the state now. Cancelled: nothing is known
+        // of this match but what is on disk.
+        if (runs.get(matchId) === mine) {
+          states.delete(matchId);
+          emit("gladlog:compare:cancelled", { matchId });
+        }
+        return refused ? "refused" : "stopped";
+      }
+    } finally {
+      leave(matchId, signal);
+      if (runs.get(matchId) === mine) runs.delete(matchId);
     }
   }
 
@@ -274,17 +429,18 @@ export function createCompareService(deps: {
    */
   async function runInner(
     input: CompareInput,
-    superseded: () => boolean,
+    { permit, ac: { signal } }: Run,
     lang: Language,
-  ): Promise<void> {
+  ): Promise<CompareOutcome> {
     const corpus = deps.loadCorpus();
     // 环境缺件(没装/没载到语料),不是这场对局的结论 → 不落盘,重启后重试。
     if (!corpus) throw new AiError("NO_CORPUS", "noCorpus");
     const settings = deps.getSettings();
-    /** 磁盘缓存的唯一写入口(读侧是 getCached,判据共用
-     *  isCacheableCompareResult)。best-effort:写不进去也还有内存终态兜着。 */
-    const writeCache = (result: CompareResult) => {
-      if (!isCacheableCompareResult(result)) return;
+    /** 磁盘缓存的唯一写入口(读侧是 readCached,判据共用
+     *  isCacheableCompareResult)。best-effort:写不进去也还有内存终态兜着,
+     *  但返回值会说没存上(下次启动还会再补)。 */
+    const writeCache = (result: CompareResult): CompareOutcome => {
+      if (!isCacheableCompareResult(result)) return "unsaved";
       const dir = join(deps.matchesDir, input.matchId);
       try {
         mkdirSync(dir, { recursive: true });
@@ -305,8 +461,10 @@ export function createCompareService(deps: {
           "utf-8",
         );
         renameSync(tmp, join(dir, "compare.json"));
+        return "saved";
       } catch {
-        /* cache write best-effort — the in-memory terminal state still covers us */
+        // best-effort — the in-memory terminal state still covers us
+        return "unsaved";
       }
     };
 
@@ -363,9 +521,9 @@ export function createCompareService(deps: {
       // 2026-08-22 之前这里「故意不写盘」,理由是重算很便宜;但便宜的是 CPU,
       // 贵的是它把「已经算过、算不出来」这件事只存在内存里:重启一次就退回
       // 未知,renderer 的自动补跑于是每次重启后重跑一遍(GH #27)。
-      writeCache(result);
+      const outcome = writeCache(result);
       emitDone(input.matchId, result, lang);
-      return;
+      return outcome;
     }
 
     // a metric the corpus counts another way than this code is not ranked: an
@@ -412,37 +570,33 @@ export function createCompareService(deps: {
     const finish = (
       report: string | null,
       droppedReason: CompareDroppedReason | null,
-    ) => {
+    ): CompareOutcome => {
       const result: CompareResult = {
         verifiedComparison: vc,
         report,
         droppedReason,
         cellMeta,
       };
-      writeCache(result);
+      const outcome = writeCache(result);
       emitDone(input.matchId, result, lang);
+      return outcome;
     };
 
     if (vc.dims.length === 0) {
-      finish(null, "NO_DIMS");
-      return;
+      return finish(null, "NO_DIMS");
     }
     const client = resolveAiClient(settings, deps.clientFactory);
     if (!client) {
-      finish(null, "NO_API_KEY");
-      return;
+      return finish(null, "NO_API_KEY");
     }
 
     const prompt = buildExemplarLedPrompt(vc, cell, input.spec);
-    // nothing stops a comparison; its two calls are one piece of work
-    const { signal } = new AbortController();
-    /** One attempt. Returns null when superseded (caller must bail silently).
-     * `delta` only says the run is alive: the text stays in main until
-     * claimChecker has passed it, and `done` carries it (user ruling
-     * 2026-12-30). */
-    const attempt = async (p: string): Promise<string | null> => {
+    /** One attempt; throws once the run is stopped. `delta` only says the run
+     * is alive: the text stays in main until claimChecker has passed it, and
+     * `done` carries it (user ruling 2026-12-30). */
+    const attempt = async (p: string): Promise<string> => {
       let raw = "";
-      const stream = client.stream({
+      const stream = replyOf(client, {
         model: resolveAiModel(settings),
         max_tokens: API_MAX_TOKENS.compare,
         // The commentary language follows the coach reply-language setting
@@ -452,13 +606,12 @@ export function createCompareService(deps: {
         signal,
       });
       for await (const ev of stream) {
-        if (superseded()) return null;
         raw += ev.delta ?? "";
         if (ev.delta || ev.preview) {
           emit("gladlog:compare:delta", { matchId: input.matchId });
         }
       }
-      if (superseded()) return null;
+      signal.throwIfAborted();
       recordAiDebug({
         kind: "compare",
         matchId: input.matchId,
@@ -470,17 +623,20 @@ export function createCompareService(deps: {
       return raw;
     };
     let raw = await attempt(prompt);
-    if (raw == null) return;
     let check = claimChecker(raw, vc.facts);
     if (!check.ok && !cliCallsEnding([signal])) {
       // One repair round with the violations fed back (2026-08-12 probe:
       // 27/36 narrations died at this gate; the residual class the scrubbed
       // prompt can't prevent is model-authored numbers, which the retry
       // reliably reaches). Still hard-fail after the second strike — the gate
-      // itself is never loosened. Not beside a CLI that still runs.
-      raw = await attempt(buildRetryPrompt(prompt, raw, check.violations));
-      if (raw == null) return;
-      check = claimChecker(raw, vc.facts);
+      // itself is never loosened. Not beside a CLI that still runs; the
+      // page's own run may be refused it, and keeps the first answer's check.
+      try {
+        raw = await attempt(buildRetryPrompt(prompt, raw, check.violations));
+        check = claimChecker(raw, vc.facts);
+      } catch (err) {
+        if (!permit.refused) throw err;
+      }
     }
     // For Chinese commentary, verdict placeholders are substituted with the
     // Chinese text (placeholder resolution is still validated against the
@@ -504,18 +660,71 @@ export function createCompareService(deps: {
         prompt: "",
         raw: `claimChecker: ${check.violations.join("; ")}`,
       });
-      finish(null, "CLAIM_CHECK_FAILED");
-    } else finish(interpolate(raw, displayFacts), null);
+      return finish(null, "CLAIM_CHECK_FAILED");
+    }
+    return finish(interpolate(raw, displayFacts), null);
   }
+
+  /** The stored comparison, if it still holds. */
+  function readCached(matchId: string): CompareResult | null {
+    const fp = join(deps.matchesDir, matchId, "compare.json");
+    if (!existsSync(fp)) return null;
+    try {
+      const doc = JSON.parse(readFileSync(fp, "utf-8"));
+      // Cache key includes corpus version + COMPARE_PROMPT_VERSION: a rebuilt
+      // corpus (new patch, new distributions) or a change to the *comparison*
+      // prompt invalidates the stored report so we never serve numbers built
+      // against old distributions. Note this is COMPARE_PROMPT_VERSION and
+      // not the findings PROMPT_VERSION — they have no causal relation, and
+      // what coupling them cost is documented on COMPARE_PROMPT_VERSION.
+      const corpus = deps.loadCorpus();
+      if (corpus && doc.corpusVersion !== corpus.wowPatchVersion) return null;
+      if (doc.promptVersion !== COMPARE_PROMPT_VERSION) return null;
+      // Language is part of the cache key: change the commentary language
+      // and it regenerates (older caches have no language field → invalid)
+      const lang = deps.getSettings().language ?? "zh";
+      if (doc.language !== lang) return null;
+      const result: CompareResult = {
+        ...doc.result,
+        droppedReason: compareDroppedReason(doc.result.droppedReason),
+      };
+      // The metrics are recounted between two builds of one game version
+      // (`METRIC_REVISIONS`); a cache from before the key has none, which is
+      // right for every spec with no revised metric.
+      // With no table to ask (neither could be loaded) this code's own
+      // count still has to match.
+      const key: string = doc.metricRevisions ?? "";
+      if (
+        corpus
+          ? key !== revisionKeyOf(corpus, result)
+          : result.cellMeta && !countedAsNow(key, result.cellMeta.spec)
+      )
+        return null;
+      // 读写同谓词:老版本写下的 NO_API_KEY 缓存(结论只反映当时的设置)在
+      // 这里判为未命中,面板才能在 key 配好后重新跑 —— 修写侧对存量无效。
+      if (!isCacheableCompareResult(result)) return null;
+      return result;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Stops the comparison of one match, or of every match; `batch`: only
+   * those the batch started. Resolves when they are over (`Run`). */
+  async function cancel(matchId?: string, batch?: boolean): Promise<void> {
+    const stopped = [...runs].filter(
+      ([id, r]) =>
+        (matchId === undefined || id === matchId) &&
+        (!batch || r.by === "batch"),
+    );
+    for (const [, r] of stopped) r.ac.abort();
+    await Promise.all(stopped.map(([, r]) => r.settled));
+  }
+  ownership.onGivenUp(() => void cancel(undefined, true));
 
   return {
     run: asAiJob(run),
-    async cancel(): Promise<void> {
-      // Argument-less cancel (that is the preload signature): bump the
-      // generation of every known matchId, so each in-flight run bails quietly
-      // at its next superseded() checkpoint.
-      for (const [id, g] of generations) generations.set(id, g + 1);
-    },
+    cancel,
     /**
      * The renderer pulls this on mount and falls back to the file cache when
      * it comes back idle — see CompareState's doc comment. In-memory wins over
@@ -543,49 +752,12 @@ export function createCompareService(deps: {
             };
       }
       const cached = await this.getCached(matchId);
-      return cached ? { phase: "done", result: cached } : { phase: "idle" };
+      if (cached) return { phase: "done", result: cached };
+      const hold = ownership.hold(matchId);
+      return { phase: "idle", ...(hold && { hold }) };
     },
     async getCached(matchId: string): Promise<CompareResult | null> {
-      const fp = join(deps.matchesDir, matchId, "compare.json");
-      if (!existsSync(fp)) return null;
-      try {
-        const doc = JSON.parse(readFileSync(fp, "utf-8"));
-        // Cache key includes corpus version + COMPARE_PROMPT_VERSION: a rebuilt
-        // corpus (new patch, new distributions) or a change to the *comparison*
-        // prompt invalidates the stored report so we never serve numbers built
-        // against old distributions. Note this is COMPARE_PROMPT_VERSION and
-        // not the findings PROMPT_VERSION — they have no causal relation, and
-        // what coupling them cost is documented on COMPARE_PROMPT_VERSION.
-        const corpus = deps.loadCorpus();
-        if (corpus && doc.corpusVersion !== corpus.wowPatchVersion) return null;
-        if (doc.promptVersion !== COMPARE_PROMPT_VERSION) return null;
-        // Language is part of the cache key: change the commentary language
-        // and it regenerates (older caches have no language field → invalid)
-        const lang = deps.getSettings().language ?? "zh";
-        if (doc.language !== lang) return null;
-        const result: CompareResult = {
-          ...doc.result,
-          droppedReason: compareDroppedReason(doc.result.droppedReason),
-        };
-        // The metrics are recounted between two builds of one game version
-        // (`METRIC_REVISIONS`); a cache from before the key has none, which is
-        // right for every spec with no revised metric.
-        // With no table to ask (neither could be loaded) this code's own
-        // count still has to match.
-        const key: string = doc.metricRevisions ?? "";
-        if (
-          corpus
-            ? key !== revisionKeyOf(corpus, result)
-            : result.cellMeta && !countedAsNow(key, result.cellMeta.spec)
-        )
-          return null;
-        // 读写同谓词:老版本写下的 NO_API_KEY 缓存(结论只反映当时的设置)在
-        // 这里判为未命中,面板才能在 key 配好后重新跑 —— 修写侧对存量无效。
-        if (!isCacheableCompareResult(result)) return null;
-        return result;
-      } catch {
-        return null;
-      }
+      return readCached(matchId);
     },
   };
 }

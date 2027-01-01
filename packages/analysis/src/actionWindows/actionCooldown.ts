@@ -80,6 +80,7 @@ import { restatedFeint } from "./actionRestatedFeint";
 import { buildVariableProbe } from "./actionVariable";
 import type { AlternativeConstraint } from "./alternatives";
 import timers from "./baseTimers.json";
+import { temporaryCharge } from "./temporaryCharge";
 
 const gcdOnly = new Set(timers.ids);
 type Read = ReturnType<ReturnType<typeof makeReplayCooldown>>[number];
@@ -569,6 +570,10 @@ export function buildActionCooldown(
           : "Matched press and buff are inside the independent interval between charges",
       };
     }
+    function fixedGrant(since: number | null): AlternativeConstraint | undefined {
+      const grant = temporaryCharge(u, id, past, ms, since ?? undefined);
+      if (grant) return { key: "cooldown", required: true, ...grant, refs: [...refs, ...grant.refs] };
+    }
     function result(
       state: Reading["state"],
       code: string,
@@ -625,6 +630,8 @@ export function buildActionCooldown(
               fixedReturnCandidate(button, String(u.spec)) &&
               !cooldownMayReturnEarlyFor(u, button) && !conditionalCooldownsOf(button).length) &&
               (unitCooldownOf(u, r.id)?.charges ?? Infinity) <= 2;
+            const grant = fixed && fixedGrant(since);
+            if (grant) return grant;
             return {
               key: "cooldown", required: true, state: fixed ? "restricted" : "unknown",
               code: fixed ? "fixed-recharge" : waiting ? "early-return-unverified" : "shared-form-unverified",
@@ -743,6 +750,8 @@ export function buildActionCooldown(
           fixedReturnCandidate(r.id, String(u.spec)) &&
           (unitCooldownOf(u, r.id)?.charges ?? 1) <= 2
         ) {
+          const grant = fixedGrant(since);
+          if (grant) return grant;
           return result(
             "restricted",
             "fixed-recharge",

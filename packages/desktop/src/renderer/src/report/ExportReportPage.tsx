@@ -1,6 +1,7 @@
-import { ensureAnalysisData } from "@gladlog/analysis";
 import { useEffect, useState } from "react";
 
+import type { ExportPageState } from "../../../shared/exportPage";
+import { AnalysisDataError, loadAnalysisData } from "../analysisData";
 import { bridge } from "../bridge";
 import { useT } from "../i18n/LangProvider";
 import { MatchReport } from "./components/MatchReport";
@@ -11,9 +12,10 @@ import type { ReportSource, StoredMatch, StoredShuffle } from "./derive/types";
  * The off-screen page for C3 image export (hash route
  * `#export-report=<id>&round=&from=&to=`): it renders exactly the same
  * MatchReport as on screen (same derive, same components, same styles), then
- * sets `window.__gladlogExportReady` once the data is ready, fonts are loaded
- * and two frames have passed; the main process (exportImage.ts) polls that
- * flag and screenshots the whole page.
+ * sets `window.__gladlogExport` to "ready" once the data is ready, fonts are
+ * loaded and two frames have passed; the main process (exportImage.ts) polls
+ * it and screenshots the whole page. A page with nothing to photograph says
+ * which error instead, and no picture is taken of it.
  * No "export-only" second layout pass — a second drawing path is a second
  * source of lies.
  */
@@ -53,6 +55,7 @@ export function ExportReportPage({
   const [error, setError] = useState<
     | { kind: "notFound" }
     | { kind: "noRounds" }
+    | { kind: "noData" }
     | { kind: "thrown"; text: string }
     | null
   >(null);
@@ -63,10 +66,9 @@ export function ExportReportPage({
       try {
         // The spell-name / talent tables load in the background, and the
         // export is a one-shot screenshot, so we must wait for them before
-        // rendering — MatchReport's useMemo does not recompute when the tables
-        // finish loading, so rendering first bakes the degraded result into
-        // the PNG forever (agy review F2).
-        await ensureAnalysisData();
+        // rendering: what is drawn before would be in the PNG for good (agy
+        // review F2).
+        await loadAnalysisData();
         const doc = (await bridge().matches.get(matchId)) as {
           kind?: string;
           data?: unknown;
@@ -90,7 +92,12 @@ export function ExportReportPage({
           setSource(doc.data as StoredMatch);
         }
       } catch (e) {
-        if (alive) setError({ kind: "thrown", text: String(e) });
+        if (alive)
+          setError(
+            e instanceof AnalysisDataError
+              ? { kind: "noData" }
+              : { kind: "thrown", text: String(e) },
+          );
       }
     })();
     return () => {
@@ -99,7 +106,15 @@ export function ExportReportPage({
   }, [matchId, roundSeq]);
 
   useEffect(() => {
-    if (!source && !error) return;
+    const tell = (s: ExportPageState) => {
+      (window as unknown as { __gladlogExport?: ExportPageState }).__gladlogExport =
+        s;
+    };
+    if (error) {
+      tell(error.kind === "noData" ? "no-data" : "error");
+      return;
+    }
+    if (!source) return;
     let cancelled = false;
     void (async () => {
       try {
@@ -110,10 +125,7 @@ export function ExportReportPage({
       requestAnimationFrame(() =>
         requestAnimationFrame(() =>
           setTimeout(() => {
-            if (!cancelled)
-              (
-                window as unknown as { __gladlogExportReady?: boolean }
-              ).__gladlogExportReady = true;
+            if (!cancelled) tell("ready");
           }, 200),
         ),
       );
@@ -130,7 +142,9 @@ export function ExportReportPage({
           ? t("report.exportPage.notFound", { matchId })
           : error.kind === "noRounds"
             ? t("report.exportPage.noRounds")
-            : error.text}
+            : error.kind === "noData"
+              ? t("report.data.notExported")
+              : error.text}
       </div>
     );
   if (!source)

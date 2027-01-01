@@ -6,12 +6,13 @@ import {
   cancelBatch,
   dismissBatchSummary,
   getBatchStatus,
-  startBatch,
+  reserveBatch,
   subscribeBatch,
 } from "../batch/batchAnalysis";
 import { formatBatchItemLabel } from "../batch/itemLabel";
 import { bridge } from "../bridge";
 import { useT } from "../i18n/LangProvider";
+import { ReloadWindowButton } from "../report/components/AnalysisDataNotice";
 
 /**
  * Entry point for batch AI analysis (top of the match-list sidebar). Two ways
@@ -55,6 +56,9 @@ export function BatchAnalyzeBar({
   const selCount = selected?.size ?? 0;
 
   const start = async () => {
+    // before the first await: a second click finds the place taken
+    const startBatch = reserveBatch();
+    if (!startBatch) return;
     setEmptyNote(null);
     let analyzed: Set<string>;
     try {
@@ -82,11 +86,11 @@ export function BatchAnalyzeBar({
       id: m.id,
       label: { startTime: m.startTime, bracket: m.bracket },
     }));
+    void startBatch(items, { skipAnalyzed });
     if (items.length === 0) {
       setEmptyNote(selCount > 0 ? "selected" : "recent");
       return;
     }
-    void startBatch(items, { skipAnalyzed });
     // The batch owns the work set now; leftover checkmarks would only invite a
     // confusing second launch of the same matches.
     if (selCount > 0) onClearSelected?.();
@@ -115,15 +119,24 @@ export function BatchAnalyzeBar({
     return (
       <div className="batch-bar" data-testid="batch-bar">
         <span className="batch-summary">
-          {st.cancelled
-            ? t("batch.cancelledPrefix")
-            : t("batch.finishedPrefix")}
-          {t("batch.summary", {
-            ok: st.ok,
-            skipped: st.skipped,
-            failed: st.failed,
-          })}
+          {st.noData ? (
+            t("batch.noData", { n: st.total })
+          ) : (
+            <>
+              {st.cancelled
+                ? t("batch.cancelledPrefix")
+                : t("batch.finishedPrefix")}
+              {t("batch.summary", {
+                ok: st.ok,
+                skipped: st.skipped,
+                failed: st.failed,
+              })}
+              {st.compareFailed > 0 &&
+                t("batch.summaryCompare", { n: st.compareFailed })}
+            </>
+          )}
         </span>
+        {st.noData && <ReloadWindowButton />}
         <button
           className="batch-dismiss"
           aria-label={t("batch.dismissAria")}

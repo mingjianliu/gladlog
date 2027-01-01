@@ -2,6 +2,7 @@ import { writeFileSync } from "node:fs";
 
 import { BrowserWindow, dialog } from "electron";
 
+import { EXPORT_NO_DATA, type ExportPageState } from "../shared/exportPage";
 import { type Language, translate } from "../shared/i18n/index";
 
 /**
@@ -18,7 +19,9 @@ import { type Language, translate } from "../shared/i18n/index";
 
 const EXPORT_WIDTH = 1280;
 const MAX_HEIGHT = 20_000;
-const READY_TIMEOUT_MS = 20_000;
+/** Longer than the page itself waits for its data (ANALYSIS_DATA_TIMEOUT_MS,
+ * 30 s), so that the page gets to say what went wrong. */
+const READY_TIMEOUT_MS = 45_000;
 const READY_POLL_MS = 200;
 /** Wait one more compositor frame after the size settles, so we don't capture
  * an intermediate layout state. */
@@ -90,10 +93,13 @@ export async function exportReportImage(
     // two rendered frames)
     const deadline = Date.now() + READY_TIMEOUT_MS;
     for (;;) {
-      const ready = (await w.webContents.executeJavaScript(
-        "window.__gladlogExportReady === true",
-      )) as boolean;
-      if (ready) break;
+      const state = (await w.webContents.executeJavaScript(
+        "window.__gladlogExport",
+      )) as ExportPageState | undefined;
+      if (state === "ready") break;
+      // an error page is no report: nothing is written
+      if (state === "no-data") throw new Error(EXPORT_NO_DATA);
+      if (state === "error") throw new Error("export page has no report");
       if (Date.now() > deadline) throw new Error("export page never ready");
       await new Promise((r) => setTimeout(r, READY_POLL_MS));
     }

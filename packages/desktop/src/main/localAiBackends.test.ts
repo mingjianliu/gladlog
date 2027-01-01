@@ -16,6 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { type AnthropicLike, resolveAiClient } from "./ai";
 import { CliExitError, publicAiError } from "./aiErrors";
+import { __letStrangersAsk } from "./aiQuit";
 import { type CliVersionProbe, detectLocalCliCached } from "./cliDetect";
 import {
   AGY_PROMPT_SPILL_DIR,
@@ -34,6 +35,9 @@ import {
   stripAgyHeader,
   withVersionHint,
 } from "./localAiBackends";
+
+// these call the clients directly, on nobody's behalf
+__letStrangersAsk(true);
 
 // cliDetect.ts (imported transitively by localAiBackends.ts) also pulls
 // `execFile` from this module, so this must partially mock it — only

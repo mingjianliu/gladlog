@@ -14,6 +14,7 @@ import {
   isPassiveProcCast,
   lockCastsOf,
 } from "./cooldowns";
+import { epochWeakMap } from "./epochCache";
 import { fmtTime } from "./renderGrid";
 import { roundEndMs } from "./roundEnd";
 
@@ -138,7 +139,7 @@ type RoundPresses = {
   byEntry: WeakMap<IMajorCooldownInfo, CooldownLifecycle>;
 };
 
-const pressesByRound = new WeakMap<AtomicArenaCombat, RoundPresses>();
+const pressesByRound = epochWeakMap<AtomicArenaCombat, RoundPresses>();
 
 /** The rendered prediction contradicted by a later, witnessed paid press.
  * The witnessed press sets an upper bound, without dating the return. */

@@ -214,6 +214,8 @@ export const enReportAi = {
   "report.pro.elapsed": "{t} elapsed",
   "report.pro.autoRan":
     "auto-run: this match had an analysis but no comparison",
+  "report.pro.inBatch":
+    "The batch will try to compare this match when its turn comes. To have it now, use the button below.",
   "report.pro.empty":
     "No cohort comparison for this match yet — run the AI analysis above, or compare on its own below.",
   "report.pro.healingGaps": "Healing gaps this match: {s}s over {n} gap(s)",

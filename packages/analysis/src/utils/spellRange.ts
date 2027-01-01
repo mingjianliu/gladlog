@@ -30,6 +30,7 @@ import { masteryPointsOf } from "../data/hasteRating";
 import raw from "../data/spellReachGenerated.json";
 import { aimedAtEnemyUnit } from "../data/spellTargeting";
 import { buildAuraIntervals } from "./auraIntervals";
+import { epochWeakMap } from "./epochCache";
 import { CC_MAX_CAST_RANGE_YARDS } from "./positionSampling";
 import { specPassiveOwned } from "./talentModifiers";
 import { talentModifierOwnershipOf } from "./talentOwnership";
@@ -84,7 +85,7 @@ export function zoneExternalRadiusYd(spellId: string): number | undefined {
 
 type Caster = Pick<ICombatUnit, "spec" | "info" | "spellCastEvents">;
 
-const held = new WeakMap<object, Map<string, boolean>>();
+const held = epochWeakMap<object, Map<string, boolean>>();
 function holds(caster: Caster, mod: RangeMod): boolean {
   // a spec passive is owned by spec membership, never by the loadout
   if (mod.specIds) return specPassiveOwned(mod.specIds, String(caster.spec));

@@ -1,7 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { realClientFactory } from "../src/main/ai";
-import { __resetAiQuit, beginAiQuit } from "../src/main/aiQuit";
+import {
+  __letStrangersAsk,
+  __resetAiQuit,
+  beginAiQuit,
+} from "../src/main/aiQuit";
+
+// these call the clients directly, on nobody's behalf
+__letStrangersAsk(true);
 
 const sdkAbortSpy = vi.fn();
 const sdkStreamOptions: unknown[] = [];

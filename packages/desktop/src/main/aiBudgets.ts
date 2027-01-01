@@ -54,3 +54,10 @@ export const API_MAX_TOKENS = {
 
 /** Floor pinned by the unit test: no budget may drop below this again. */
 export const API_MAX_TOKENS_FLOOR = 32_000;
+
+/** The most one model call may take, on any backend ("an analysis must not
+ * hang forever"); equal to the local CLIs' own limit. Not renewed by
+ * progress. */
+export const AI_CALL_TIMEOUT_MS = 300_000;
+/** The longest an API stream may give nothing new. A ping is nothing new. */
+export const AI_STALL_MS = 60_000;

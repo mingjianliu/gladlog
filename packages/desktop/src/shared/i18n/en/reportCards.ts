@@ -16,6 +16,21 @@ export const enReportCards = {
   "report.common.all": "All",
   "report.common.clear": "Clear",
   "report.common.retry": "Retry",
+  // ── the spell / talent tables could not be loaded (analysisData.ts) ──
+  "report.data.failed": "Spell and talent data didn't load.",
+  "report.data.failedPage":
+    "Some readings on this page may be wrong, and AI analysis, comparison and full-report export stay off until you reload.",
+  "report.data.reload": "Reload window",
+  "report.data.reloadHint":
+    "Reloading clears any chat message you haven't sent and stops a running batch. If that doesn't help, restart gladlog; if it still fails, reinstall it.",
+  "report.data.notSent":
+    "Spell and talent data didn't load, so this question was not sent.",
+  "report.data.notAnalyzed":
+    "Spell and talent data didn't load, so this span was not analyzed.",
+  "report.data.notCopied":
+    "Spell and talent data didn't load, so nothing was copied.",
+  "report.data.notExported":
+    "Spell and talent data didn't load, so no image was exported.",
   "report.common.wholeMatch": "Whole match",
   "report.common.player": "Player",
   "report.common.target": "Target",

@@ -60,7 +60,8 @@ describe("data layer", () => {
       missedSyncWindow: true,
       cdHoarded: true,
       // 2026-08-21 MD 特例(GH #25):四门判据用户当日拍板,默认 true
-      mdCycloneWindow: true,
+      // 2027-01-01 暂停(用户裁决 37:等价值模型),此前默认 true
+      mdCycloneWindow: false,
       // 2026-08-29 降级为上下文事实(GH #50 (a),用户裁定);此前 missed-purge 无开关
       missedPurge: false,
       // 2026-09-12 上线(GH #80,用户裁决「做出来看看是否对游戏建议有真正的帮助」)
