@@ -9,6 +9,7 @@ import { CombatUnitClass, CombatUnitSpec, LogEvent } from "@gladlog/parser-compa
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { setActionStack } from "../src/actionWindows/enable";
+import { cutStackRound } from "../src/actionWindows/roundPrefix";
 import { ensureAnalysisData } from "../src/data/ensure";
 import { combatMemo, roundFingerprint } from "../src/utils/combatMemo";
 import { roundDigest } from "../src/utils/roundDigest";
@@ -198,6 +199,7 @@ describe("同一个回合的另一份拷贝", () => {
   type Copy = ReturnType<typeof written>;
   // (the fixture numbers its rows on: one made, the others copies of it)
   const made = written();
+  made.units[FOE]!.info = { ...made.units[FOE]!.info!, teamId: "1" };
   const full = () => witnessed(lines().join("\n"), START);
   const bound = (
     change: (c: Copy) => void = () => {},
@@ -236,6 +238,49 @@ describe("同一个回合的另一份拷贝", () => {
     const first = bound();
     first.combat.units[HERO]!.spellCastEvents.push(cast(PROTECTION, 30) as never);
     expect(bound()).not.toBe(first);
+  });
+
+  it("换一个队友当录制者:冷却、控制、死活共用一份,公共冷却各问各的;问出来的和单独问一样", () => {
+    const as = (who: string) => bound((c) => (c.playerId = who));
+    const [hero, mate] = [as(HERO), as(MATE)];
+    expect(mate).not.toBe(hero);
+    expect(hero.unsaid).toBeDefined();
+    expect(mate.unsaid).toBe(hero.unsaid);
+    // the other team reads the sides the other way round
+    expect(as(FOE).unsaid).not.toBe(hero.unsaid);
+
+    for (const q of shuffled(QUESTIONS, 4)) put(hero, q);
+    const wrong = QUESTIONS.filter((q) => {
+      forgetRoundsForTest();
+      const alone = { ...as(MATE), unsaid: undefined };
+      return JSON.stringify(put(mate, q)) !== JSON.stringify(put(alone, q));
+    });
+    expect(wrong.slice(0, 5).map((q) => JSON.stringify(q))).toEqual([]);
+  }, 120_000);
+
+  it("公共冷却不碰共用的那份,冷却碰", () => {
+    const own = bound((c) => (c.playerId = HERO));
+    const spoilt = {
+      ...own,
+      unsaid: {
+        ...own.unsaid!,
+        get combat(): never {
+          throw new Error("asked");
+        },
+      },
+    } as StackRound;
+    const code = (q: Partial<Question>) =>
+      put(spoilt, { ...QUESTIONS[0]!, ms: START + 33_000, ...q })?.code;
+    expect(code({ ask: "gcd" })).not.toBe("stack-error");
+    expect(code({ ask: "cooldown" })).toBe("stack-error");
+  });
+
+  it("共用的那份里没有录制者:读到就抛错,不会悄悄按某一个人答", () => {
+    const { unsaid } = bound((c) => (c.playerId = HERO));
+    const cut = (r: StackRound) =>
+      cutStackRound(r, { ms: START + 30_000, cut: "after" }).combat;
+    expect(() => cut(unsaid!).playerId).toThrow("round.playerId is not known");
+    expect(cut(bound((c) => (c.playerId = HERO))).playerId).toBe(HERO);
   });
 
   it("摘要:改动任何一处叶子都变;说不清的东西不给摘要", () => {

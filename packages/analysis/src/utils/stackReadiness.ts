@@ -321,6 +321,12 @@ export interface StackRound {
   no: number;
   /** how many rows it had then */
   rows: number;
+  /** the same round without saying who of their team recorded it: what is
+   * asked of it is answered once for all of them */
+  unsaid?: StackRound;
+  /** …and on that one, whose team is the friendly one: its `combat` has no
+   * recorder to read */
+  sideOf?: string;
 }
 // Held beside the round and its units, never on them: a frozen object binds
 // like any other, and nothing is left half bound.
@@ -381,8 +387,8 @@ const roundsByContent = new Map<string, WeakRef<StackRound>>();
 /** Test seam: the next copy of a round is asked afresh. */
 export const forgetRoundsForTest = (): void => roundsByContent.clear();
 
-/** The same text for two copies of one round on the same evidence, whoever
- * recorded it included (the recorder's own rows are read otherwise). None
+/** The same text for two copies of one round on the same evidence, but for who
+ * recorded it (the recorder's own rows are read otherwise). None
  * where that is not to be seen from the objects: without evidence, or with the
  * round's own lines, which are read beside it. */
 function contentOf(
@@ -390,7 +396,7 @@ function contentOf(
   streams: RawStreams | undefined,
 ): string | undefined {
   if (!streams?.roundLines || combat.rawLines?.length) return undefined;
-  const own = roundDigest(combat);
+  const own = roundDigest({ ...combat, playerId: null });
   const evidence = own && roundDigest(streams);
   return evidence && `${own}|${evidence}`;
 }
@@ -401,6 +407,23 @@ const rowsIn = (combat: AtomicArenaCombat): number =>
   unitsOf(combat)
     .flatMap((u) => Object.values(u) as unknown[])
     .reduce<number>((n, v) => n + (Array.isArray(v) ? v.length + 1 : 0), 0);
+
+/** The round of that text, or this one under it. */
+function ofContent(
+  content: string | undefined,
+  make: () => Omit<StackRound, "no" | "rows">,
+): StackRound {
+  const same = content ? roundsByContent.get(content)?.deref() : undefined;
+  if (same?.rows !== undefined && rowsIn(same.combat) === same.rows) return same;
+  const bare = make();
+  const round = { ...bare, no: ++rounds, rows: rowsIn(bare.combat) };
+  if (content) {
+    for (const [other, ref] of roundsByContent)
+      if (!ref.deref()) roundsByContent.delete(other);
+    roundsByContent.set(content, new WeakRef(round));
+  }
+  return round;
+}
 
 function bindingFor(
   combat: AtomicArenaCombat,
@@ -413,16 +436,22 @@ function bindingFor(
   const known = held.get(key);
   if (known?.shape === shape) return known;
   const content = contentOf(combat, streams);
-  const same = content ? roundsByContent.get(content)?.deref() : undefined;
-  let round = same?.rows === rowsIn(combat) && rowsIn(same.combat) === same.rows ? same : undefined;
-  if (!round) {
-    round = { combat, streams, shape, no: ++rounds, rows: rowsIn(combat) };
-    if (content) {
-      for (const [other, ref] of roundsByContent)
-        if (!ref.deref()) roundsByContent.delete(other);
-      roundsByContent.set(content, new WeakRef(round));
-    }
-  }
+  const { playerId } = combat;
+  const round = ofContent(content && `${content}|by ${playerId}`, () => {
+    const team = combat.units[playerId]?.info?.teamId;
+    return {
+      combat,
+      streams,
+      shape,
+      unsaid:
+        content && team !== undefined
+          ? ofContent(`${content}|team ${team}`, () => {
+              const { playerId: sideOf, ...unsaid } = combat;
+              return { combat: unsaid as AtomicArenaCombat, streams, shape, sideOf };
+            })
+          : undefined,
+    };
+  });
   held.set(key, round);
   return round;
 }

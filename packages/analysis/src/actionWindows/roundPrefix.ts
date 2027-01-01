@@ -58,7 +58,10 @@ import {
   withLineSource,
   withRoundLines,
 } from "../utils/roundLines";
-import { ROWS_READ_MS, type StackRound } from "../utils/stackReadiness";
+import {
+  ROWS_READ_MS,
+  type StackRound,
+} from "../utils/stackReadiness";
 
 /** A place in the log: all rows before its millisecond, and of that
  * millisecond none, all, or the ones written before a line. A line bounds the
@@ -376,9 +379,18 @@ const keysBy = (rules: object, rule: string) =>
 const CLOSED_ROUND = closedBy(keysBy(ROUND_FIELDS, "closed"), "round");
 const CLOSED_HP = closedBy(keysBy(ROW_FIELDS.hp, "closed"), "row");
 
+/** …and who recorded it, where the round does not say (`StackRound.unsaid`). */
+const UNSAID_ROUND = Object.create(
+  CLOSED_ROUND,
+  Object.getOwnPropertyDescriptors(closedBy(["playerId"], "round")),
+) as object;
+
 /** Keeps what a cut does not know unreadable on a copy of it. */
 export const stillOpen = <C extends object>(combat: C): C =>
-  Object.setPrototypeOf(combat, CLOSED_ROUND) as C;
+  Object.setPrototypeOf(
+    combat,
+    Object.hasOwn(combat, "playerId") ? CLOSED_ROUND : UNSAID_ROUND,
+  ) as C;
 
 /** Fills an object by its rules; a field without a value has no key. */
 function filled<C>(
@@ -481,6 +493,9 @@ function openSwing(row: Row): Row {
   return { ...row, logLine: { ...logLine, parameters } } as Row;
 }
 
+/** By whose team the sides go. */
+const recorderOf = ({ combat, sideOf }: StackRound): string =>
+  sideOf ?? combat.playerId;
 const teamOf = (info: CombatantInfo | undefined) => info?.teamId ?? null;
 const sideOf = (info: CombatantInfo, team: string) =>
   info.teamId === team ? CombatUnitReaction.Friendly : CombatUnitReaction.Hostile;
@@ -577,7 +592,7 @@ function indexOf(round: StackRound): RoundIndex {
     );
   }
 
-  const team = teamOf(combat.units[combat.playerId]?.info);
+  const team = teamOf(combat.units[recorderOf(round)]?.info);
   const players = [...units.values()].flatMap(({ unit }) =>
     unit.info ? [{ ...unit, info: unit.info }] : [],
   );
@@ -662,6 +677,15 @@ export const cutFallbacks = (round: StackRound): readonly string[] =>
 export const orderKnownAt = (round: StackRound, ms: number): boolean =>
   !indexOf(round).unplaced.has(ms);
 
+/** The same round without its recorder, for what does not turn on who that was,
+ * from where every player is listed on: before, whose side a unit is on waits
+ * for the recorder's own row. */
+export function unsaidAt(round: StackRound, atMs: number): StackRound {
+  const { unsaid } = round;
+  if (!unsaid || indexOf(unsaid).listed.size === 0) return round;
+  return atMs >= Math.max(...listedPlaces(unsaid)) + 1 ? unsaid : round;
+}
+
 /** The instants the round's COMBATANT_INFO rows were written at: from its own
  * on a player is in the round, with a side, a spec and talents. A round
  * without its lines has everybody from the start. */
@@ -717,13 +741,16 @@ class RoundAt {
   /** the players still under another name: the whole round's, and theirs */
   private readonly renamed = new Map<string, { from: string; to: string }>();
 
+  private readonly recorder: string;
+
   constructor(
     private readonly index: RoundIndex,
-    { combat }: StackRound,
+    round: StackRound,
     private readonly place: Place,
     askMs: number,
   ) {
-    this.whole = combat;
+    this.whole = round.combat;
+    this.recorder = recorderOf(round);
     this.endTime = Math.floor(askMs) + 2;
     const { sources, unsettled, lines, units } = index;
     for (const [src, lists] of sources)
@@ -812,7 +839,7 @@ class RoundAt {
   }
 
   recordersTeam(): string | null {
-    return teamOf(this.listedOf(this.whole.playerId)?.info);
+    return teamOf(this.listedOf(this.recorder)?.info);
   }
 
   reactionOf(id: string): CombatUnitReaction {

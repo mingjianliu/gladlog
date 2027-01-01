@@ -87,6 +87,7 @@ import {
   type Place,
   type PrefixRound,
   stillOpen,
+  unsaidAt,
 } from "./roundPrefix";
 
 type Replay = ReturnType<typeof makeReplayCooldown>;
@@ -504,8 +505,10 @@ function answerTogether(
 /** These buttons are about to be asked about at the same places. What is
  * answered does not turn on it, only how often the round is cut. */
 function askedTogether(round: StackRound, buttons: readonly Button[]): void {
-  const { together } = frameOf(round);
-  for (const button of buttons) together.set(buttonKey(button), buttons);
+  for (const asked of [round, round.unsaid])
+    if (asked)
+      for (const button of buttons)
+        frameOf(asked).together.set(buttonKey(button), buttons);
 }
 
 /** Whom else a button a lockout can stop goes to. */
@@ -1136,14 +1139,26 @@ export function stackReachAt(
 
 /** Switching the stack on is what loads it; importing this file registers it. */
 registerStackProvider({
-  cooldown: (...ask) => guarded(() => stackCooldownAt(...ask)),
-  life: (...ask) => guarded(() => stackLifeAt(...ask)),
+  // (a global cooldown is read otherwise for the recorder, and the distances
+  // on a state that names them)
+  cooldown: (round, unitId, spellId, ms, target, cut = "before") =>
+    guarded(() =>
+      stackCooldownAt(unsaidAt(round, ms), unitId, spellId, ms, target, cut),
+    ),
+  life: (round, unitId, ms, cut = "after") =>
+    guarded(() => stackLifeAt(unsaidAt(round, ms), unitId, ms, cut)),
   gcd: (...ask) => guarded(() => stackGcdAt(...ask)),
   reach: (...ask) => guarded(() => stackReachAt(...ask)),
-  control: (...ask) => guarded(() => stackControlAt(...ask)),
-  controlPlaces: (...ask) => guardedRead(() => stackControlPlaces(...ask)),
+  control: (round, unitId, spellId, onSelf, ms, cut = "after") =>
+    guarded(() =>
+      stackControlAt(unsaidAt(round, ms), unitId, spellId, onSelf, ms, cut),
+    ),
+  controlPlaces: (round, ...ask) =>
+    guardedRead(() => stackControlPlaces(round.unsaid ?? round, ...ask)),
   controlEnds: (unit) => guardedRead(() => controlApplications(unit)),
-  cooldownPlaces: (...ask) => guardedRead(() => stackCooldownPlaces(...ask)),
-  everPlaces: (...ask) => guardedRead(() => stackEverPlaces(...ask)),
+  cooldownPlaces: (round, ...ask) =>
+    guardedRead(() => stackCooldownPlaces(round.unsaid ?? round, ...ask)),
+  everPlaces: (round, ...ask) =>
+    guardedRead(() => stackEverPlaces(round.unsaid ?? round, ...ask)),
   together: (...ask) => void guardedRead(() => askedTogether(...ask)),
 });
