@@ -1,7 +1,7 @@
 /**
  * No reader of the product writes to a round once it has entered the analysis:
  * every cache of the analysis and the action stack stands on that
- * (`asEntered`; `packages/analysis/test/support/keptStores.tsv`). Here a round, its units, their rows
+ * (`asEntered`). Here a round, its units, their rows
  * and its evidence are frozen on the way in and every entry is read: one that
  * writes throws, and one whose `catch` hides it says something else.
  */

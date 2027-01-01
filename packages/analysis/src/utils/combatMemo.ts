@@ -206,7 +206,7 @@ export function setRoundsFrozenForTest(on: boolean): void {
 }
 /**
  * A round is not written to once it has entered the analysis: every cache
- * here and the action stack's (`test/support/keptStores.tsv`) hold what they read
+ * here and the action stack's hold what they read
  * of one by the object and the lengths of its lists, and would not see a row
  * put in another's place. Under the switch the round, its units and all their
  * rows are frozen where they enter, and a writer throws.

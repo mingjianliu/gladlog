@@ -2,8 +2,7 @@
  * Two rules for what the action stack keeps between two questions: content is
  * compared as it is, never by a hash alone; and what was read before a data
  * table came in goes when it does. Which places keep something, and what each
- * is kept by: `support/keptStores.tsv`, held and tried by
- * `packages/desktop/test/keptStores.test.ts`.
+ * is kept by.
  */
 import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
