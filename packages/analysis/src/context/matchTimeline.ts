@@ -1363,6 +1363,7 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
 
   // GH #176: after every other emitter, so a press another line already
   // states is not printed twice
+  const auraEndPressLines = new Map<string, string>();
   emitOffListPressEntries({
     owner,
     friends,
@@ -1373,6 +1374,7 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
     presses: params.offListPresses ?? [],
     combat: params.combat,
     channelCutTagFor,
+    auraEndPressLines,
   });
 
   // Precompute snapshots chronologically, then mutate entries in-place
@@ -1436,5 +1438,6 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
     pressureWindowsNotListed: params.pressureWindowsNotListed,
     params,
     rejectRunsPrinted,
+    auraEndPressLines,
   });
 }

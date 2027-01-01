@@ -5,6 +5,7 @@ import {
 } from "@gladlog/parser-compat";
 import { describe, expect, it } from "vitest";
 
+import { emitOffListPressEntries } from "../src/context/timelineSections/offListPress";
 import {
   auraEndCooldownLegend,
   auraEndCooldownNamesIn,
@@ -284,6 +285,46 @@ describe("the legend line for cooldowns that start at the buff's end", () => {
     );
   });
 
+  it("three names read `A, B and C`", () => {
+    expect(
+      auraEndCooldownLegend(["Tip the Scales", "Stasis", "Nature's Swiftness"]),
+    ).toBe(
+      "    Tip the Scales, Stasis and Nature's Swiftness start to cool down when their buff ends, not at the press: while the buff stands, N includes the rest of it and can exceed the spell's own cooldown.",
+    );
+  });
+
+  it("printed on [PRESS] only: the line is about `back`, not about N", () => {
+    expect(auraEndCooldownLegend([], ["Ancestral Swiftness"])).toBe(
+      "    Ancestral Swiftness starts to cool down when its buff ends, not at the press: its back time can be later than press + cd.",
+    );
+    expect(
+      auraEndCooldownLegend([], ["Ancestral Swiftness", "Nature's Swiftness"]),
+    ).toBe(
+      "    Ancestral Swiftness and Nature's Swiftness start to cool down when their buff ends, not at the press: their back time can be later than press + cd.",
+    );
+  });
+
+  it("printed on both: one line, the names of both, each once", () => {
+    const both =
+      " to cool down when their buff ends, not at the press: while the buff stands, N in a `cd:` entry includes the rest of it and can exceed the spell's own cooldown, and a `back` time can be later than press + cd.";
+    expect(auraEndCooldownLegend(["Stasis"], ["Ancestral Swiftness"])).toBe(
+      `    Stasis and Ancestral Swiftness start${both}`,
+    );
+    expect(
+      auraEndCooldownLegend(
+        ["Stasis", "Nature's Swiftness"],
+        ["Nature's Swiftness", "Ancestral Swiftness"],
+      ),
+    ).toBe(
+      `    Stasis, Nature's Swiftness and Ancestral Swiftness start${both}`,
+    );
+    expect(
+      auraEndCooldownLegend(["Nature's Swiftness"], ["Nature's Swiftness"]),
+    ).toBe(
+      `    Nature's Swiftness starts${both.replace("their buff", "its buff")}`,
+    );
+  });
+
   it("the Druid's Nature's Swiftness shares the Shaman's name and gets no line", () => {
     const row = [`${RES}2:Nature's Swiftness(31s)`];
     const named = (spellId: string) => [
@@ -293,6 +334,75 @@ describe("the legend line for cooldowns that start at the buff's end", () => {
       "Nature's Swiftness",
     ]);
     expect(auraEndCooldownNamesIn(row, named("132158"))).toEqual([]);
+  });
+});
+
+describe("the [PRESS] lines the legend reads", () => {
+  type Press = Parameters<typeof emitOffListPressEntries>[0]["presses"][number];
+  /** the recorded `line -> name` of one printed press */
+  function recorded(
+    spellId: string,
+    over: Partial<Press> = {},
+    opts: { enemy?: boolean; spec?: CombatUnitSpec; dropped?: boolean } = {},
+  ) {
+    const owner = makeUnit("owner", { spec: CombatUnitSpec.Priest_Holy });
+    const caster = makeUnit("p1", {
+      spec: opts.spec ?? CombatUnitSpec.Shaman_Elemental,
+    });
+    const auraEndPressLines = new Map<string, string>();
+    const lines: string[] = [];
+    emitOffListPressEntries({
+      owner,
+      friends: opts.enemy ? [owner] : [owner, caster],
+      pid: () => "2(EShaman)",
+      enemyPid: () => "5(EShaman)",
+      addEntry: (_t, ...l) => {
+        if (opts.dropped) return false;
+        lines.push(l[0] as string);
+        return true;
+      },
+      entries: [],
+      presses: [
+        {
+          unit: caster,
+          spellId,
+          timeSeconds: 10,
+          cooldownSeconds: 30,
+          charges: 1,
+          readyAgainAtSeconds: 42,
+          ...over,
+        } as Press,
+      ],
+      auraEndPressLines,
+    });
+    return { lines, names: [...auraEndPressLines.values()], auraEndPressLines };
+  }
+
+  it("a line with a `back` time is recorded, an enemy's too", () => {
+    for (const enemy of [false, true]) {
+      const r = recorded(ANCESTRAL, {}, { enemy });
+      expect(r.lines[0]).toContain("back 0:42");
+      expect(r.names).toEqual(["Ancestral Swiftness"]);
+      expect([...r.auraEndPressLines.keys()]).toEqual(r.lines);
+    }
+  });
+
+  it("no `back` time on the line, or no line: nothing recorded", () => {
+    expect(recorded(ANCESTRAL, { readyAgainAtSeconds: null }).names).toEqual([]);
+    expect(recorded(ANCESTRAL, { readyAgainAtSeconds: 10 }).names).toEqual([]);
+    expect(recorded(ANCESTRAL, { cooldownUnpriced: true }).names).toEqual([]);
+    expect(recorded(ANCESTRAL, {}, { dropped: true }).names).toEqual([]);
+  });
+
+  it("goes by id: the Druid's Nature's Swiftness is not recorded, the Shaman's is", () => {
+    expect(recorded(SWIFTNESS).names).toEqual(["Nature's Swiftness"]);
+    const druid = recorded(
+      "132158",
+      {},
+      { spec: CombatUnitSpec.Druid_Restoration },
+    );
+    expect(druid.lines[0]).toContain("Nature's Swiftness");
+    expect(druid.names).toEqual([]);
   });
 });
 

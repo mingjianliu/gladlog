@@ -65,14 +65,27 @@ export function auraEndCooldownNamesIn(
   );
 }
 
-/** The legend line for the buttons printed; the number of a row can be longer
- * than the cooldown itself (Tip the Scales 131 s on a 120 s cooldown). */
-export function auraEndCooldownLegend(names: readonly string[]): string {
+/**
+ * The one legend line for the buttons printed: `resNames` with a time left in
+ * a `[RES]` row, `pressNames` with a `back` time on a `[PRESS]` line. Both
+ * numbers can be longer than the cooldown itself (Tip the Scales 131 s on a
+ * 120 s cooldown; Ancestral Swiftness, 30 s, back 32 s after the press).
+ */
+export function auraEndCooldownLegend(
+  resNames: readonly string[],
+  pressNames: readonly string[] = [],
+): string {
+  const names = [...new Set([...resNames, ...pressNames])];
   const one = names.length === 1;
   const list = one
     ? names[0]
     : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
-  return `    ${list} ${one ? "starts" : "start"} to cool down when ${one ? "its" : "their"} buff ends, not at the press: while the buff stands, N includes the rest of it and can exceed the spell's own cooldown.`;
+  const head = `    ${list} ${one ? "starts" : "start"} to cool down when ${one ? "its" : "their"} buff ends, not at the press:`;
+  if (!resNames.length)
+    return `${head} ${one ? "its" : "their"} back time can be later than press + cd.`;
+  if (!pressNames.length)
+    return `${head} while the buff stands, N includes the rest of it and can exceed the spell's own cooldown.`;
+  return `${head} while the buff stands, N in a \`cd:\` entry includes the rest of it and can exceed the spell's own cooldown, and a \`back\` time can be later than press + cd.`;
 }
 
 /**
