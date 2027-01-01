@@ -42,8 +42,7 @@ vi.mock("@gladlog/analysis", async (importOriginal) => {
   };
 });
 
-// Must be imported after vi.mock so we get the stubbed module graph.
-import { ProComparisonVerified } from "./ProComparisonVerified";
+let ProComparisonVerified: typeof import("./ProComparisonVerified").ProComparisonVerified;
 
 const result = {
   verifiedComparison: { dims: [], facts: {} },
@@ -59,10 +58,13 @@ const result = {
   },
 };
 
-beforeEach(() => {
+beforeEach(async () => {
   cleanup();
   mockState.ready = false;
   mockState.resolveEnsure = null;
+  // Each cold start needs a fresh page, including its shared table promise.
+  vi.resetModules();
+  ({ ProComparisonVerified } = await import("./ProComparisonVerified"));
   (window as any).__gladlogFixture = {
     compare: {
       getCached: vi.fn().mockResolvedValue(result),
