@@ -20,6 +20,8 @@
  */
 import type { AtomicArenaCombat, ICombatUnit } from "@gladlog/parser-compat";
 
+import baselineButtons from "../data/baselineButtonsGenerated.json";
+import { PVP_TALENT_POOL_GENERATED } from "../data/pvpTalentPoolGenerated";
 import {
   BASELINE_DEFENSIVE_BY_SPEC,
   canonicalSpellId,
@@ -45,6 +47,12 @@ import {
 /** The code an answer of this file carries. */
 export const FOE_OPENING_CODE = "foe-opening";
 
+/** Every button with a cooldown a spec has without a talent, by DB2
+ * (`genBaselineButtons.ts`). */
+export const BASELINE_BUTTONS_BY_SPEC: Readonly<
+  Record<string, readonly string[]>
+> = baselineButtons.bySpec;
+
 const DISPEL_TYPES = ["Magic", "Curse", "Poison", "Disease"] as const;
 
 /** What says the player holds the button, or undefined when nothing does for
@@ -55,7 +63,12 @@ export function heldBasis(
 ): string | undefined {
   if (PET_COMMAND_SPELL_IDS.has(spellId)) return undefined;
   if (talentOwnershipFromTables(unit, spellId) !== "yes") return undefined;
-  if (unit.info?.pvpTalents?.includes(spellId)) return "pvp-talent";
+  // (the talent's own id, or that of the talent that brings the button:
+  // Spirit of Redemption 215769 is Spirit of the Redeemer 215982's)
+  const picked = unit.info?.pvpTalents;
+  const carrier = PVP_TALENT_POOL_GENERATED[unit.spec]?.[spellId];
+  if (picked?.includes(spellId) || (carrier && picked?.includes(carrier)))
+    return "pvp-talent";
   const spec = Number(unit.spec);
   const loadout = talentsOf(unit);
   if (!loadout?.length || !isLoadoutFullyResolved(spec, loadout))
@@ -71,6 +84,8 @@ export function heldBasis(
   if (PURGE_SPELLS_BY_SPEC[unit.spec]?.includes(spellId)) return "spec-purge";
   if (BASELINE_DEFENSIVE_BY_SPEC[unit.spec]?.includes(spellId))
     return "spec-defensive";
+  if (BASELINE_BUTTONS_BY_SPEC[unit.spec]?.includes(spellId))
+    return "spec-button";
   if (
     DISPEL_TYPES.some(
       (type) =>

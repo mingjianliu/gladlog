@@ -19,6 +19,7 @@
  * index, and the rule has never been the missing piece (CLAUDE.md).
  */
 import { CUSTOM_TALENT_MODIFIERS } from "../../scripts/datagen/customTalentModifiers";
+import { BASELINE_BUTTONS_BY_SPEC } from "../actionWindows/foeOpening";
 import {
   ANTI_MAGIC_SHELL_ANSWER_IDS,
   BURST_LEAD_CD_EXCLUDED_IDS,
@@ -1057,6 +1058,11 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   // as "never used" (triage cd-hoarded F-W6)
   t("BASELINE_DEFENSIVE_BY_SPEC", "utils/cooldowns.ts", "cast", () => [
     ...new Set(Object.values(BASELINE_DEFENSIVE_BY_SPEC).flat()),
+  ]),
+  // generated (data/baselineButtonsGenerated.json): a dead id there only
+  // proves nothing held; a live one under a wrong spec would prove too much
+  t("BASELINE_BUTTONS_BY_SPEC", "actionWindows/foeOpening.ts", "cast", () => [
+    ...new Set(Object.values(BASELINE_BUTTONS_BY_SPEC).flat()),
   ]),
   // generated too: a renumbered Touch of Karma would drop out of the
   // enemy-in-reach gate and come back as a held save (codex round 6, F-W6)

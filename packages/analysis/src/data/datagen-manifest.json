@@ -283,6 +283,10 @@
       "entries": 21,
       "producer": "packages/analysis/scripts/datagen/genBaselineDefensives.ts"
     },
+    "baselineButtonsGenerated.json": {
+      "entries": 353,
+      "producer": "packages/analysis/scripts/datagen/genBaselineButtons.ts"
+    },
     "ownCooldownSilencesGenerated.json": {
       "entries": 1,
       "producer": "packages/analysis/scripts/datagen/genOwnCooldownSilences.ts"
