@@ -336,4 +336,71 @@ describe("审查第一轮的反例", () => {
       expect(exactBack(e, 23.5)).toBeCloseTo(back, 5);
     }
   });
+
+  // Review round 2: the first form's REMOVED never reached the log
+  const paid = (at: number): Row[] => [
+    ["fury", "473671", at],
+    ["fury", "473671", at],
+    ["off", "1225789", at],
+    ["on", "1217607", at],
+  ];
+  const reentered = (second: Row[], exit: Row[] = []) => {
+    const at = ledger(
+      Spec.DemonHunter_Devourer,
+      [
+        T.metamorphosis,
+        T.violentTransformation,
+        T.massAcceleration,
+        T.reapCharge,
+      ],
+      [
+        ...paid(45),
+        ["cast", "473728", 50],
+        ...exit,
+        ["cast", "1241937", 109],
+        ["cast", "1245412", 111],
+        ["cast", "1226019", 113],
+        ["cast", "1226019", 115],
+        ...second,
+      ],
+      undefined,
+      150,
+    );
+    return [
+      exactBack(at("1241937"), 119),
+      exactBack(at("1245412"), 119),
+      cdChargesReadyAt(at("1226019"), 118.5),
+    ];
+  };
+  it("上次形态的移除行缺失:花了魂层的再次进入照样重置", () => {
+    expect(reentered(paid(118))).toEqual([118, 118, 1]);
+    // the same answers as with the removal in the log
+    expect(reentered(paid(118), [["off", "1217607", 65]])).toEqual([
+      118, 118, 1,
+    ]);
+    // the paid row and its re-broadcast are one entry
+    expect(
+      reentered([
+        ...paid(118),
+        ["off", "1217607", 118.001],
+        ["on", "1217607", 118.002],
+      ]),
+    ).toEqual([118, 118, 1]);
+  });
+  it("只有重报、没有花魂层:仍不重置", () => {
+    expect(reentered([["on", "1217607", 118]])).toEqual([169, 141, 0]);
+  });
+  it("移除行缺失不给前一段的虚空射线凭空重置", () => {
+    const ray = (rows: Row[]) =>
+      exactBack(
+        ledger(Spec.DemonHunter_Devourer, [T.metamorphosis], [
+          ...paid(45),
+          ["cast", "473728", 50],
+          ...rows,
+        ])("473728"),
+        61,
+      );
+    expect(ray([])).toBeCloseTo(66, 5);
+    expect(ray(paid(60))).toBeCloseTo(66, 5);
+  });
 });

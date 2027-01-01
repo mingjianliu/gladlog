@@ -59,14 +59,35 @@ export function isPressOutsideForm(
 }
 
 const VOID_METAMORPHOSIS = "1217607";
+const SOUL_STACKS = "1225789";
+
+type Aura = ICombatUnit["auraEvents"][number];
+
+/** Did this row spend the 1225789 stacks on `form`, a 1217607 APPLIED row?
+ * Its press is never logged; the stacks leave in the form's own millisecond,
+ * on the line right before it. The one pairing for the form filter below, the
+ * replay's refund (`demonHunterReceiptRecharge.ts`) and `demonFormBegunBefore`.
+ * It lives in this leaf module because `cooldowns.ts` reads it: an import of
+ * the refund module from here closes a cycle the package cannot load. */
+export function isVoidFormSpend(spent: Aura, form: Aura): boolean {
+  return (
+    spent.spellId === SOUL_STACKS &&
+    spent.logLine.event === LogEvent.SPELL_AURA_REMOVED &&
+    spent.auraType === "BUFF" &&
+    spent.timestamp === form.timestamp &&
+    spent.logLine.lineIndex! + 1 === form.logLine.lineIndex
+  );
+}
 
 /**
  * The unit without the rows of Void Metamorphosis that neither begin nor end
  * a form. The log lists the aura again while it runs (24 of 647 APPLIED rows
  * on 175 logs) and can re-broadcast it, REMOVED and APPLIED a millisecond
  * apart; `lives` (`buildAuraIntervals`) reads either as one form, and so must
- * whoever counts entries and ends off the rows. The same unit when there is
- * nothing to drop.
+ * whoever counts entries and ends off the rows. When the first form's REMOVED
+ * never reached the log, `lives` joins the next form to it; an APPLIED that
+ * spent the soul stacks (`isVoidFormSpend`) is an entry all the same. The same
+ * unit when there is nothing to drop.
  */
 export function withoutFormRestatements<
   T extends Pick<ICombatUnit, "id" | "auraEvents" | "actionOut">,
@@ -76,12 +97,24 @@ export function withoutFormRestatements<
   startMs: number,
   endMs: number,
 ): T {
-  const edges = new Set(
-    (lives ?? []).flatMap((iv) => [
+  const own = (unit.auraEvents ?? []).filter((e) => e.destUnitId === unit.id);
+  const edges = new Set([
+    ...(lives ?? []).flatMap((iv) => [
       `${LogEvent.SPELL_AURA_APPLIED}@${Math.round(iv.fromS * 1000)}`,
       `${LogEvent.SPELL_AURA_REMOVED}@${Math.round(iv.toS * 1000)}`,
     ]),
-  );
+    ...own
+      .filter(
+        (form) =>
+          form.spellId === VOID_METAMORPHOSIS &&
+          form.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
+          own.some((spent) => isVoidFormSpend(spent, form)),
+      )
+      .map(
+        (form) =>
+          `${LogEvent.SPELL_AURA_APPLIED}@${form.logLine.timestamp - startMs}`,
+      ),
+  ]);
   const restated = (e: {
     spellId?: string | null;
     destUnitId?: string;
