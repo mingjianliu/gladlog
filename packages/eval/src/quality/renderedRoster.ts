@@ -37,8 +37,12 @@ export function renderedRoster<P extends Player>(
     parse(line) {
       // The visibility reader maps unrecognized values to unknown. Require
       // the exact printed suffix too, so it cannot bless a malformed value.
-      const suffix = refusedPressesRosterAttr(refusedPressesOnRosterLine(line));
       const row = line.trimEnd();
+      // A complete, attribute-free row is valid for all roles. Only the
+      // owner can have a visibility suffix, checked against the role below.
+      const suffix = ROSTER_ROW.test(row)
+        ? ""
+        : refusedPressesRosterAttr(refusedPressesOnRosterLine(row));
       if (!row.endsWith(suffix + ">"))
         return malformed("invalid refused_presses");
       const m = ROSTER_ROW.exec(row.slice(0, -suffix.length - 1) + ">");
