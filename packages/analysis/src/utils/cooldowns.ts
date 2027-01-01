@@ -7059,10 +7059,15 @@ export function unitCooldownOf(
  * `chargelessBatchHasCharge` holds the two to each other (43f2b54c r3: an
  * Arms Bladestorm pressed under Mass Invisibility 56.8 s after the press
  * before, 90 s on this number, 55 s on the press's own event-reduced one).
+ *
+ * `carried`: which buffs the unit had at some time in the round
+ * (`buffsCarriedBy`); a conditional buff it never had then shortens nothing.
+ * Without it any buff the table names may have.
  */
 export function cooldownMayReturnEarlyFor(
   unit: ICombatUnit,
   spellId: string,
+  carried?: (auraId: string) => boolean,
 ): boolean {
   const specIdNum = parseInt(unit.spec, 10);
   const { talentedSpellIds, pvpTalentIds } = playerTalentIdSets(unit);
@@ -7078,7 +7083,9 @@ export function cooldownMayReturnEarlyFor(
     (!!stackCd && holds(stackCd.talentSpellId)) ||
     consumedBuffPressCooldownFor(spellId, String(specIdNum)) !== undefined ||
     conditionalCooldownsOf(spellId).some(
-      (mod) => mod.kind !== "rate" || mod.mult > 1,
+      (mod) =>
+        (mod.kind !== "rate" || mod.mult > 1) &&
+        (!carried || carried(mod.carrier)),
     ) ||
     idleCreditCapFor(spellId, holds) > 0 ||
     upToCooldownPctFor(spellId, holds) > 0 ||
@@ -7367,6 +7374,15 @@ function selfBuffIntervalsOf(
   }
   selfBuffCache.set(unit, { combat, intervals });
   return intervals;
+}
+
+/** Did the unit have this buff at any time in the round, on the intervals the
+ * ledger reads its conditional modifiers from? */
+export function buffsCarriedBy(
+  unit: ICombatUnit,
+  combat: AtomicArenaCombat,
+): (auraId: string) => boolean {
+  return (auraId) => selfBuffIntervalsOf(unit, combat).byId.has(auraId);
 }
 
 /**

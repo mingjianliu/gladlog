@@ -33,6 +33,7 @@ import {
 } from "./castPress";
 import { breakAbilityPressEvidence } from "./ccTrinketAnalysis";
 import {
+  buffsCarriedBy,
   canonicalSpellId,
   castlessPressesMs,
   CD_INSTANT_SLACK_S,
@@ -307,8 +308,18 @@ export interface ReplayEvidence {
   /** a Metamorphosis logged by its landing is dated at its form, and an
    * unlanded form is a doubt about "ready" */
   landings?: boolean;
+  /** a press of another button on the same charge (Blessing of Spellwarding
+   * for Protection) spends this one too, where no press of its own is known */
+  sharedSpends?: boolean;
+  /** a buff that would shorten the cooldown counts only if the unit had it in
+   * the round */
+  carriedBuffs?: boolean;
 }
-export const STACK_EVIDENCE: ReplayEvidence = { landings: true };
+export const STACK_EVIDENCE: ReplayEvidence = {
+  landings: true,
+  sharedSpends: true,
+  carriedBuffs: true,
+};
 
 /** F5: cast IDs with a separately observed short recovery in 890 files.
  * Of four categories with a DB2 gap >= 2 s below their recharge time,
@@ -458,7 +469,11 @@ export function makeReplayCooldown(
       cooldownSeconds: own.cooldownSeconds,
       charges: own.charges,
       spacingMs,
-      mayReturnEarly: cooldownMayReturnEarlyFor(inPrefix, id),
+      mayReturnEarly: cooldownMayReturnEarlyFor(
+        inPrefix,
+        id,
+        evidenceOf.carriedBuffs ? buffsCarriedBy(unit, combat) : undefined,
+      ),
       presses: [],
       resets: [],
     };

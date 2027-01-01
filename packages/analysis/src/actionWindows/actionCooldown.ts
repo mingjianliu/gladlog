@@ -980,6 +980,26 @@ export function buildActionCooldown(
     };
     const e = openingEvidence(owned, timer, cleanMs);
     refs.push("loadout:" + u.id, "timer-ms:" + timer, "since:" + since);
+    if (e.code === "elapsed" && evidence.sharedSpends && timer) {
+      const spent = Math.max(
+        ...u.spellCastEvents
+          .filter(
+            (row) =>
+              row.srcUnitId === u.id &&
+              row.timestamp <= ms &&
+              spendsSharedChargeOf(row, id, String(u.spec)),
+          )
+          .map((row) => row.timestamp),
+      );
+      if (spent + timer > ms)
+        return result(
+          price!.charges > 1 || cooldownMayReturnEarlyFor(u, id)
+            ? "unknown"
+            : "restricted",
+          "shared-spend",
+          "A button on the same charge was pressed less than one recharge ago",
+        );
+    }
     if (
       e.code === "opening" &&
       fromGate &&

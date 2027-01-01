@@ -305,6 +305,38 @@ describe("冷却(A 臂)", () => {
       HERO,
     )!;
   };
+  // e36fa9f8 r0 5:01: 78 s after Blessing of Spellwarding the stack had
+  // Protection "elapsed, ready"; the two are one 300 s charge
+  it("共用冷却的另一个按钮按过:满一个冷却之前不算好了", () => {
+    use("A");
+    const paladin = {
+      spec: CombatUnitSpec.Paladin_Holy,
+      class: CombatUnitClass.Paladin,
+      info: { teamId: "0", talents: [{ id1: 81616, id2: 102604, count: 1 }] },
+      spellCastEvents: [cast("204018", 223)],
+    };
+    const combat = round(paladin, { endS: 700 });
+    expect([222, 301, 522, 524].map((s) => ask(combat, "1022", s).state)).toEqual(["ready", "down", "down", "ready"]);
+  });
+  // Leap of Faith comes back sooner only under an evoker's Blessing of the Bronze
+  it("会缩短冷却的增益整回合没出现过:照固定冷却算", () => {
+    use("A");
+    const priest = {
+      spec: CombatUnitSpec.Priest_Holy,
+      class: CombatUnitClass.Priest,
+      info: { teamId: "0", talents: [{ id1: 82640, id2: 103777, count: 1 }] },
+      spellCastEvents: [cast("73325", 10)],
+    };
+    const bronze = (src: string) =>
+      makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, src, START + 50_000, MATE, HERO, "BUFF");
+    const at = (auraId?: string) =>
+      ask(round({ ...priest, auraEvents: auraId ? [bronze(auraId)] : [] }), "73325", 40);
+    expect(at().state).toBe("down");
+    // (a buff that has no say in this cooldown)
+    expect(at("17")).toEqual(at());
+    // the same round with the buff on the priest at some time
+    expect(at("381753").code).not.toBe(at().code);
+  });
   // 601bb64a r3: asked as 372048, pressed as 406971 at 15.6 s; the stack said
   // "never pressed, ready" for the 85 s after it
   it("按钮按出来是变体编号:按过就是花掉了", () => {
