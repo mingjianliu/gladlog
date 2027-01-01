@@ -6,6 +6,8 @@ import {
 import { describe, expect, it } from "vitest";
 
 import {
+  auraEndCooldownLegend,
+  auraEndCooldownNamesIn,
   auraHeldCooldownSeconds,
   cooldownBeginOf,
 } from "../src/utils/auraEndCooldown";
@@ -227,5 +229,56 @@ describe("other buttons' observed charge count is left as it was", () => {
       singleRead: true,
     })!;
     expect(e.maxChargesDetected).toBe(2);
+  });
+});
+
+describe("the legend line for cooldowns that start at the buff's end", () => {
+  const RES = "      [RES] rdy:Rewind  cd:";
+
+  const STASIS_CD = { spellId: STASIS, spellName: "Stasis" };
+  const TIP_CD = { spellId: TIP, spellName: "Tip the Scales" };
+
+  it("names only the buttons a [RES] row prints with a time left", () => {
+    const cds = [TIP_CD, STASIS_CD];
+    expect(
+      auraEndCooldownNamesIn([`${RES}Stasis(87–92s)  focus:2`], cds),
+    ).toEqual(["Stasis"]);
+    expect(
+      auraEndCooldownNamesIn(
+        [
+          `${RES}2:Stasis(31s)`,
+          `${RES}Obsidian Scales(5s),2:Tip the Scales(≤3s)`,
+        ],
+        cds,
+      ),
+    ).toEqual(["Tip the Scales", "Stasis"]);
+    // ready, pressed or named elsewhere: nothing to explain
+    expect(
+      auraEndCooldownNamesIn(
+        [
+          "      [RES] rdy:Stasis,Tip the Scales  cd:—",
+          "2:21  [YOU] [CD]   Stasis (self: 76% HP)",
+        ],
+        cds,
+      ),
+    ).toEqual([]);
+  });
+
+  it("goes by the button's id: a namesake the table does not rule gets no line", () => {
+    expect(
+      auraEndCooldownNamesIn(
+        [`${RES}Stasis(31s)`],
+        [{ spellId: "1", spellName: "Stasis" }],
+      ),
+    ).toEqual([]);
+  });
+
+  it("reads as one sentence for one button and for several", () => {
+    expect(auraEndCooldownLegend(["Stasis"])).toBe(
+      "    Stasis starts to cool down when its buff ends, not at the press: while the buff stands, N includes the rest of it and can exceed the spell's own cooldown.",
+    );
+    expect(auraEndCooldownLegend(["Tip the Scales", "Stasis"])).toBe(
+      "    Tip the Scales and Stasis start to cool down when their buff ends, not at the press: while the buff stands, N includes the rest of it and can exceed the spell's own cooldown.",
+    );
   });
 });

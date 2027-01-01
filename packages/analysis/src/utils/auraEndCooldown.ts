@@ -1,5 +1,6 @@
 import { type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 
+import { getEnglishSpellName } from "../data/spellEffectData";
 import { dropAuraRebroadcasts } from "./auraRebroadcast";
 
 /**
@@ -26,6 +27,42 @@ export const COOLDOWN_FROM_AURA_END: ReadonlyMap<string, string> = new Map([
   ["370553", "370553"], // Tip the Scales
   ["370537", "370537"], // Stasis (the storing buff; the release is 370564)
 ]);
+
+/** The buttons of the table, by the names the prompt prints them under. */
+export const auraEndCooldownNames = (): string[] => [
+  ...new Set(
+    [...COOLDOWN_FROM_AURA_END.keys()].map((id) => getEnglishSpellName(id, id)),
+  ),
+];
+
+/**
+ * The names a `[RES]` row prints with a time left (`cd:Stasis(87–92s)`,
+ * `,2:Tip the Scales(≤3s)`), of the friendly cooldowns `cds` whose own id the
+ * table rules. By id, not by name: a name can belong to another button too
+ * (the Druid's Nature's Swiftness 132158, the Shaman's 378081).
+ */
+export function auraEndCooldownNamesIn(
+  lines: readonly string[],
+  cds: ReadonlyArray<{ spellId: string; spellName: string }>,
+): string[] {
+  const rows = lines.filter((l) => l.includes("[RES]"));
+  const names = cds
+    .filter((c) => COOLDOWN_FROM_AURA_END.has(c.spellId))
+    .map((c) => c.spellName);
+  return [...new Set(names)].filter((n) =>
+    rows.some((l) => l.includes(`${n}(`)),
+  );
+}
+
+/** The legend line for the buttons printed; the number of a row can be longer
+ * than the cooldown itself (Tip the Scales 131 s on a 120 s cooldown). */
+export function auraEndCooldownLegend(names: readonly string[]): string {
+  const one = names.length === 1;
+  const list = one
+    ? names[0]
+    : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+  return `    ${list} ${one ? "starts" : "start"} to cool down when ${one ? "its" : "their"} buff ends, not at the press: while the buff stands, N includes the rest of it and can exceed the spell's own cooldown.`;
+}
 
 /** The buff's APPLIED row is written beside the press. */
 const APPLIED_BESIDE_PRESS_MS = 100;
