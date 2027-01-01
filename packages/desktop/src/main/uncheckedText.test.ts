@@ -1,4 +1,5 @@
 import type { CandidateEvent } from "@gladlog/analysis";
+import { METRIC_REVISIONS } from "@gladlog/analysis/src/compare/metricRevisions";
 import { mkdtempSync, readFileSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -540,6 +541,7 @@ async function failWith(run: Runner) {
   const compare = createCompareService({
     ...deps,
     loadCorpus: () => ({
+      metricRevisions: METRIC_REVISIONS,
       wowPatchVersion: "12.1.7.1",
       builtAt: "now",
       sourceFloor: 2300,

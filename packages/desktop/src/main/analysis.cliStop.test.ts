@@ -10,6 +10,8 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { COMPARE_PROMPT_VERSION } from "@gladlog/analysis/src/compare/buildExemplarLedPrompt";
+import { METRIC_REVISIONS } from "@gladlog/analysis/src/compare/metricRevisions";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { SentPayload } from "../../test/support/sentPayload";
@@ -1044,6 +1046,65 @@ describe("答好了、留下了工作进程:每一种会存结果的功能", () 
       if (closed) throw new TypeError("Object has been destroyed");
     },
   });
+  it("旧参照和旧存档都没有指标版本时，对照待更新，一轮分析仍启动并落盘", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "gl-legacy-"));
+    mkdirSync(join(dir, "m1"));
+    const wowPatchVersion = "12.1.0.68629";
+    writeFileSync(
+      join(dir, "m1/compare.json"),
+      JSON.stringify({
+        corpusVersion: wowPatchVersion,
+        promptVersion: COMPARE_PROMPT_VERSION,
+        language: "zh",
+        createdAt: Date.now(),
+        result: {
+          cellMeta: { ...cell, fellBackTo: null },
+          verifiedComparison: { dims: [], facts: {} },
+          droppedReason: null,
+          report: "old",
+        },
+      }),
+    );
+    const compare = createCompareService({
+      ...deps(dir),
+      loadCorpus: () => ({
+        wowPatchVersion,
+        builtAt: "old",
+        sourceFloor: 2300,
+        buildGroups: {},
+        cells: [cell],
+      }),
+      gameBuild: () => wowPatchVersion,
+    });
+    expect(await compare.getCached("m1")).toBeNull();
+    // StructuredAnalysisPanel starts comparison without waiting for it.
+    const comparison = compare.run({
+      matchId: "m1",
+      healerMetrics: { offensiveIndex: 0.31 },
+      spec: cell.spec,
+      talents: [],
+      bracket: "3v3",
+      archetype: "hybrid",
+      wowBuild: wowPatchVersion,
+    });
+    const analysis = createAnalysisService(deps(dir));
+    const run = analysis.run(input());
+    (await nth(0)).reply(JSON.stringify([finding]));
+    await Promise.all([comparison, run]);
+    expect(started).toHaveLength(1);
+    expect(await compare.getState("m1")).toMatchObject({
+      phase: "done",
+      result: {
+        droppedReason: "NO_DIMS",
+        verifiedComparison: {
+          dims: [],
+          pending: [{ key: "offensiveIndex", at: 0 }],
+        },
+      },
+    });
+    expect((await createAnalysisService(deps(dir)).getState("m1")).cached?.findings).toHaveLength(1);
+  });
+
   type Kind = {
     /** Up to its model call. */
     ask(dir: string): Promise<unknown>;
@@ -1106,6 +1167,7 @@ describe("答好了、留下了工作进程:每一种会存结果的功能", () 
           ...deps(dir),
           loadCorpus: () =>
             ({
+              metricRevisions: METRIC_REVISIONS,
               wowPatchVersion: "12.1.0.68629",
               buildGroups: {},
               cells: [cell],
