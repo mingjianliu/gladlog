@@ -782,23 +782,27 @@ function readControls(
   ).filter(
     (h) => h.from <= ms && ms < h.to,
   );
+  // past its length, and the round has the row it ended at: on till that row
+  const extended = once(read, `breaks|${id}`, () =>
+    breakLedger(unit, combat.startTime, combat.units, true),
+  ).extendedAt(ms);
+  const held = ({ id: spellId, fromMs, source }: (typeof extended)[number]) => ({
+    id: spellId,
+    application: { ms: fromMs, source },
+  });
   return {
     unit: whom,
     over: false,
-    controls: on.controls.map((x) => ({
-      id: x.id,
-      application: { ms: x.from, source: x.source },
-    })),
+    controls: [
+      ...on.controls.map((x) => ({
+        id: x.id,
+        application: { ms: x.from, source: x.source },
+      })),
+      ...extended.filter((x) => x.logged).map(held),
+    ],
     locks: on.locks.map((x) => ({ id: x.id, schoolMask: x.schoolMask })),
     tails: [
-      ...once(read, `breaks|${id}`, () =>
-        breakLedger(unit, combat.startTime, combat.units, true),
-      )
-        .extendedAt(ms)
-        .map((x) => ({
-          id: x.id,
-          application: { ms: x.fromMs, source: x.source },
-        })),
+      ...extended.filter((x) => !x.logged).map(held),
       ...unread.filter((h) => !h.lockout),
     ],
     blindLocks: unread.filter((h) => h.lockout),

@@ -1249,7 +1249,7 @@ describe("被控时段", () => {
       ]),
     ).toEqual([[10_000, 14_000]]);
   });
-  it("移除行比标称时长晚 14 毫秒:写出来以前答未知,读者的一段到移除行为止", () => {
+  it("移除行比标称时长晚 14 毫秒:到移除行为止都在控制里;没有移除行才是未知", () => {
     use("B");
     const at = (removedMs: number | undefined) => {
       const combat = round({
@@ -1274,10 +1274,10 @@ describe("被控时段", () => {
       };
     };
     expect(at(8014)).toEqual({
-      said: ["down", "unknown", "unknown", "ready", "ready"],
+      said: ["down", "down", "down", "ready", "ready"],
       ends: [8014],
     });
-    // the later row moves no earlier answer, and with none the length stands
+    // with none the length stands, and past it nobody knows
     expect(at(undefined).said).toEqual([
       "down",
       "unknown",
@@ -1308,7 +1308,7 @@ describe("被控时段", () => {
           stackProvider().control(stackRoundOf(combat), HERO, VIAL, true, START + ms)!
             .state,
       ),
-    ).toEqual(["down", "unknown", "unknown", "ready"]);
+    ).toEqual(["down", "down", "down", "ready"]);
     expect(
       cannotCastIntervalsForSpells(combat.units[HERO]!, new Set([FOE]), [VIAL], []).map(
         (iv) => iv.to - START,

@@ -135,6 +135,8 @@ export function breakLedger(unit: ICombatUnit, start: number,
       .map(({ id, refs, late, entry }) => ({
         id, refs, late, source: entry.opening.source, fromLine: entry.opening.lineIndex,
         fromMs: entry.opening.ms,
+        // (its removal is in the round: it was on till then)
+        logged: !!entry.close,
       }));
   }
   // The raw ledger pairs a break only when the target has a unique

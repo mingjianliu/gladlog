@@ -23,8 +23,9 @@ const at = (s: number) => {
 /** the recorder a Holy Priest, a Divine Hymn at 2:30.05; the rogue (its kick
  * back since 2:06, the second enemy a
  * rogue too, its kick since 2:15) in a stun from
- * `rogueOn` to `rogueOff`, the other in another */
-function round(rogueOn: number, rogueOff: number): string {
+ * `rogueOn` to `rogueOff` (its removal not logged without one), the other in
+ * another */
+function round(rogueOn: number, rogueOff?: number): string {
   const aura = (on: boolean, s: number, to: string) =>
     `${at(s)}  SPELL_AURA_${on ? "APPLIED" : "REMOVED"},${HUNTER},${to},853,"Hammer of Justice",0x1,DEBUFF`;
   const more = [
@@ -33,7 +34,7 @@ function round(rogueOn: number, rogueOff: number): string {
     aura(true, rogueOn, ROGUE),
     aura(true, 148, SECOND),
     `${at(150.05)}  SPELL_CAST_SUCCESS,${PRIEST},0000000000000000,nil,0x80000000,0x80000000,64843,"Divine Hymn",0x2`,
-    aura(false, rogueOff, ROGUE),
+    ...(rogueOff === undefined ? [] : [aura(false, rogueOff, ROGUE)]),
     aura(false, 153, SECOND),
   ];
   const [start, ...rest] = writtenRound(AFTER_1215)
@@ -49,11 +50,11 @@ function round(rogueOn: number, rogueOff: number): string {
   ].join("\n");
 }
 let n = 0;
-async function hymnLine(raw: string, unknown: "drop" | "accuse" | null) {
+async function hymnLine(raw: string, unknown: "drop") {
   const { source } = storedRounds(raw)[0]!;
   const withLines = (baseMs: number, spanS?: number) =>
     parseRawStreams(raw, baseMs, spanS, { roundLines: true });
-  const back = unknown ? setActionStack("D", { unknown }) : () => {};
+  const back = setActionStack("D", { unknown });
   try {
     const mine = { ...source, id: `${source.id}~${n++}` };
     const s = await productSurface(mine, {
@@ -83,14 +84,18 @@ async function hymnLine(raw: string, unknown: "drop" | "accuse" | null) {
 }
 
 describe("打断者是否被控还不知道", () => {
-  it("晕超过了自己的时长才写下移除:那几十毫秒里不说「打断都用不了」", async () => {
-    const raw = round(145, 150.08);
+  it("晕过了自己的时长、没写下移除:那几十毫秒里不说「打断都用不了」", async () => {
+    const raw = round(145);
     const { line, said } = await hymnLine(raw, "drop");
     expect(said).toMatchObject({ state: "unknown", code: "control-unresolved" });
     expect(line).toBeDefined();
     expect(line).not.toMatch(/enemy interrupt/);
-    // the ledger alone had it held
-    expect((await hymnLine(raw, null)).line).toContain("no enemy interrupt usable (CC'd:");
+  }, 60_000);
+
+  it("移除行晚 80 毫秒才写:到那一行为止都在控制里", async () => {
+    const { line, said } = await hymnLine(round(145, 150.08), "drop");
+    expect(said).toMatchObject({ state: "down", code: "control" });
+    expect(line).toContain("no enemy interrupt usable (CC'd:");
   }, 60_000);
 
   it("两个都确实在控制里:照说「用不了」", async () => {
