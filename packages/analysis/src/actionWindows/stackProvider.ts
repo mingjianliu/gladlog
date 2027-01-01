@@ -2,12 +2,10 @@
  * stackProvider.ts — the action stack answering the ledger's questions: "could
  * this unit press this button at this instant, at this target".
  *
- * "The instant" is a place in the log, not a millisecond (`StackCut`). The
- * round is cut there first (`roundPrefix.ts`), and everything below — the
- * pet presses, the ledger, the indexes, the proofs — is built on the cut: a
- * reader here (`PrefixRead`) has no way to a later row. Of the whole round it
- * is told the two bounds a question may be put between (`Frame`), which decide
- * whether something is asked and never what is answered.
+ * The round is read whole, once (`wholeOf`): the ledger, the indexes and the
+ * proofs are built on it one time, and each is asked at an instant. "The
+ * instant" is half a millisecond to one side of a log row's (`StackCut`): a
+ * press is not yet in the answer before its own row, and is in the one after.
  *
  * A stretch has no answer of its own: it is asked place by place.
  */
@@ -40,6 +38,7 @@ import { INTERRUPT_SPELL_IDS } from "../utils/enemyInterrupts";
 import { kickLockoutSecondsFor } from "../utils/kickLockout";
 import { logInstantOf } from "../utils/logEra";
 import { TIME_STOP_AURA_IDS } from "../utils/offListPress";
+import { historyClock } from "../utils/openingHistory";
 import { ownerSaveOfPetCast } from "../utils/petPressedSaves";
 import { withPetPresses } from "../utils/petPresses";
 import { MEDALLION_SPELL_ID } from "../utils/pvpTrinketUses";
@@ -48,7 +47,7 @@ import { makeReplayControl } from "../utils/replayControl";
 import { makeReplayCooldown, STACK_EVIDENCE } from "../utils/replayCooldown";
 import { buildRescueState } from "../utils/rescueState";
 import { roundEndMs } from "../utils/roundEnd";
-import { roundLinesOf, withLineSource } from "../utils/roundLines";
+import { roundLinesOf, withLineSource, withRoundLines } from "../utils/roundLines";
 import { roundState, vitalTimeline } from "../utils/roundState";
 import {
   isSchoolLockableCast,
@@ -82,14 +81,6 @@ import {
 } from "./castlessDoubt";
 import { foeOpeningProof } from "./foeOpening";
 import { RECHARGE_MECHANISMS } from "./rechargeMechanisms";
-import {
-  cutStackRound,
-  listedPlaces,
-  orderKnownAt,
-  type Place,
-  type PrefixRound,
-  stillOpen,
-} from "./roundPrefix";
 
 type Replay = ReturnType<typeof makeReplayCooldown>;
 /** One press of a button: when it is first seen, and the id its cast row
@@ -113,19 +104,24 @@ interface UnitState {
   strayPressed: ReadonlySet<string>;
   foeOpening: ReturnType<typeof foeOpeningProof>;
 }
-/** The round as it stood at one place, and what was built on it. */
-interface PrefixRead {
+/** One round, and what was built on it. */
+interface Whole {
   combat: AtomicArenaCombat;
   streams: RawStreams | undefined;
-  /** the instant every reader is asked at: past all rows there are */
+  clock: ReturnType<typeof historyClock>;
+  kept: Map<string, unknown>;
+}
+/** The round at one instant. */
+interface RoundRead {
+  whole: Whole;
+  combat: AtomicArenaCombat;
+  streams: RawStreams | undefined;
+  /** between two milliseconds: no row is on it */
   ms: number;
-  clock: PrefixRound["clock"];
+  clock: Whole["clock"];
   units: Map<string, UnitState | undefined>;
   /** `UnitState.strayPressed`, the same for every unit */
   stray?: ReadonlySet<string>;
-  gcds: Map<string, ReturnType<typeof buildActionGcd>>;
-  life?: ReturnType<typeof actionLife>;
-  reach?: ReachRead | null;
 }
 
 /** All the adapter knows of the whole round. What is kept here was worked out
@@ -135,8 +131,9 @@ interface Frame {
   dataEpoch: number;
   startMs: number;
   endMs: number;
-  /** the last places asked: the readers ask several buttons at one */
-  prefixes: Map<string, PrefixRead>;
+  whole?: Whole;
+  /** the last instants asked: the readers ask several buttons at one */
+  reads: Map<number, RoundRead>;
   /** the answers given, by place and question */
   answers: Map<string, StackAnswer>;
   /** what held a unit at a place. A stretch asks every place of the round
@@ -153,7 +150,7 @@ interface Frame {
 type Button = readonly [unitId: string, spellId: string];
 const buttonKey = ([unitId, spellId]: Button) => `${unitId}|${spellId}`;
 const frames = new WeakMap<StackRound, Frame>();
-const KEPT_PREFIXES = 16;
+const KEPT_READS = 16;
 
 /** Where a question may be put. The round's end is known from its later rows,
  * so this is the one reading of the whole round here: it decides whether an
@@ -175,7 +172,7 @@ function frameOf(round: StackRound): Frame {
     frame = {
       dataEpoch,
       ...questionBounds(round.combat),
-      prefixes: new Map(),
+      reads: new Map(),
       answers: new Map(),
       controls: new Map(),
       edges: new Map(),
@@ -187,32 +184,44 @@ function frameOf(round: StackRound): Frame {
   return frame;
 }
 
-const placeKey = ({ ms, cut, askMs }: Place) =>
-  `${ms}|${typeof cut === "string" ? cut : `${cut.line}${cut.unplaced ? "+" : ""}`}|${askMs ?? ""}`;
+/** The round as the stack's readers take it: its lines at hand, the pets'
+ * presses given to their owners, and still on at every instant asked about. */
+function wholeOf(round: StackRound): Whole {
+  const frame = frameOf(round);
+  if (frame.whole) return frame.whole;
+  const streams = round.streams as RawStreams | undefined;
+  const logged = withRoundLines(round.combat, streams?.roundLines);
+  const lines = roundLinesOf(logged);
+  const combat = {
+    ...withPetPresses(logged),
+    // (a question at the last instant is one of the round)
+    endTime: round.combat.endTime + 2,
+  };
+  withLineSource(combat, lines);
+  return (frame.whole = {
+    combat,
+    streams,
+    clock: historyClock(combat.startTime, lines),
+    kept: new Map(),
+  });
+}
 
-function prefixAt(round: StackRound, place: Place): PrefixRead {
-  const { prefixes } = frameOf(round);
-  const key = placeKey(place);
-  let read = prefixes.get(key);
-  if (read) prefixes.delete(key);
-  else {
-    const cut = cutStackRound(round, place);
-    const lines = roundLinesOf(cut.combat);
-    const combat = withPetPresses(cut.combat);
-    // a round with a pet's press in it is a new one
-    if (combat !== cut.combat) withLineSource(stillOpen(combat), lines);
-    read = {
-      combat,
-      streams: cut.streams,
-      ms: cut.askMs,
-      clock: cut.clock,
-      units: new Map(),
-      gcds: new Map(),
-    };
-    if (prefixes.size >= KEPT_PREFIXES)
-      prefixes.delete(prefixes.keys().next().value!);
+/** What is built on the round once, whatever the instant. */
+function once<T>({ whole }: RoundRead, key: string, make: () => T): T {
+  if (!whole.kept.has(key)) whole.kept.set(key, make());
+  return whole.kept.get(key) as T;
+}
+
+function readAt(round: StackRound, ms: number): RoundRead {
+  const { reads } = frameOf(round);
+  let read = reads.get(ms);
+  if (!read) {
+    const whole = wholeOf(round);
+    const { combat, streams, clock } = whole;
+    read = { whole, combat, streams, ms, clock, units: new Map() };
+    if (reads.size >= KEPT_READS) reads.delete(reads.keys().next().value!);
+    reads.set(ms, read);
   }
-  prefixes.set(key, read);
   return read;
 }
 
@@ -222,104 +231,62 @@ function prefixAt(round: StackRound, place: Place): PrefixRead {
 const SAME_INSTANT_MS = 0.001;
 
 /**
- * Put a question at a place of the round: the one way from the round to a
- * reader. Which rows are read and at which instant are two things: between two
- * milliseconds, and past the round's last one, the rows are the ones logged by
- * then and the instant stays the asked one. Before the gate there is no round
- * to ask (`outside-round`), and a logged row is on a millisecond of its own
- * (`no-such-row`). Where the log's order at the asked row is not known both
- * sides are read; where they differ it does not say (`same-ms-order`). Rows of
- * that millisecond without a number leave the others' order as it is: only
- * they are read both ways, the row's own line bounds the rest.
+ * Put a question at an instant of the round. Before the gate there is no round
+ * to ask (`outside-round`); past its end the rows are all in and the instant
+ * stays the asked one. Between the rows of one millisecond the answer is the
+ * one from before it or after it, by the unit's own rows there: with some on
+ * either side, or one whose line is not known, both are read, and where they
+ * differ the log does not say (`same-ms-order`).
  */
 function askAt(
   round: StackRound,
   atMs: number,
   cut: StackCut,
   what: string,
-  /** `read` cuts the round when it is called; `key` names the place */
-  ask: (read: () => PrefixRead, key: string) => StackAnswer | undefined,
+  /** `read` reads the round when it is called; `key` names the instant */
+  ask: (read: () => RoundRead, key: string) => StackAnswer | undefined,
 ): StackAnswer | undefined {
   const { startMs, endMs, answers } = frameOf(round);
   const near = Math.round(atMs);
   const whole = Math.abs(atMs - near) <= SAME_INSTANT_MS;
   const ms = whole ? near : Math.floor(atMs);
   if (!(ms >= startMs)) return { state: "unknown", code: "outside-round" };
-  const at = (side: Place["cut"]) => {
-    const place: Place =
-      ms > endMs
-        ? { ms: endMs, cut: "after", askMs: whole ? near : atMs }
-        : whole
-          ? { ms, cut: side }
-          : { ms, cut: "after", askMs: atMs };
-    const here = placeKey(place);
-    const key = `${here}|${what}`;
+  const at = (askMs: number) => {
+    const key = `${askMs}|${what}`;
     const kept = answers.get(key);
     if (kept) return kept;
-    const answer = ask(() => prefixAt(round, place), here);
+    const answer = ask(() => readAt(round, askMs), String(askMs));
     if (answer) answers.set(key, answer);
     return answer;
   };
-  if (typeof cut === "string") return at(cut);
+  const [before, after] = [() => at(ms - ROWS_READ_MS), () => at(ms + ROWS_READ_MS)];
+  if (typeof cut === "string")
+    return !whole || ms > endMs ? at(whole ? near : atMs) : cut === "before" ? before() : after();
   if (!whole || ms > endMs) return { state: "unknown", code: "no-such-row" };
-  const { line } = cut;
-  if (line !== undefined && orderKnownAt(round, ms)) return at({ line });
-  const { placed, unplacedTurns } = rowsBetween(round, what.split("|")[1]!, ms);
-  const sides: Place["cut"][] =
-    line === undefined
-      ? ["before", ...placed.map((l) => ({ line: l + 1 })), "after"]
-      : [{ line }, { line, unplaced: true }];
-  const [first, ...others] = sides.map(at);
-  // (of two rows without a number, which came first is nobody's to say)
-  return unplacedTurns < 2 && others.every((x) => x?.state === first?.state)
+  const unit = round.combat.units[what.split("|")[1]!];
+  const there = (unit ? [...unit.spellCastEvents, ...unit.auraEvents] : []).filter(
+    ({ logLine }) => logLine.timestamp === ms,
+  );
+  const sides = new Set(
+    there.map(({ logLine: { lineIndex } }) =>
+      lineIndex === undefined || cut.line === undefined
+        ? undefined
+        : lineIndex < cut.line,
+    ),
+  );
+  if (!sides.has(undefined) && !sides.has(true)) return before();
+  if (!sides.has(undefined) && !sides.has(false)) return after();
+  const [first, last] = [before(), after()];
+  return first?.state === last?.state
     ? first
     : { state: "unknown", code: "same-ms-order" };
 }
 
-/** What may lie between the two sides of a row whose order in its millisecond
- * is not known: the unit's own cast and aura rows there that have a number,
- * and how many of those a cast-less doubt turns at (`castlessTurns`) have
- * none. Both sides may agree and the button have been unknown between. */
-function rowsBetween(round: StackRound, unitId: string, ms: number) {
-  const unit = round.combat.units[unitId];
-  const rows = unit ? [...unit.spellCastEvents, ...unit.auraEvents] : [];
-  const placed = rows.flatMap(({ logLine }) =>
-    logLine.timestamp === ms && logLine.lineIndex !== undefined
-      ? [logLine.lineIndex]
-      : [],
-  );
-  return {
-    placed: [...new Set(placed)].sort((a, b) => a - b),
-    unplacedTurns: unit
-      ? castlessTurns(unit).filter((t) => t.ms === ms && t.line === undefined)
-          .length
-      : 0,
-  };
-}
-
-/** `askAt` about a player of the round. One the log had not listed by the place
- * (COMBATANT_INFO) has no answer there: what they play is not known yet, which
- * is no reason to take the ledger's word, read off the whole round. */
-const askOf: typeof askAt = (round, atMs, cut, what, ask) => {
-  const unitId = what.split("|")[1]!;
-  return askAt(
-    round,
-    atMs,
-    cut,
-    what,
-    (read, key) =>
-      ask(read, key) ??
-      (round.combat.units[unitId]?.info
-        ? { state: "unknown", code: "not-listed-yet" }
-        : undefined),
-  );
-};
-
 /** The refused presses, or undefined when nobody read the raw lines. */
-const failedOf = ({ streams }: PrefixRead) =>
+const failedOf = ({ streams }: RoundRead) =>
   streams?.available ? streams.castFailed : undefined;
 
-const familyOf = ({ combat }: PrefixRead, spellId: string) =>
+const familyOf = ({ combat }: RoundRead, spellId: string) =>
   canonicalSpellId(spellId, logInstantOf(combat, combat.startTime));
 
 /** The spells these cast rows put out, by canonical id. */
@@ -335,12 +302,19 @@ function pressedBy(
   return ids;
 }
 
+/** The rows logged by the instant. */
+const loggedBy = <R extends { logLine: { timestamp: number } }>(
+  { ms }: RoundRead,
+  rows: readonly R[] = [],
+): R[] => rows.filter((row) => row.logLine.timestamp < ms);
+
 /** What the pets without a named owner pressed: the spells themselves, and the
  * owner's save a pet's carries out (`petPressedSaves.ts`). */
-function strayPresses(combat: AtomicArenaCombat): ReadonlySet<string> {
+function strayPresses(read: RoundRead): ReadonlySet<string> {
+  const { combat } = read;
   const rows = Object.values(combat.units)
     .filter((u) => isControlledPetGuid(u.id) && !u.ownerId)
-    .flatMap((u) => u.spellCastEvents);
+    .flatMap((u) => loggedBy(read, u.spellCastEvents));
   const saves = rows.map((r) => {
     const save = ownerSaveOfPetCast(r.spellId ?? "", ENEMY_ONLY_SAVE_IDS);
     return save ? { ...r, spellId: save } : r;
@@ -348,7 +322,7 @@ function strayPresses(combat: AtomicArenaCombat): ReadonlySet<string> {
   return pressedBy(combat, [...rows, ...saves]);
 }
 
-function unitState(read: PrefixRead, id: string): UnitState | undefined {
+function unitState(read: RoundRead, id: string): UnitState | undefined {
   if (read.units.has(id)) return read.units.get(id);
   const { combat } = read;
   const unit = combat.units[id];
@@ -358,6 +332,7 @@ function unitState(read: PrefixRead, id: string): UnitState | undefined {
     const casts = new Map<string, ICombatUnit["spellCastEvents"]>();
     for (const row of unit.spellCastEvents) {
       if (
+        row.logLine.timestamp > read.ms ||
         row.srcUnitId !== id ||
         !row.spellId ||
         row.logLine.event !== LogEvent.SPELL_CAST_SUCCESS
@@ -369,20 +344,26 @@ function unitState(read: PrefixRead, id: string): UnitState | undefined {
     }
     state = {
       unit,
-      cooldown: buildActionCooldown(combat, unit, read.clock, failed, STACK_EVIDENCE),
-      rows: makeReplayCooldown(
-        combat,
-        unit,
-        undefined,
-        failed,
-        undefined,
-        STACK_EVIDENCE,
+      cooldown: once(read, `cooldown|${id}`, () =>
+        buildActionCooldown(combat, unit, read.clock, failed, STACK_EVIDENCE),
+      ),
+      rows: once(read, `rows|${id}`, () =>
+        makeReplayCooldown(
+          combat,
+          unit,
+          undefined,
+          failed,
+          undefined,
+          STACK_EVIDENCE,
+        ),
       )(read.ms, "live"),
       casts,
       buttons: new Map(),
-      petPressed: pressedBy(combat, unit.petSpellCastEvents ?? []),
-      strayPressed: (read.stray ??= strayPresses(combat)),
-      foeOpening: foeOpeningProof(combat, unit, read.clock),
+      petPressed: pressedBy(combat, loggedBy(read, unit.petSpellCastEvents)),
+      strayPressed: (read.stray ??= strayPresses(read)),
+      foeOpening: once(read, `foe|${id}`, () =>
+        foeOpeningProof(combat, unit, read.clock),
+      ),
     };
   }
   read.units.set(id, state);
@@ -400,7 +381,7 @@ const SAME_PRESS_MS = 300;
  * asked the id that press went out under.
  */
 function lastPressOf(
-  { combat }: PrefixRead,
+  { combat, ms: atMs }: RoundRead,
   state: UnitState,
   asked: string,
 ): ButtonPress | undefined {
@@ -415,7 +396,7 @@ function lastPressOf(
   const last = Math.max(
     ...(entry && !entry.isProcOnly ? entry.casts : [])
       .map((c) => Math.round(combat.startTime + c.timeSeconds * 1000))
-      .filter((ms) => !doubts.some((at) => Math.abs(at - ms) <= 1)),
+      .filter((ms) => ms < atMs && !doubts.some((at) => Math.abs(at - ms) <= 1)),
   );
   let press: ButtonPress | undefined = own;
   // the ledger's is another press than the asked id's last cast row
@@ -448,7 +429,7 @@ export function stackCooldownAt(
   target: string | undefined,
   cut: StackCut = "before",
 ): StackAnswer | undefined {
-  return askOf(
+  return askAt(
     round,
     atMs,
     cut,
@@ -467,7 +448,7 @@ const cooldownQuestion = (unitId: string, asked: string, target?: string) =>
 
 /** Undefined for a player the cut has not listed. */
 function buttonAt(
-  read: PrefixRead,
+  read: RoundRead,
   unitId: string,
   asked: string,
   target: string | undefined,
@@ -491,7 +472,7 @@ function buttonAt(
  * that throws, or has no answer, is left to its own question. */
 function answerTogether(
   round: StackRound,
-  read: PrefixRead,
+  read: RoundRead,
   here: string,
   first: Button,
 ): void {
@@ -520,7 +501,7 @@ function askedTogether(round: StackRound, buttons: readonly Button[]): void {
 }
 
 /** Whom else a button a lockout can stop goes to. */
-const alliesOf = (read: PrefixRead, { unit }: UnitState, spellId: string) =>
+const alliesOf = (read: RoundRead, { unit }: UnitState, spellId: string) =>
   forbearanceBlocks(unit, spellId) && canHelpAnotherUnit(spellId)
     ? Object.values(read.combat.units).filter(
         (u) => u.info && u.id !== unit.id && u.reaction === unit.reaction,
@@ -545,7 +526,7 @@ const RECHARGE_CODES: ReadonlySet<string> = new Set([
  * buttons). It is no proof the button was down.
  */
 function rechargeTracked(
-  { combat }: PrefixRead,
+  { combat }: RoundRead,
   { unit }: UnitState,
   ids: readonly string[],
 ): boolean {
@@ -562,7 +543,7 @@ function rechargeTracked(
 }
 
 function cooldownOf(
-  read: PrefixRead,
+  read: RoundRead,
   state: UnitState,
   asked: string,
   target: string,
@@ -650,9 +631,7 @@ export function stackCooldownPlaces(
   const unit = units[unitId];
   if (!unit) return [];
   const pets = Object.values(units).filter((u) => u?.ownerId === unitId);
-  const places = new Set(
-    listedPlaces(round).filter((ms) => ms > fromMs && ms < toMs),
-  );
+  const places = new Set<number>();
   for (const u of [unit, ...pets])
     for (const rows of [
       u.spellCastEvents,
@@ -681,8 +660,7 @@ export function stackEverPlaces(
   unitId: string,
 ): readonly number[] {
   const { startTime, units } = round.combat;
-  const from = Math.max(startTime, Math.min(...listedPlaces(round, unitId)));
-  const since = Number.isFinite(from) ? from : startTime;
+  const since = startTime;
   const lockouts = Object.values(units).flatMap((u) =>
     (u?.auraEvents ?? []).flatMap((a) =>
       LOCKOUT_IDS.has(a.spellId) ? [a.timestamp] : [],
@@ -693,7 +671,6 @@ export function stackEverPlaces(
     ...new Set(
       [
         ...lockouts,
-        ...listedPlaces(round),
         ...(units[unitId] ? castlessTurns(units[unitId]) : []).map((t) => t.ms),
       ].filter((ms) => ms > since),
     ),
@@ -772,7 +749,7 @@ const foesOf = ({ units }: AtomicArenaCombat, unit: ICombatUnit) =>
 
 function readControls(
   round: StackRound,
-  read: PrefixRead,
+  read: RoundRead,
   id: string,
 ): ControlRead | undefined {
   const { combat, ms } = read;
@@ -788,14 +765,15 @@ function readControls(
       tails: [],
       blindLocks: [],
     };
-  const on = makeReplayControl(
-    combat,
-    unit,
-    foesOf(combat, unit),
-    failedOf(read),
+  const on = once(read, `control|${id}`, () =>
+    makeReplayControl(combat, unit, foesOf(combat, unit), failedOf(read)),
   )(ms, "live");
-  const frozen = buildActorTimeStop(unit, combat.startTime, combat.units);
-  const unread = unreadHolds(combat.units, unit).filter(
+  const frozen = once(read, `frozen|${id}`, () =>
+    buildActorTimeStop(unit, combat.startTime, combat.units),
+  );
+  const unread = once(read, `unread|${id}`, () =>
+    unreadHolds(combat.units, unit),
+  ).filter(
     (h) => h.from <= ms && ms < h.to,
   );
   return {
@@ -807,7 +785,9 @@ function readControls(
     })),
     locks: on.locks.map((x) => ({ id: x.id, schoolMask: x.schoolMask })),
     tails: [
-      ...breakLedger(unit, combat.startTime, combat.units, true)
+      ...once(read, `breaks|${id}`, () =>
+        breakLedger(unit, combat.startTime, combat.units, true),
+      )
         .extendedAt(ms)
         .map((x) => ({
           id: x.id,
@@ -853,7 +833,7 @@ export function stackControlAt(
   atMs: number,
   cut: StackCut = "after",
 ): StackHeld | undefined {
-  return askOf(
+  return askAt(
     round,
     atMs,
     cut,
@@ -967,7 +947,6 @@ export function stackControlPlaces(
         ...unread.flatMap((h) => [h.from, stackPlaceFrom(h.to)]),
         // (a control of no length holds for its own instant alone)
         ...unread.map((h) => placePast(h.from)),
-        ...listedPlaces(round).filter((ms) => ms > startTime),
         ...[...holds.through, ...tails.through].map(placePast),
         ...[...holds.at, ...tails.at].map(stackPlaceFrom),
         // an own cast of the locked school shows the lock over
@@ -1009,14 +988,14 @@ export function stackLifeAt(
   atMs: number,
   cut: StackCut = "after",
 ): StackAnswer | undefined {
-  return askOf(round, atMs, cut, `life|${unitId}`, (at) => {
+  return askAt(round, atMs, cut, `life|${unitId}`, (at) => {
     const read = at();
     const { units, startTime } = read.combat;
     const unit = units[unitId];
     if (!unit?.info) return undefined;
-    read.life ??= actionLife(units, read.clock, startTime);
+    const life = once(read, "life", () => actionLife(units, read.clock, startTime));
     const vital = vitalTimeline(unit, read.ms)(read.ms, "live");
-    const said = read.life(read.ms, [[unitId, vital]]);
+    const said = life(read.ms, [[unitId, vital]]);
     return {
       state: STATE[said.state],
       code:
@@ -1035,22 +1014,20 @@ export function stackGcdAt(
   atMs: number,
   cut: StackCut = "before",
 ): StackAnswer | undefined {
-  return askOf(round, atMs, cut, `gcd|${unitId}|${spellId}`, (at) => {
+  return askAt(round, atMs, cut, `gcd|${unitId}|${spellId}`, (at) => {
     const read = at();
     const { combat, ms } = read;
     const unit = combat.units[unitId];
     if (!unit?.info) return undefined;
-    let gcd = read.gcds.get(unitId);
-    if (!gcd) {
-      gcd = buildActionGcd(
+    const gcd = once(read, `gcd|${unitId}`, () =>
+      buildActionGcd(
         unit,
         combat.startTime,
         combat.endTime,
         failedOf(read) ?? null,
         combat,
-      );
-      read.gcds.set(unitId, gcd);
-    }
+      ),
+    );
     const said = gcd(spellId, ms, read.clock(ms));
     return { state: STATE[said.state], code: said.code };
   });
@@ -1063,7 +1040,7 @@ interface ReachRead {
   endMs: number;
 }
 
-function reachRead(read: PrefixRead): ReachRead | null {
+function reachRead(read: RoundRead): ReachRead | null {
   const { combat } = read;
   const side = (reaction: CombatUnitReaction) =>
     Object.values(combat.units).filter(
@@ -1106,15 +1083,14 @@ export function stackReachAt(
   atMs: number,
   cut: StackCut = "after",
 ): StackAnswer | undefined {
-  return askOf(
+  return askAt(
     round,
     atMs,
     cut,
     `reach|${unitId}|${spellId}|${targetId}`,
     (at) => {
       const read = at();
-      if (read.reach === undefined) read.reach = reachRead(read);
-      const r = read.reach;
+      const r = once(read, "reach", () => reachRead(read));
       if (!r) return undefined;
       // "after the rows of this millisecond" is half a millisecond on: past
       // the end of a round that a death ends on that very millisecond
