@@ -186,7 +186,6 @@ import { UNUSED_SELF_COVERAGE_UNMODELLED } from "../utils/counterfactual";
 import { CONTROL_TARGET_CREATURE_TYPES } from "../utils/creatureType";
 import { AUTO_ATTACK_REPLACEMENT_IDS } from "../utils/damagePress";
 import {   EXTERNAL_DEFENSIVE_SPELLS,
-EXTERNAL_REACH_HAND_OVERRIDES,
   IMMUNITY_SPELLS,
 } from "../utils/deathOutcomeAnalysis";
 import {
@@ -742,9 +741,6 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   ),
   t("auraActivationEra.AURA_PRESS_BY_ERA", "utils/auraActivationEra.ts", "mixed", () =>
     Object.keys(AURA_PRESS_BY_ERA),
-  ),
-  t("deathOutcomeAnalysis.EXTERNAL_REACH_HAND_OVERRIDES", "utils/deathOutcomeAnalysis.ts", "mixed", () =>
-    Object.keys(EXTERNAL_REACH_HAND_OVERRIDES),
   ),
   t("overrideVariantEra.OVERRIDE_VARIANT_SHARES_BY_ERA", "utils/overrideVariantEra.ts", "mixed", () =>
     Object.keys(OVERRIDE_VARIANT_SHARES_BY_ERA),
