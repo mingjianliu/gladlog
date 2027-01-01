@@ -265,13 +265,36 @@ describe("T679 漏驱散窗口里的逆转魔法(R242)", () => {
     expect(canRemoveAtWindow(priest, w[0], {})).toBe(true);
   });
 
+  // review of 379410bb2: a pre-check at the debuff's landing left him out
+  it("减益落地时还在冷却、1 秒后转好,还剩 5 秒连续可用:算他能驱", () => {
+    const dh = demonHunter({ x: 5, casts: [-49] });
+    const both = windows([mate(true), priest, dh]);
+    expect(canRemoveAtWindow(dh, both[0], {})).toBe(true);
+    // he is the only one who could: the window is there for him
+    const alone = windows([mate(true), dh]);
+    expect(alone).toHaveLength(1);
+    expect(
+      missedCleanseEvents(alone, dh, [dh], false)[0].facts?.ownerDispelSpell,
+    ).toBe("Reverse Magic");
+  });
+
+  it("他缺位置、够不够得着不知道:不说他不能驱", () => {
+    const dh = demonHunter({});
+    const w = windows([mate(true), priest, dh]);
+    expect(w).toHaveLength(1);
+    expect(w[0].unknownReachIds).toEqual(["dh"]);
+    expect(canRemoveAtWindow(dh, w[0], {})).toBe(false);
+    const ev = missedCleanseEvents(w, dh, [priest, dh], false);
+    expect(ev[0].facts?.ownerCanDispel).toBeUndefined();
+  });
+
   // one button, three seconds on end (the third batch's cleanse rulings),
   // within its own 10 yd: a cleanse's 40 yd would have let him
   it("前 2 秒在 10 码内、之后跑出去:凑不满连续 3 秒,不算他能驱", () => {
     const dh = leaving(11, 12);
     const w = windows([mate(true), priest, dh]);
     expect(w).toHaveLength(1);
-    expect(w[0].reverseMagicReadyIds).toEqual(["dh"]);
+    expect(w[0].reverseMagicReadyIds).toBeUndefined();
     expect(canRemoveAtWindow(dh, w[0], {})).toBe(false);
     expect(canRemoveAtWindow(priest, w[0], {})).toBe(true);
   });
