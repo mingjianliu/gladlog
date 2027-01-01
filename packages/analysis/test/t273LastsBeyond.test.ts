@@ -158,7 +158,7 @@ describe("T273: Supercharger — a consumed supercharged point counts as combo p
   });
 });
 
-describe("T273: the walk of the supercharged points (the cooldown ledger reads it with one point a press)", () => {
+describe("T273: the walk of the supercharged points (the cooldown ledger reads it too)", () => {
   it("1ce02e10 r6: Adrenaline Rush, Dispatch, a 5-point Between the Eyes — 18 s on the second point of a rank-2 holder", () => {
     const u = unit(
       CombatUnitSpec.Rogue_Outlaw,

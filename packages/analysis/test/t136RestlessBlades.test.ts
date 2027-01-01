@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 import {
   EVENT_COOLDOWN_REDUCTIONS,
   eventReducedCooldownSeconds,
+  eventTriggersFor,
   powerSpendTriggers,
 } from "../src/data/talentScriptedCooldowns";
 
@@ -37,8 +38,12 @@ const holds =
   (...ids: string[]) =>
   (t: string) =>
     ids.includes(t);
-const seconds = (u: unknown, h: (t: string) => boolean) =>
-  powerSpendTriggers(u as never, rb, "260", h).map(
+const seconds = (
+  u: unknown,
+  h: (t: string) => boolean,
+  rankOf?: (t: string) => number,
+) =>
+  powerSpendTriggers(u as never, rb, "260", h, rankOf).map(
     (g) => Math.round(g.seconds * 100) / 100,
   );
 
@@ -93,14 +98,39 @@ describe("Supercharger — the point in hand (codex 85-tk-CD-T136-1 #2 #3)", () 
     };
     expect(seconds(u, holds("470347", "470668"))).toEqual([8, 8, 5.6]);
   });
-  it("6bf9a4d0 r4: one point a press whatever the rank — the second finisher gets the stated points (codex 85-tk-L1-T273-1b #1: its credit put Sprint back 4 s before the server's refusals)", () => {
-    const u = {
-      id: "r",
-      spellCastEvents: [cast(AR, 10), cast(BTE, 11, 7), cast(BTE, 12, 6)],
-      auraEvents: [],
-    };
-    // 7 + 3 supercharged points, then the stated 6, at R119's 0.8 s a point
-    expect(seconds(u, holds("470347", "470668"))).toEqual([8, 4.8]);
+  // This replaces the assertion that a second finisher gets its stated
+  // points only. It rested on server refusals (6bf9a4d0 r3, 0-based) read at
+  // 1.0 s a point; at R119's 0.8 s the same refusals allow the second point.
+  // Numbers at `powerSpendTriggers`.
+  const two = {
+    id: "r",
+    spellCastEvents: [
+      cast(AR, 10),
+      cast(BTE, 11, 7),
+      cast(BTE, 12, 6),
+      cast(DISPATCH, 13, 7),
+    ],
+    auraEvents: [],
+  };
+  const both = holds("470347", "470668");
+  it("rank 2: one point per rank, so the second finisher counts 3 more too, the third does not", () => {
+    expect(seconds(two, both, (t) => (t === "470347" ? 2 : 1))).toEqual([
+      8, 7.2, 5.6,
+    ]);
+  });
+  it("rank 1, or a rank that cannot be read: one point", () => {
+    expect(seconds(two, both, () => 1)).toEqual([8, 4.8, 5.6]);
+    expect(seconds(two, both, () => 0)).toEqual([8, 4.8, 5.6]);
+    expect(seconds(two, both)).toEqual([8, 4.8, 5.6]);
+  });
+  it("the ledger's own path hands the rank down (`eventTriggersFor`)", () => {
+    const got = eventTriggersFor(
+      { ...two, spec: "260" } as never,
+      [EVENT_COOLDOWN_REDUCTIONS["79096"]!],
+      both,
+      (t) => (t === "470347" ? 2 : 1),
+    ).map((g) => Math.round(g.seconds * 100) / 100);
+    expect(got).toEqual([8, 7.2, 5.6]);
   });
 });
 

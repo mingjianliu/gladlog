@@ -489,8 +489,9 @@ export interface IPowerSpendTrigger {
     addWith?: { talentId: string; pct: number };
   }>;
   /** Supercharged combo points (Supercharger 470347, T136): a press of
-   * `byCastIds` supercharges `points` combo points; the holder's next
-   * finisher of `finisherIds` (a damaging one) consumes one and counts as
+   * `byCastIds` supercharges `pointsPerRank` combo points a purchased rank
+   * (one rank when it cannot be read); each of the holder's next
+   * finishers of `finisherIds` (a damaging one) consumes one and counts as
    * `extra` more points spent (+ `extraWith.extra` for a holder of that
    * talent). The log shows no aura of it: the press and the finisher rows
    * are the evidence. */
@@ -502,7 +503,7 @@ export interface IPowerSpendTrigger {
   supercharged?: {
     talentId: string;
     byCastIds: readonly string[];
-    points: number;
+    pointsPerRank: number;
     finisherIds: readonly string[];
     extra: number;
     extraWith?: { talentId: string; extra: number };
@@ -2270,7 +2271,7 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
       supercharged: {
         talentId: SUPERCHARGED_FINISHERS.talentSpellId,
         byCastIds: SUPERCHARGED_FINISHERS.bySpec["260"]!.chargeCastIds,
-        points: 1,
+        pointsPerRank: 1,
         finisherIds: SUPERCHARGED_FINISHERS.bySpec["260"]!.finisherCastIds,
         extra: SUPERCHARGED_FINISHERS.pointsPerCharge,
         extraWith: {
@@ -3327,7 +3328,13 @@ export function eventTriggersFor(
               ),
             })),
             ...(r.triggerPowerSpend
-              ? powerSpendTriggers(unit, r.triggerPowerSpend, holderSpec, holds)
+              ? powerSpendTriggers(
+                  unit,
+                  r.triggerPowerSpend,
+                  holderSpec,
+                  holds,
+                  rankOf,
+                )
               : []),
             ...(r.triggerAuraConsumed ? auraConsumedTriggers(unit, r) : []),
             ...(r.triggerOwnAuraStacksLost
@@ -4176,6 +4183,9 @@ export function powerSpendTriggers(
   p: IPowerSpendTrigger,
   holderSpec: string | undefined,
   holds?: (talentSpellId: string) => boolean,
+  /** the holder's purchased rank of a talent (`supercharged`); absent or 0
+   * (unread) → one rank */
+  rankOf?: (talentSpellId: string) => number,
 ): IEventTrigger[] {
   const units =
     (holderSpec !== undefined
@@ -4192,19 +4202,24 @@ export function powerSpendTriggers(
       (sc.extraWith && holds?.(sc.extraWith.talentId) ? sc.extraWith.extra : 0)
     : 0;
   // the finishers that took a point: the walk the duration model reads
-  // (`superchargedFinisherRows`), on `points` a press whatever the rank.
-  // The duration model counts one per rank (Between the Eyes' own stacks
-  // show the second point); here the second point's credit is refused by
-  // the server's own rows (codex 85-tk-L1-T273-1b #1, 6bf9a4d0 r4: with it
-  // Sprint is back at 27.0 s and was refused "not yet recovered" at 29.9,
-  // 30.1, 30.5 and 30.8 s; without it, back at 31.2 s) — scan5 t136 counts
-  // both directions
+  // (`superchargedFinisherRows`), one point a rank as it does (the tooltip's
+  // `$m1`). The ledger counted one a press whatever the rank (codex
+  // 85-tk-L1-T273-1b #1) on 6bf9a4d0 r3 (0-based): Sprint 0.648 s, refused
+  // "Not yet recovered" until 30.844 s, pressed 37.856 s. That was read at
+  // 1.0 s a point (two points: back at 27.0 s). At R119's 0.8 s two points
+  // put it back at 33.8 s, one point at 37.1 s: no refusal is contradicted.
+  // 45 Outlaw logs of 12.1.7, presses of rank-2 holders made more than
+  // 0.5 s before the modelled return, of those made before it or within 2 s
+  // after it: a second supercharged finisher in the interval 126 of 494 ->
+  // 22 of 429, none in it 27 of 442 both ways. Refusals with no own cast in
+  // the 1.6 s before, after the modelled return: 0 of 366 both ways (at
+  // 1.0 s a point 41 and 56). Every holder seen has both ranks.
   const scUsed = sc
     ? superchargedFinisherRows(
         unit.spellCastEvents,
         sc.byCastIds,
         sc.finisherIds,
-        sc.points,
+        sc.pointsPerRank * Math.max(1, rankOf?.(sc.talentId) ?? 1),
       )
     : undefined;
   for (const e of unit.spellCastEvents) {
