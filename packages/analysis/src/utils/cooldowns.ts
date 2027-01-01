@@ -131,6 +131,7 @@ import {
   AURA_MASTERY_ID,
   auraMasteryPressWallStartMs,
 } from "./auraMasteryBranch";
+import { auraHeldCooldownSeconds, COOLDOWN_FROM_AURA_END } from "./auraEndCooldown";
 import { REAPPLY_CAST_LEAD_MS } from "./auraRebroadcast";
 import {
   auraRunCapOf,
@@ -9843,6 +9844,24 @@ function buildCooldownEntry(
       }
     }
 
+  // A button whose cooldown waits for its own buff to end
+  // (`COOLDOWN_FROM_AURA_END`): the time the buff stood comes on top of this
+  // press's own number, not of the cooldown a line states
+  if (COOLDOWN_FROM_AURA_END.has(spell.spellId) && baselineCharges <= 1)
+    casts.forEach((c, i) => {
+      const held = auraHeldCooldownSeconds(
+        unit,
+        spell.spellId,
+        { atSeconds: c.timeSeconds, nextAtSeconds: casts[i + 1]?.timeSeconds },
+        matchStartMs,
+        matchStartMs + matchDurationSeconds * 1000,
+        rateWindows && warpClock(rateWindows).tau,
+      );
+      if (held && c.cooldownSecondsOverride === undefined)
+        c.cooldownSecondsOverride =
+          (c.baseCooldownSeconds ?? cooldownSeconds) + held;
+    });
+
   // Event reductions (Storm Conduit, Lethal Calibration): each press's real
   // ready instant, from the holder's triggers and what each one gave back
   // (`eventTriggersFor` — the seconds can depend on the holder's spec and
@@ -10230,7 +10249,11 @@ function buildCooldownEntry(
   let maxChargesDetected = Math.max(1, baselineCharges);
   for (let i = 1; i < casts.length; i++) {
     if (casts[i].freeRecast) continue; // a free recast is not a charge
-    const prevCd = casts[i - 1].cooldownSecondsOverride ?? cooldownSeconds;
+    // (time held by the spell's own buff is no reason to see a charge)
+    const prevCd = Math.min(
+      casts[i - 1].cooldownSecondsOverride ?? cooldownSeconds,
+      cooldownSeconds,
+    );
     if (casts[i].timeSeconds - casts[i - 1].timeSeconds < prevCd) {
       maxChargesDetected = Math.max(maxChargesDetected, 2);
     }

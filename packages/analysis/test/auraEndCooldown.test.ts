@@ -1,0 +1,143 @@
+import { CombatUnitSpec, LogEvent } from "@gladlog/parser-compat";
+import { describe, expect, it } from "vitest";
+
+import {
+  auraHeldCooldownSeconds,
+  cooldownBeginOf,
+} from "../src/utils/auraEndCooldown";
+import {
+  cdAvailableAt,
+  cdSecondsUntilReady,
+  unitCooldownEntry,
+} from "../src/utils/cooldowns";
+import { makeAuraEvent, makeSpellCastEvent, makeUnit } from "./ported/testHelpers";
+
+const T0 = 1_000_000;
+const TIP = "370553";
+const at = (s: number) => T0 + Math.round(s * 1000);
+const aura = (event: LogEvent, id: string, s: number) =>
+  makeAuraEvent(event, id, at(s), "p1", "p1", "BUFF");
+
+/** One press of `id` at each `[press, buff end?]`. */
+function evoker(
+  id: string,
+  presses: Array<[number, number?]>,
+  spec = CombatUnitSpec.Evoker_Preservation,
+) {
+  return makeUnit("p1", {
+    spec,
+    spellCastEvents: presses.map(([s]) =>
+      makeSpellCastEvent(id, at(s), "p1", "Me", "p1"),
+    ),
+    auraEvents: presses.flatMap(([s, end]) => [
+      aura(LogEvent.SPELL_AURA_APPLIED, id, s),
+      ...(end === undefined
+        ? []
+        : [aura(LogEvent.SPELL_AURA_REMOVED, id, end)]),
+    ]),
+  });
+}
+
+function entryOf(
+  id: string,
+  presses: Array<[number, number?]>,
+  endS = 300,
+) {
+  const unit = evoker(id, presses);
+  const combat = {
+    startTime: T0,
+    endTime: at(endS),
+    units: { p1: unit },
+  } as unknown as Parameters<typeof unitCooldownEntry>[1];
+  return unitCooldownEntry(unit, combat, id, { singleRead: true })!;
+}
+
+describe("cooldownBeginOf", () => {
+  it("the buff's end starts the cooldown, not the press", () => {
+    const u = evoker(TIP, [[10, 18.5]]);
+    expect(cooldownBeginOf(u, TIP, at(10), at(200))).toEqual({
+      kind: "ended",
+      atMs: at(18.5),
+    });
+  });
+
+  it("taken off early (dispelled, or the holder died): that is the end", () => {
+    const u = evoker(TIP, [[10, 10.4]]);
+    expect(cooldownBeginOf(u, TIP, at(10), at(200))).toEqual({
+      kind: "ended",
+      atMs: at(10.4),
+    });
+  });
+
+  it("still up where the rows end: nothing has begun, whether the end comes later or never", () => {
+    for (const u of [evoker(TIP, [[10, 18.5]]), evoker(TIP, [[10]])])
+      expect(cooldownBeginOf(u, TIP, at(10), at(15))).toEqual({
+        kind: "running",
+        atMs: at(15),
+      });
+  });
+
+  it("no end logged before the next press: unknown, not a guess", () => {
+    const u = evoker(TIP, [[10], [140, 141]]);
+    expect(cooldownBeginOf(u, TIP, at(10), at(200), at(140))).toEqual({
+      kind: "unknown",
+    });
+  });
+
+  it("no buff of one's own beside the press: unknown", () => {
+    expect(cooldownBeginOf(makeUnit("p1", {}), TIP, at(10), at(200))).toEqual({
+      kind: "unknown",
+    });
+    const other = makeUnit("p1", {
+      auraEvents: [
+        makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, TIP, at(10), "p2", "p2", "BUFF"),
+        makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, TIP, at(14), "p2", "p2", "BUFF"),
+      ],
+    });
+    expect(cooldownBeginOf(other, TIP, at(10), at(200))).toEqual({
+      kind: "unknown",
+    });
+  });
+
+  it("a spell the table does not rule gets no answer", () => {
+    const u = evoker("363916", [[10, 22]]);
+    expect(cooldownBeginOf(u, "363916", at(10), at(200))).toBeUndefined();
+  });
+
+  it("the held time is read on the recovery clock", () => {
+    const u = evoker(TIP, [[10, 14]]);
+    // recovery runs twice as fast from 12 s on: 4 s of wall time are 6 s
+    const tau = (x: number) => x + Math.max(0, x - 12);
+    expect(
+      auraHeldCooldownSeconds(u, TIP, { atSeconds: 10 }, T0, at(200), tau),
+    ).toBeCloseTo(6);
+  });
+});
+
+describe("the ledger reads a buff-held cooldown from the buff's end", () => {
+  it("Tip the Scales held 8 s is back 8 s later", () => {
+    const e = entryOf(TIP, [[10, 18]]);
+    expect(cdAvailableAt(e, 131)).toBe(false);
+    expect(cdAvailableAt(e, 138)).toBe(true);
+  });
+
+  it("with the buff still up at the cut, a whole cooldown is left", () => {
+    const e = entryOf(TIP, [[10]], 160);
+    expect(cdAvailableAt(e, 160)).toBe(false);
+    expect(cdSecondsUntilReady(e, 160)).toBeCloseTo(120);
+  });
+
+  it("the stated cooldown stays the spell's own: only the return moves", () => {
+    const e = entryOf(TIP, [[10, 15]]);
+    expect(e.cooldownSeconds).toBe(120);
+    expect(e.casts[0]!.baseCooldownSeconds).toBeUndefined();
+  });
+
+  it("a held press never reads as a second charge", () => {
+    const e = entryOf(TIP, [
+      [10, 15],
+      [134.9, 136],
+    ]);
+    expect(e.maxChargesDetected).toBe(1);
+  });
+});
