@@ -650,6 +650,7 @@ export function formatTimeline(
       resOutOfReachRows: resOutOfReachRows > 0,
       resCcRoundEndRendered,
       noManaRendered,
+      shortfallOnly,
       forbearanceRendered,
       hypothermiaRendered,
       maybeLockedRendered,
@@ -773,6 +774,7 @@ function timelineLegendLines(
     resOutOfReachRows = includeAll,
     resCcRoundEndRendered = includeAll,
     noManaRendered = includeAll,
+    shortfallOnly = includeAll,
     forbearanceRendered = includeAll,
     hypothermiaRendered = includeAll,
     maybeLockedRendered = includeAll,
@@ -846,6 +848,7 @@ function timelineLegendLines(
     resOutOfReachRows?: boolean;
     resCcRoundEndRendered?: boolean;
     noManaRendered?: boolean;
+    shortfallOnly?: boolean;
     forbearanceRendered?: boolean;
     hypothermiaRendered?: boolean;
     maybeLockedRendered?: boolean;
