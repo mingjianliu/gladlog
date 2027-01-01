@@ -18,13 +18,12 @@ import { makeUnit } from "./ported/testHelpers";
 
 const START = 1_000_000;
 const MASS_DISPEL = "32375";
+const SINGE_MAGIC = "89808";
 
-/** a Shadow Priest who pressed Mass Dispel 90.758 s into the round (with
- * COMBATANT_INFO and no parsed talents, the press is the talent's evidence) */
-const shadow = () => {
+const pressed = (spec: CombatUnitSpec, spellId: string) => {
   const p = makeUnit("p", {
     name: "Priest",
-    spec: CombatUnitSpec.Priest_Shadow,
+    spec,
     info: {},
   });
   Object.assign(p, {
@@ -33,13 +32,19 @@ const shadow = () => {
         logLine: { event: LogEvent.SPELL_CAST_SUCCESS, timestamp: START + 90_758 },
         timestamp: START + 90_758,
         srcUnitId: "p",
-        spellId: MASS_DISPEL,
-        spellName: "Mass Dispel",
+        spellId,
+        spellName: "x",
       },
     ] as never,
   });
   return p;
 };
+/** a warlock whose sacrificed Imp's Singe Magic (15 s cooldown) went out
+ * 90.758 s into the round */
+const warlock = () => pressed(CombatUnitSpec.Warlock_Affliction, "132411");
+/** a Shadow Priest known to hold Mass Dispel (with COMBATANT_INFO and no
+ * parsed talents, the press is the talent's evidence) */
+const shadow = () => pressed(CombatUnitSpec.Priest_Shadow, MASS_DISPEL);
 
 /** a Magic debuff on a teammate at `atS` for 6 s */
 const windowAt = (atS: number): IMissedCleanseWindow =>
@@ -57,17 +62,25 @@ const windowAt = (atS: number): IMissedCleanseWindow =>
 }) as unknown as IMissedCleanseWindow;
 
 describe("T664 [UNCLEANSED DEBUFF] 读漏驱散菜单的「当时」能力", () => {
-  it("canRemoveAtWindow:群体驱散冷却中不在手里,转好后在;没给对局时钟时按能力读", () => {
-    const p = shadow();
+  it("canRemoveAtWindow:烧灼驱魔冷却中不在手里,转好后在;没给对局时钟时按能力读", () => {
+    const p = warlock();
     const round = { matchStartMs: START, units: [p] };
-    expect(canRemoveAtWindow(p, windowAt(124.506), round)).toBe(false);
+    expect(canRemoveAtWindow(p, windowAt(98), round)).toBe(false);
     expect(canRemoveAtWindow(p, windowAt(211), round)).toBe(true);
-    expect(canRemoveAtWindow(p, windowAt(124.506), {})).toBe(true);
+    expect(canRemoveAtWindow(p, windowAt(98), {})).toBe(true);
   });
 
-  it("时间线:本人的群体驱散用掉了就不出这一行,转好后照出", () => {
+  it("只有群体驱散的暗牧:转好了也不算能驱散(裁决 34)", () => {
+    const p = shadow();
+    expect(
+      canRemoveAtWindow(p, windowAt(211), { matchStartMs: START, units: [p] }),
+    ).toBe(false);
+    expect(canRemoveAtWindow(p, windowAt(211), {})).toBe(false);
+  });
+
+  it("时间线:本人的烧灼驱魔用掉了就不出这一行,转好后照出", () => {
     const lines = (atS: number, actionableRemovals?: IMissedCleanseWindow["actionableRemovals"]): string[] => {
-      const p = shadow();
+      const p = warlock();
       const out: string[] = [];
       emitCleanseEntries({
         dispelSummary: {
@@ -88,16 +101,16 @@ describe("T664 [UNCLEANSED DEBUFF] 读漏驱散菜单的「当时」能力", () 
       } as never);
       return out.filter((l) => l.includes("[UNCLEANSED DEBUFF]"));
     };
-    expect(lines(124.506)).toEqual([]);
+    expect(lines(98)).toEqual([]);
     expect(lines(211)).toHaveLength(1);
     expect(lines(211, [])).toEqual([]);
-    expect(lines(211, [{ unitId: "other", spellId: MASS_DISPEL, fromMs: START + 211000 }])).toEqual([]);
-    expect(lines(211, [{ unitId: "p", spellId: MASS_DISPEL, fromMs: START + 211000 }])).toHaveLength(1);
+    expect(lines(211, [{ unitId: "other", spellId: SINGE_MAGIC, fromMs: START + 211000 }])).toEqual([]);
+    expect(lines(211, [{ unitId: "p", spellId: SINGE_MAGIC, fromMs: START + 211000 }])).toHaveLength(1);
   });
 
   it("[STATE] 的关键秒:不出那一行的窗口不再占一个关键秒(审查 T664-1 #2)", () => {
     const keySeconds = (atS: number, actionableRemovals?: IMissedCleanseWindow["actionableRemovals"]): Set<number> => {
-      const p = shadow();
+      const p = warlock();
       return prepareStateInputs({
         friendlyDeaths: [],
         enemyDeaths: [],
@@ -121,7 +134,7 @@ describe("T664 [UNCLEANSED DEBUFF] 读漏驱散菜单的「当时」能力", () 
         enemyPid: (n: string) => n,
       } as never).keyMomentSeconds;
     };
-    expect(keySeconds(124.506).has(124)).toBe(false);
+    expect(keySeconds(98).has(98)).toBe(false);
     expect(keySeconds(211).has(211)).toBe(true);
     expect(keySeconds(211, []).has(211)).toBe(false);
   });

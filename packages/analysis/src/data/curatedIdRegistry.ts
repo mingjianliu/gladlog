@@ -211,6 +211,7 @@ import {
   PURGE_BLOCKLIST,
   PURGE_GATE_SPELL_BY_SPEC,
   PURGE_SPELLS_BY_SPEC,
+  RESERVED_REMOVAL_IDS,
   STELLAR_PROTECTION_PENALIZED_SPELLS,
   UNPURGEABLE_MAGIC_AURAS,
 } from "../utils/dispelAnalysis";
@@ -1452,6 +1453,10 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   // T631: removals priced from the press (Mass Dispel, Singe Magic)
   t("CAST_PRICED_REMOVAL_PRESS_IDS", "utils/dispelAnalysis.ts", "cast", () =>
     set(Object.values(CAST_PRICED_REMOVAL_PRESS_IDS).flatMap((ids) => ids)),
+  ),
+  // ruling 34: removals no missed / late cleanse judgment expects
+  t("RESERVED_REMOVAL_IDS", "utils/dispelAnalysis.ts", "cast", () =>
+    set(RESERVED_REMOVAL_IDS),
   ),
   t("GRIMOIRE_IMP_LORD_CLEANSE_IDS", "utils/grimoireImpLord.ts", "cast", () =>
     [GRIMOIRE_IMP_LORD_ID, WARLOCK_SINGE_MAGIC_ID],

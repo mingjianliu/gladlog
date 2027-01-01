@@ -21,7 +21,7 @@ function sample(
   gapMs: number,
   { teammate = false, talent = false, magic = false, charges = false,
     effects = 1, shuffle = true, duration = 6000, presses = [10000], mass = "absent", late = false, distance = 10,
-    deathAt = 0, spendElsewhere = false, farFrom = Infinity, mateDistance = 10, mateRemoved = false, stun = [] as number[], mateStun = [] as number[] } = {},
+    deathAt = 0, spendElsewhere = false, farFrom = Infinity, mateDistance = 10, mateRemoved = false, stun = [] as number[], mateStun = [] as number[], windowCount = 1 } = {},
 ) {
   const timestamp = START + 10_000;
   const at = timestamp + gapMs;
@@ -110,12 +110,12 @@ function sample(
       spent: false, latency: w?.lateDispelSeconds, reach: w?.losReachable, first: w?.reachFromSeconds };
   }
   const windows = ds.missedCleanseWindows.filter((w) => CORPUS_OBSERVED_DISPEL_IDS.has(w.spellId));
-  expect(windows).toHaveLength(1);
+  expect(windows).toHaveLength(windowCount);
   expect(ds.allyCleanse.filter((c) => c.dispelKind === "deliberate")).toHaveLength(presses.length * effects);
   const menu = missedCleanseEvents(windows, owner, friends, shuffle,
     { matchStartMs: START, enemyIds: new Set(enemies.map((u) => u.id)) },
     { roundUnits: units, roundEndAtMs: combat.endTime });
-  return { menu, spent: windows[0]!.cleanseWasOnCD };
+  return { menu, spent: windows[0]?.cleanseWasOnCD };
 }
 
 it.each(affected)("charges spec %s for successful removals with %s", (spec, id) => {
@@ -142,14 +142,13 @@ const other = [
   ["270", "115450", true],
   ["1468", "360823", true],
   ["1468", "374251", false],
-  ["258", "32375", true],
 ] as const;
 
 it.each([...affected.map(([spec, id]) => [spec, id, false] as const), ...other])(
   "keeps a teammate's removal separate from spec %s button %s",
   (spec, id, magic) => {
     const opts = { teammate: true, magic };
-    const back = id === "374251" ? 60_000 : id === "32375" ? 120_000 : 8000;
+    const back = id === "374251" ? 60_000 : 8000;
     const opportunity = sample(spec, id, 1700, opts);
     expect(opportunity.spent).toBe(false);
     expect(sample(spec, id, back, opts).menu[0]?.facts.ownerDispelSpell).toContain(getEnglishSpellName(id));
@@ -192,9 +191,9 @@ it("requires three seconds after a queued Purify returns", () => {
   expect(sample("257", "527", 0, { ...opts, teammate: true }).spent).toBe(false);
 });
 
-it("requires both Purify and Mass Dispel to be spent at application", () => {
+it("reads Purify alone as spent, whether Mass Dispel is ready or not", () => {
   const opts = { magic: true, charges: true, shuffle: false, presses: [0, 1000, 8500] };
-  expect(sample("257", "527", 0, { ...opts, mass: "ready" }).spent).toBe(false);
+  expect(sample("257", "527", 0, { ...opts, mass: "ready" }).spent).toBe(true);
   expect(sample("257", "527", 0, { ...opts, mass: "spent" }).spent).toBe(true);
 });
 
@@ -223,12 +222,35 @@ it("starts the late clock when the first queued charge returns", () => {
   expect(sample("257", "527", 0, { ...opts, teammate: true, duration: 6100 }).latency).toBe(6.1);
 });
 
-it("applies the same recovery floor to Mass Dispel for the team and owner", () => {
-  for (const teammate of [false, true]) {
-    const opts = { teammate, magic: true };
-    expect.soft(sample("258", "32375", 116999, opts).menu).toHaveLength(0);
-    expect.soft(sample("258", "32375", 117000, opts).menu).toHaveLength(1);
-  }
+it("expects nothing of a Shadow Priest's Mass Dispel, ready or not", () => {
+  // the healer teammate keeps the window; the card is theirs alone
+  const facts = sample("258", "32375", 117000,
+    { teammate: true, magic: true, shuffle: false }).menu[0]?.facts;
+  expect(facts?.eligibleDispellers).toBe("Restoration Druid");
+  expect(facts?.ownerDispelSpell).toBeUndefined();
+  expect(facts?.ownerCanDispel).toBe("no");
+  expect(sample("258", "32375", 117000, { teammate: true, magic: true }).menu).toHaveLength(0);
+});
+
+it("leaves no window when Mass Dispel is the team's only Magic removal", () => {
+  const opts = { magic: true, shuffle: false, windowCount: 0 };
+  expect(sample("258", "32375", 117000, opts).menu).toHaveLength(0);
+});
+
+it.each([true, false])("does not call Purify late because Mass Dispel was ready (shuffle %s)", (shuffle) => {
+  // Purify spent at 10 s, back at 18 s. The debuff lands at 17 s and Purify
+  // takes it at 20 s, 2 s after it returned. Mass Dispel was never pressed.
+  const card = sample("256", "527", 7000,
+    { magic: true, late: true, shuffle, duration: 3000, mass: "ready" });
+  expect.soft(card.latency).toBeUndefined();
+  expect(card.menu).toHaveLength(0);
+});
+
+it("still calls Purify late when it was ready beside Mass Dispel", () => {
+  const facts = sample("256", "527", 7000,
+    { magic: true, late: true, duration: 3000, mass: "ready", presses: [0] }).menu[0]?.facts;
+  expect(facts?.latencyS).toBe("3");
+  expect(facts?.ownerDispelSpell).toBe("Purify");
 });
 
 it("does not infer early reach from a later successful cleanse", () => {
@@ -281,8 +303,7 @@ it("starts latency at the first continuous opportunity anywhere in the window", 
 
 it("does not lend Mass Dispel's extra reach to Purify", () => {
   const opts = { magic: true, presses: [] as number[], distance: 43 };
-  expect(sample("257", "527", 0, { ...opts, mass: "ready" }).menu[0]?.facts.ownerDispelSpell)
-    .toBe("Mass Dispel");
+  expect(sample("257", "527", 0, { ...opts, mass: "ready" }).menu).toHaveLength(0);
   expect(sample("257", "527", 0, { ...opts, mass: "spent" }).menu).toHaveLength(0);
 });
 

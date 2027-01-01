@@ -493,9 +493,9 @@ function cleansePetSpansCover(
 
 /**
  * The removals `unit` holds for `dispelType` that are in hand over a
- * window — `removalSpellIdsFor` less what the window itself rules out for
- * THIS unit (codex 85-tk-L13-T631-1 #1 / #5): a cast-priced removal (Mass
- * Dispel, Singe Magic) returning too late to act, and the Imp's Singe Magic when the Imp is not the pet out for the
+ * window — `expectedRemovalSpellIdsFor` less what the window itself rules out
+ * for THIS unit (codex 85-tk-L13-T631-1 #1 / #5): a cast-priced removal
+ * (Singe Magic) returning too late to act, and the Imp's Singe Magic when the Imp is not the pet out for the
  * reaction floor of the window. A returning removal must leave the same
  * reaction floor for the owner and team. The window's team-level doors
  * ask whether ANYONE could act; a line that names one unit's button asks
@@ -515,7 +515,7 @@ export function removalIdsInHandOver(
   },
   units: readonly ICombatUnit[],
 ): readonly string[] {
-  const held = removalSpellIdsFor(unit, dispelType, !!targetCharmed);
+  const held = expectedRemovalSpellIdsFor(unit, dispelType, !!targetCharmed);
   if (targetCharmed) return held.filter(id => hasCleanseReactionTime(
     purgeButtonBackAtMs(unit, id, win.fromMs, win.matchStartMs), win.toMs,
   ));
@@ -574,7 +574,7 @@ export function removalIdsInHandForWindow(
 ): readonly string[] {
   if (w.actionableRemovals)
     return w.actionableRemovals.filter(c => c.unitId === unit.id).map(c => c.spellId);
-  const ids = removalSpellIdsFor(unit, w.dispelType, w.targetCharmed);
+  const ids = expectedRemovalSpellIdsFor(unit, w.dispelType, w.targetCharmed);
   if (round.matchStartMs === undefined || !round.units) return ids;
   return removalIdsInHandOver(
     unit,
@@ -649,11 +649,9 @@ export function cleanseReachUnitAt(
 
 /**
  * How far a dispeller's cleanse of `dispelType` reaches at `atMs`: the
- * longest reach of the removals in hand then (a cast-priced one inside its
- * cooldown is left out while another remains) — a targeted cleanse by its
- * range, Mass Dispel by its range plus its radius (`spellReachForCaster`;
- * codex 85-tk-L13-T631-1 #4: 30 yd to the centre dropped the 15 yd the
- * area covers). `DISPEL_MAX_RANGE_YARDS` when the table knows none. One
+ * longest range of the expected removals in hand then (a cast-priced one
+ * inside its cooldown is left out while another remains; Mass Dispel's wider
+ * reach is never lent, `RESERVED_REMOVAL_IDS`). `DISPEL_MAX_RANGE_YARDS` when the table knows none. One
  * reading for the reach door and its gate (scan5/singles14b).
  */
 export function cleanseReachYardsAt(
@@ -662,16 +660,13 @@ export function cleanseReachYardsAt(
   atMs: number,
   units: readonly ICombatUnit[],
 ): number {
-  const held = removalSpellIdsFor(dispeller, dispelType);
+  const held = expectedRemovalSpellIdsFor(dispeller, dispelType);
   const ready = held.filter(
     (id) => !castPricedRemovalOnCooldown(dispeller, id, atMs, units),
   );
   let best: number | null = null;
   for (const id of ready.length ? ready : held) {
-    const r =
-      id === MASS_DISPEL_SPELL_ID
-        ? spellReachForCaster(dispeller, id)
-        : spellRangeForCaster(dispeller, id);
+    const r = spellRangeForCaster(dispeller, id);
     if (r !== null && (best === null || r > best)) best = r;
   }
   return best ?? DISPEL_MAX_RANGE_YARDS;
@@ -689,7 +684,7 @@ export function cleanseReachSourcesAt(
   const special = type === "Magic"
     ? impLordCleanseAt(unit, target.name, fromMs, Math.min(toMs, fromMs + MISSED_CLEANSE_THRESHOLD_S * 1000), units)
     : undefined;
-  const normal = canDefensiveCleanse(unit, type) &&
+  const normal = holdsExpectedCleanse(unit, type) &&
     (special === undefined || !castPricedRemovalOnCooldown(unit, SINGE_MAGIC_ID, fromMs, units));
   const sources = normal ? [{
     caster: cleanseReachUnitAt(unit, type, units, fromMs),
@@ -888,8 +883,8 @@ export const CLEANSE_SPELLS_BY_TYPE: Readonly<
 > = {
   Magic: {
     [CombatUnitSpec.Paladin_Holy]: ["4987"], // Cleanse
-    // Purify; Mass Dispel 32375 where talented (T631, ruling R185: it
-    // counts as a feasible cleanse, behind its own cooldown)
+    // Purify; Mass Dispel 32375 where talented (T631) — what the button
+    // removes. No late / missed judgment expects it (`RESERVED_REMOVAL_IDS`)
     [CombatUnitSpec.Priest_Discipline]: ["527", "32375"],
     [CombatUnitSpec.Priest_Holy]: ["527", "32375"],
     [CombatUnitSpec.Priest_Shadow]: ["32375"],
@@ -1693,6 +1688,21 @@ function passesDispelTalentGate(
 export const MASS_DISPEL_SPELL_ID = "32375";
 
 /**
+ * Removals a player is never expected to spend on an ordinary debuff (user
+ * ruling 34, 2027-01-01, narrowing R185: 「保守起见，我们不应该算」). Mass
+ * Dispel is kept for an enemy immunity or a kill it opens; until a value model
+ * prices that, its being ready makes nobody able to cleanse in a missed / late
+ * window. What it did remove is still printed.
+ *
+ * A hand list, not a cooldown threshold: DB2 gives Grimoire: Imp Lord the
+ * same 120 s and Cauterizing Flame 60 s, and the ruling is about Mass Dispel
+ * alone.
+ */
+export const RESERVED_REMOVAL_IDS: ReadonlySet<string> = new Set([
+  MASS_DISPEL_SPELL_ID,
+]);
+
+/**
  * Returns true if the unit can defensively cleanse the given debuff type from an ally,
  * accounting for talent-gated abilities (e.g. Shadow Priest Purify Disease).
  */
@@ -1705,8 +1715,8 @@ export function canDefensiveCleanse(
     case "Magic":
       if (MAGIC_REMOVERS.has(unit.spec)) return true;
       // T631 (user ruling R185, 2026-12-08): Mass Dispel and a pet's
-      // dispel count as feasible cleanses, behind the cooldown, range and
-      // control doors. A Shadow priest holds Mass Dispel as a class talent
+      // dispel are cleanses the unit holds (the missed / late judgments
+      // leave Mass Dispel out, `RESERVED_REMOVAL_IDS`). A Shadow priest holds Mass Dispel as a class talent
       // (Discipline / Holy are removers by Purify already); a warlock's
       // Singe Magic is the Imp's, so the Imp must be the pet the log shows
       // (`warlockRanCleansePet`; no pet logged = not claimed).
@@ -1772,6 +1782,33 @@ export function removalSpellIdsFor(
   );
   return f.length ? f : ids;
 }
+
+/** The removals a missed / late judgment expects of `unit`: what it holds
+ * (`removalSpellIdsFor`) less the reserved ones. */
+export function expectedRemovalSpellIdsFor(
+  unit: ICombatUnit,
+  dispelType: DispelType,
+  targetCharmed = false,
+): readonly string[] {
+  return removalSpellIdsFor(unit, dispelType, targetCharmed).filter(
+    (id) => !RESERVED_REMOVAL_IDS.has(id),
+  );
+}
+
+/** Can `unit` cleanse `dispelType` with more than a reserved removal? A spec
+ * whose button the table does not list stays able, as `canDefensiveCleanse`
+ * reads it. */
+function holdsExpectedCleanse(
+  unit: ICombatUnit,
+  dispelType: DispelType,
+): boolean {
+  return (
+    canDefensiveCleanse(unit, dispelType) &&
+    (removalSpellIdsFor(unit, dispelType).length === 0 ||
+      expectedRemovalSpellIdsFor(unit, dispelType).length > 0)
+  );
+}
+
 export function cleanseSpellNamesFor(
   unit: ICombatUnit,
   dispelType: DispelType,
@@ -3708,7 +3745,7 @@ export function outOfCleanses(
   startMs: number,
   cleanses: readonly IDispelEvent[],
   pets: readonly ICombatUnit[],
-  held: readonly string[] = removalSpellIdsFor(unit, type),
+  held: readonly string[] = expectedRemovalSpellIdsFor(unit, type),
   charmed = false,
   onBurn?: (event: IDispelEvent) => void,
 ): boolean {
@@ -4186,7 +4223,7 @@ export function cleanseOpportunitiesForRound(
     fromMs: number,
     toMs: number,
   ): readonly string[] => {
-      const base = removalSpellIdsFor(d, type, charmed);
+      const base = expectedRemovalSpellIdsFor(d, type, charmed);
       if (!holdsGrimoireImpLord(d, rosterUnits) || type !== "Magic" || charmed) return base;
       const special = impLordCleanseAt(d, target.name, fromMs, Math.min(toMs, fromMs + MISSED_CLEANSE_THRESHOLD_S * 1000), rosterUnits);
       const ordinary = canDefensiveCleanse(d, type) && cleansePetOutDuring(d, fromMs, toMs) ? base : [];
@@ -4216,11 +4253,12 @@ export function cleanseOpportunitiesForRound(
             (u) => type !== "Magic" ||
               (holdsGrimoireImpLord(u, rosterUnits)
                 ? removalIdsForOpportunity(u, type, false, target, fromMs, toMs).length > 0
-                : cleansePetOutDuring(u, fromMs, toMs)),
+                : holdsExpectedCleanse(u, type) && cleansePetOutDuring(u, fromMs, toMs)),
           ),
           charmed: false,
           // someone holds a removal of this type this round, in the window
-          // or not (the no-one-alive guard reads it)
+          // or not, a reserved one included (the no-one-alive guard reads it:
+          // a team whose only Magic removal is Mass Dispel has no window)
           heldThisRound: (teamDispelCapability.get(type) ?? []).length > 0,
         };
   const activeFor = (type: DispelType, target: ICombatUnit, fromMs: number, toMs: number) => {
@@ -4299,9 +4337,7 @@ export function cleanseOpportunitiesForRound(
         for (let t = dispelReachSweepStartMs(start, combat.startTime); t < end; t += 1000)
           cuts.add(t);
         const ticks = [...cuts].sort((a, b) => a - b);
-        const yards = id === MASS_DISPEL_SPELL_ID
-          ? spellReachForCaster(unit, id) ?? DISPEL_MAX_RANGE_YARDS
-          : id === GRIMOIRE_IMP_LORD_ID ? 0
+        const yards = id === GRIMOIRE_IMP_LORD_ID ? 0
           : id === WARLOCK_SINGE_MAGIC_ID ? spellRangeForCaster(unit, id) ?? 30
           : dispelReachYards(unit, [id]);
         let possibleSince: number | undefined;
