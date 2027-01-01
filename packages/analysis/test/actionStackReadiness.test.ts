@@ -591,13 +591,9 @@ describe("净化「在转」", () => {
   // 601bb64a r3 0:22: Purify just spent, and a Howl of Terror lands. With the
   // one cleanse unknown the line may not blame the dispel for it; Mass Dispel
   // is no answer either way (user ruling 37)
-  it.each([
-    ["accuse", "527", false],
-    ["drop", "527", false],
-    ["drop", "32375", true],
-  ] as const)(
-    "backlash-dispel(%s):%s 未知,「控制来时净化都在转」有实据 = %s",
-    (unknown, button, blamed) => {
+  it.each(["accuse", "drop"] as const)(
+    "backlash-dispel(%s):净化未知,「控制来时净化都在转」没有实据;群体驱散不在其列",
+    (unknown) => {
       use("A", { unknown });
       const at = (s: number) => START + s * 1000;
       const aura = (
@@ -639,7 +635,7 @@ describe("净化「在转」", () => {
       registerStackProvider({
         ...real,
         cooldown: (r, u, id, ...rest) =>
-          id === button
+          id === "527"
             ? { state: "unknown", code: "x" }
             : real.cooldown(r, u, id, ...rest),
       });
@@ -652,8 +648,8 @@ describe("净化「在转」", () => {
         expect(points).toHaveLength(1);
         // (an unproven button takes the facts off the card: accusedButtons.ts)
         expect(
-          points[0]!.cdCcHit!.cleansesDown!.every((b) => b.proven),
-        ).toBe(blamed);
+          points[0]!.cdCcHit!.cleansesDown!.map((b) => [b.spellId, b.proven]),
+        ).toEqual([["527", false]]);
       } finally {
         registerStackProvider(real);
       }
