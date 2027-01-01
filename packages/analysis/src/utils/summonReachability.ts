@@ -34,6 +34,7 @@ import { CLOSE_RANGE_YARDS, isDeadAt } from "./positionAnalysis";
 import { LOS_SWEEP_GAP_MS } from "./positionSampling";
 import { canReachTargetAt } from "./rootReachability";
 import { roundEndMs } from "./roundEnd";
+import { sayingHeld } from "./stackReadiness";
 
 /** Below this many seconds in reach and free, nobody is named: a second or two
  * of overlap is not an opportunity. Same 3 s floor as ROOT_UNREACHABLE_MIN_S. */
@@ -109,6 +110,9 @@ export function summonReach(
       enemyIds,
       castIds.length > 0 ? castIds : undefined,
       roundUnits,
+      undefined,
+      // (named as free only where that is shown)
+      sayingHeld(),
     );
     let ok = 0;
     for (const w of windows) {

@@ -64,7 +64,7 @@ export const TRACKED: Record<string, readonly string[]> = {
     actionBlockedAt gcdLockedUntilS stealthControlUsableAt
     dispellersBlockedMsInWindow`),
   reach: words(`
-    canReachTargetAt pairInReachAt beyondReachThroughout
+    spanReach canReachTargetAt pairInReachAt beyondReachThroughout
     losBlockedOnBothReadings losBlockedOnEitherReading ccReachAt
     cleanseReachUnitAt cleanseReachSourcesAt positionalWallReach
     positionalWallReaches anyDispellerReachable enemyTargetReaches
