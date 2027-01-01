@@ -32,8 +32,10 @@
  * evidence that the model was right (16 of the 2052 were pressed earlier than
  * modelled).
  *
- * Buttons with charges are left alone: no log read so far has a finisher
- * 0-2 ms before a Grappling Hook.
+ * Grappling Hook is left alone, with one charge or two. Its free second press
+ * (Death's Arrival) is marked only after the give-backs are placed, so "was
+ * it back" cannot tell it from a paid one, and no log read so far has a
+ * finisher 0-2 ms before a Grappling Hook.
  */
 export const SAME_INSTANT_CREDIT_MS = 2;
 

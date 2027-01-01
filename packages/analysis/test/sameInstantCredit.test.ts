@@ -12,6 +12,10 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 import { ensureAnalysisData } from "../src/data/ensure";
 import {
+  EVENT_COOLDOWN_REDUCTIONS,
+  FREE_RECAST_WINDOWS,
+} from "../src/data/talentScriptedCooldowns";
+import {
   cdAvailableAt,
   cdChargesReadyAt,
   pressReadyAgainAtSeconds,
@@ -47,10 +51,12 @@ function ledger(
     untilMs = Infinity,
     talents = [IMPROVED_SPRINT],
     jackpotFrom,
+    auras = [],
   }: {
     untilMs?: number;
     talents?: object[];
     jackpotFrom?: number;
+    auras?: [event: LogEvent, id: string, atMs: number][];
   } = {},
 ) {
   const rogue = makeUnit(ROGUE, {
@@ -63,19 +69,14 @@ function ledger(
         ...makeSpellCastEvent(id, at, ROGUE, "", ROGUE),
         powerCosts: points ? [{ type: 4, cost: points }] : [],
       })),
-    auraEvents:
-      jackpotFrom === undefined
+    auraEvents: [
+      ...auras,
+      ...(jackpotFrom === undefined
         ? []
-        : [
-            makeAuraEvent(
-              LogEvent.SPELL_AURA_APPLIED,
-              "1214937",
-              jackpotFrom,
-              ROGUE,
-              ROGUE,
-              "BUFF",
-            ),
-          ],
+        : [[LogEvent.SPELL_AURA_APPLIED, "1214937", jackpotFrom] as const]),
+    ].map(([event, id, at]) =>
+      makeAuraEvent(event, id, at, ROGUE, ROGUE, "BUFF"),
+    ),
   });
   return unitCooldownEntry(
     rogue,
@@ -256,20 +257,72 @@ it("a finisher that is the button itself counts once on its own cooldown", () =>
   expect(back(BTE, 30_000, [[BTE, 30_000, 7]])).toBeCloseTo(69.4, 6);
 });
 
-// Out of scope on purpose: no log read so far has a finisher 0-2 ms before a
-// Grappling Hook, so a pool of charges keeps the ledger's old reading.
-it("two charges (Grappling Hook): a finisher 1 ms before a press on a full pool is lost, as before", () => {
-  const e = ledger(
-    HOOK,
-    [
+// Grappling Hook is outside the rule, with one charge or two. Death's Arrival
+// (454433) gives it a free second press that the ledger marks only after the
+// give-backs are placed, so "was it back" would read that press as a paid one
+// (codex review of 928da1fcf). No log read so far has a finisher 0-2 ms before
+// a Grappling Hook. It reads as on 5b134d53e.
+describe("Grappling Hook keeps the older reading", () => {
+  const DEATHS_ARRIVAL = { id1: 95130, id2: 125140, count: 1 };
+  it.each([true, false])(
+    "one charge, the free second press of Death's Arrival used: %s",
+    (again) => {
+      const e = ledger(
+        HOOK,
+        [
+          [HOOK, 1_000],
+          ...(again ? [[HOOK, 3_000] as Cast] : []),
+          [DISPATCH, 57_000, 7],
+          [HOOK, 57_000],
+        ],
+        {
+          talents: [DEATHS_ARRIVAL],
+          auras: [
+            [LogEvent.SPELL_AURA_APPLIED, "457343", 1_600],
+            [LogEvent.SPELL_AURA_REMOVED, "457343", again ? 3_000 : 4_600],
+            [LogEvent.SPELL_AURA_APPLIED, "457343", 57_600],
+            [LogEvent.SPELL_AURA_REMOVED, "457343", 60_600],
+          ],
+        },
+      );
+      expect(e.charges ?? 1).toBe(1);
+      expect(e.casts.filter((c) => c.freeRecast)).toHaveLength(again ? 1 : 0);
+      // 57 + 55 - 5.6
+      const paid = e.casts.at(-1)!;
+      expect(
+        paid.timeSeconds + (paid.cooldownSecondsOverride ?? e.cooldownSeconds),
+      ).toBeCloseTo(106.4, 6);
+      expect(cdAvailableAt(e, 109)).toBe(true);
+    },
+  );
+  it("one charge: a finisher 1 ms before the press is lost", () => {
+    const casts: Cast[] = [
       [DISPATCH, 29_999, 7],
       [HOOK, 30_000],
-    ],
-    { talents: [THRILL_SEEKING] },
-  );
-  expect(e.charges).toBe(2);
-  expect(cdChargesReadyAt(e, 74)).toBe(1);
-  expect(cdChargesReadyAt(e, 76)).toBe(2);
+    ];
+    expect(back(HOOK, 30_000, casts, { talents: [] })).toBeCloseTo(75, 6);
+  });
+  it("two charges: a finisher 1 ms before a press on a full pool is lost", () => {
+    const e = ledger(
+      HOOK,
+      [
+        [DISPATCH, 29_999, 7],
+        [HOOK, 30_000],
+      ],
+      { talents: [THRILL_SEEKING] },
+    );
+    expect(e.charges).toBe(2);
+    expect(cdChargesReadyAt(e, 74)).toBe(1);
+    expect(cdChargesReadyAt(e, 76)).toBe(2);
+  });
+  it("it is the only target of Restless Blades with a free recast window", () => {
+    const free = new Set(
+      Object.values(FREE_RECAST_WINDOWS).map((w) => w.spellId),
+    );
+    expect(
+      EVENT_COOLDOWN_REDUCTIONS["79096"]!.targets.filter((t) => free.has(t)),
+    ).toEqual([HOOK]);
+  });
 });
 
 describe("the rule itself", () => {

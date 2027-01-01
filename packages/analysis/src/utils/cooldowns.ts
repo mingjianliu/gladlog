@@ -89,6 +89,7 @@ import {
   FELBLADE_RETREAT_SPENDS,
   freeRecastWindowFor,
   FRENZIED_REGENERATION_STARLORD,
+  hasFreeRecastWindow,
   idleCreditCapFor,
   type IEventTrigger,
   type IFreeRecastWindow,
@@ -10009,8 +10010,12 @@ function buildCooldownEntry(
           ...(precededItsPress(g.atMs)
             ? { beforeOwnMsPress: true as const }
             : {}),
-          // one spent from the press's own row on keeps the old reading
+          // one spent from the press's own row on keeps the old reading, and
+          // so does a button whose free second press is marked further down
+          // (Grappling Hook, Death's Arrival): a free press would read as a
+          // paid one in "was it back", and no log has such a pair on it
           ...(g.landsOnPressAfter &&
+          !hasFreeRecastWindow(spell.spellId) &&
           !spentFromPressOn(g.landsOnPressAfter, pressRowsAt(g.atMs))
             ? { landsOnPressAfter: true as const }
             : {}),

@@ -5014,6 +5014,12 @@ export function idleCreditCapFor(
   return cap;
 }
 
+/** Whether some talent gives `spellId` a free-recast window
+ * (`FREE_RECAST_WINDOWS`), held or not. */
+export function hasFreeRecastWindow(spellId: string): boolean {
+  return Object.values(FREE_RECAST_WINDOWS).some((w) => w.spellId === spellId);
+}
+
 /** The free-recast window a spell has for a holder of these talents. */
 export function freeRecastWindowFor(
   spellId: string,
