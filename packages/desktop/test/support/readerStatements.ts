@@ -344,9 +344,18 @@ export function readingOf(
       // or one could take the other's
       for (const [i, o] of rows.entries()) {
         if (named.filter((n) => n === named[i]).length < 2) continue;
-        const plain = Object.entries(o).filter(
-          ([k, v]) => !INTERNAL.has(k) && v !== undefined && v !== null && typeof v !== "object" && k !== "id" && k !== "key",
-        );
+        // (a part of the row that is an object of its own — its target — too)
+        const fieldsOf = (x: Obj, under = ""): Array<[string, unknown]> =>
+          Object.entries(x).flatMap(([k, v]) =>
+            INTERNAL.has(k) || v === undefined || v === null || k === "id" || k === "key"
+              ? []
+              : isObj(v)
+                ? fieldsOf(v, `${under}${k}.`)
+                : typeof v === "object"
+                  ? []
+                  : [[under + k, v] as [string, unknown]],
+          );
+        const plain = fieldsOf(o);
         const of = `${about} › ${path}[${named[i]}]`;
         for (const [j, [a, x]] of plain.entries())
           for (const [b, y] of plain.slice(j + 1))

@@ -137,6 +137,19 @@ export function whereUnknown(
  * copy of it, and the answers are about its log. For one round only. */
 export function answeredOnce(real: StackProvider): StackProvider {
   const kept = new Map<string, unknown>();
+  // (an evidence's number: the same for the same content, value by value)
+  const contents: Array<readonly unknown[]> = [];
+  const numberOf = (content: readonly unknown[] = []): number => {
+    const at = contents.findIndex(
+      (c) => c.length === content.length && c.every((v, i) => Object.is(v, content[i])),
+    );
+    return at < 0 ? contents.push(content) - 1 : at;
+  };
+  const byRound = new WeakMap<object, number>();
+  const evidenceNo = (round: StackRound): number => {
+    if (!byRound.has(round)) byRound.set(round, numberOf(round.content));
+    return byRound.get(round)!;
+  };
   const once =
     (name: keyof StackProvider) =>
     (...a: unknown[]) => {
@@ -147,7 +160,7 @@ export function answeredOnce(real: StackProvider): StackProvider {
         ACTION_STACK_FLAGS.foeOpening,
         ...a.map((x) =>
           isRound(x)
-            ? [x.shape, x.rows, x.combat.startTime, x.combat.endTime, x.combat.playerId]
+            ? [evidenceNo(x), x.rows, x.combat.startTime, x.combat.endTime, x.combat.playerId]
             : (x ?? null),
         ),
       ]);
