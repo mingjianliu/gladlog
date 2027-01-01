@@ -27,6 +27,7 @@ const DELIBERATELY_EMPTY: Record<string, string> = {
 describe("CURATED_ID_TABLES", () => {
   it("has unique names and every table yields at least one numeric id", () => {
     const names = CURATED_ID_TABLES.map((t) => t.name);
+    expect(names).toHaveLength(418);
     expect(new Set(names).size).toBe(names.length);
     for (const t of CURATED_ID_TABLES) {
       const ids = t.ids();
