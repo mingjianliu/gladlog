@@ -100,6 +100,7 @@ export {
 export {
   attachStackRound,
   dropsUnknown,
+  onStackError,
   stackSetting,
   toldOf,
 } from "./utils/stackReadiness";

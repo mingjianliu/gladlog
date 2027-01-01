@@ -938,6 +938,8 @@ export function deriveMistakesUncached(
       // Before: 73 of 206 cards on 31 rounds sat on such a window.
       const why = missedPurgeNotActionable(w);
       if (why.lockedOut || w.lockUntold || why.noReach || why.onCooldownThroughout) continue;
+      // …nor one whose purge was down, and back nobody knows when
+      if (w.purgeReadyAtSeconds === Infinity) continue;
       const charge = missedPurgeCharge(w);
       if (!charge) continue;
       const rule = RULE_BY_TYPE.get("missed-purge-kill-window")!;

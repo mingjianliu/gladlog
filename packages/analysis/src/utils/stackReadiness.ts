@@ -25,7 +25,6 @@ import type { AtomicArenaCombat, ICombatUnit } from "@gladlog/parser-compat";
 import { registerBesideInput, registerMemoInput } from "./combatMemo";
 import type { ControlApplication } from "./controlLifecycle";
 import type { RawStreams } from "./rawStreams";
-import { roundDigest } from "./roundDigest";
 
 export type StackState = "ready" | "down" | "unknown";
 
@@ -255,7 +254,7 @@ export function guardedRead<T>(read: () => T): T | undefined {
   try {
     return read();
   } catch (e) {
-    bump(stackCounts.errors, String((e as Error)?.message ?? e).slice(0, 120));
+    stackError(String((e as Error)?.message ?? e).slice(0, 120));
     return undefined;
   } finally {
     inside--;
@@ -281,6 +280,18 @@ export function guarded(
   return threw ? STACK_ERROR : answer;
 }
 
+let report: ((what: string) => void) | undefined;
+/** Where the product hears of an error of the stack's, once for each kind: what
+ * the page then shows is an unknown like any other. */
+export function onStackError(hear: (what: string) => void): void {
+  report = hear;
+}
+function stackError(what: string): void {
+  if (!stackCounts.errors.has(what)) report?.(what);
+  bump(stackCounts.errors, what);
+}
+
+const MAX_ASKED = 200_000;
 const layerKey = (who: string | undefined) =>
   who === undefined || !stackCounts.layerOf
     ? ""
@@ -298,6 +309,8 @@ export function reading(
 ): Readiness {
   if (!stack) return ledgerSays(today);
   const key = `${condition}|${who}|${question}`;
+  // (nobody clears it in the product)
+  if (stackCounts.asked.size >= MAX_ASKED) stackCounts.asked.clear();
   if (!stackCounts.asked.has(key)) {
     stackCounts.asked.set(key, 1);
     const layer = layerKey(who);
@@ -332,12 +345,6 @@ export interface StackRound {
   no: number;
   /** how many rows it had then */
   rows: number;
-  /** the same round without saying who of their team recorded it: what is
-   * asked of it is answered once for all of them */
-  unsaid?: StackRound;
-  /** …and on that one, whose team is the friendly one: its `combat` has no
-   * recorder to read */
-  sideOf?: string;
 }
 // Held beside the round and its units, never on them: a frozen object binds
 // like any other, and nothing is left half bound.
@@ -390,57 +397,17 @@ const shapeOf = (streams: RawStreams | undefined): string => {
 };
 let rounds = 0;
 
-/** The rounds bound, by all that is in them: a second copy of one — another
- * page's, another read of the same file — is the same round, and what the
- * stack worked out for the first is said of it. Held weakly: a round nobody
- * shows any more goes, with its answers. */
-const roundsByContent = new Map<string, WeakRef<StackRound>>();
-/** Test seam: the next copy of a round is asked afresh. */
-export const forgetRoundsForTest = (): void => roundsByContent.clear();
-
-/** The same text for two copies of one round on the same evidence, but for who
- * recorded it (the recorder's own rows are read otherwise). None
- * where that is not to be seen from the objects: without evidence, or with the
- * round's own lines, which are read beside it. */
-function contentOf(
-  combat: AtomicArenaCombat,
-  streams: RawStreams | undefined,
-): string | undefined {
-  try {
-    if (!streams?.roundLines || combat.rawLines?.length) return undefined;
-    const own = roundDigest({ ...combat, playerId: null });
-    const evidence = own && roundDigest(streams);
-    return evidence && `${own}|${evidence}`;
-  } catch {
-    // (evidence that cannot be read is bound for itself: `shapeOf`)
-    return undefined;
-  }
-}
-
-/** A round written to since it was bound (only a test does) is not the one its
- * text says. */
+/** How many rows it has: a round that had some put in since it was bound
+ * (`combatMemo.ts`' convention; only a test does) is bound again. */
 const rowsIn = (combat: AtomicArenaCombat): number =>
   unitsOf(combat)
     .flatMap((u) => Object.values(u) as unknown[])
     .reduce<number>((n, v) => n + (Array.isArray(v) ? v.length + 1 : 0), 0);
 
-/** The round of that text, or this one under it. */
-function ofContent(
-  content: string | undefined,
-  make: () => Omit<StackRound, "no" | "rows">,
-): StackRound {
-  const same = content ? roundsByContent.get(content)?.deref() : undefined;
-  if (same?.rows !== undefined && rowsIn(same.combat) === same.rows) return same;
-  const bare = make();
-  const round = { ...bare, no: ++rounds, rows: rowsIn(bare.combat) };
-  if (content) {
-    for (const [other, ref] of roundsByContent)
-      if (!ref.deref()) roundsByContent.delete(other);
-    roundsByContent.set(content, new WeakRef(round));
-  }
-  return round;
-}
-
+/** One per round object and evidence. Another copy of the round, or the round
+ * as a teammate recorded it, is another one and is worked out again: what
+ * would be shared between them is read off objects their owners may change,
+ * and nothing short of a copy of one's own says they have not. */
 function bindingFor(
   combat: AtomicArenaCombat,
   streams: RawStreams | undefined,
@@ -448,26 +415,10 @@ function bindingFor(
   const held = roundsOf.get(combat) ?? new WeakMap<object, StackRound>();
   roundsOf.set(combat, held);
   const key = streams ?? NO_STREAMS;
-  const shape = shapeOf(streams);
+  const [shape, rows] = [shapeOf(streams), rowsIn(combat)];
   const known = held.get(key);
-  if (known?.shape === shape) return known;
-  const content = contentOf(combat, streams);
-  const { playerId } = combat;
-  const round = ofContent(content && `${content}|by ${playerId}`, () => {
-    const team = combat.units[playerId]?.info?.teamId;
-    return {
-      combat,
-      streams,
-      shape,
-      unsaid:
-        content && team !== undefined
-          ? ofContent(`${content}|team ${team}`, () => {
-              const { playerId: sideOf, ...unsaid } = combat;
-              return { combat: unsaid as AtomicArenaCombat, streams, shape, sideOf };
-            })
-          : undefined,
-    };
-  });
+  if (known?.shape === shape && known.rows === rows) return known;
+  const round = { combat, streams, shape, rows, no: ++rounds };
   held.set(key, round);
   return round;
 }
@@ -507,8 +458,7 @@ function counted(work: () => void): void {
   try {
     work();
   } catch (e) {
-    bump(
-      stackCounts.errors,
+    stackError(
       `bind: ${String((e as Error)?.message ?? e).slice(0, 120)}`,
     );
   }
@@ -525,7 +475,7 @@ function askedRound(
   condition: StackCondition,
 ): StackRound | undefined {
   const round = roundOf.get(unit);
-  if (!round) bump(stackCounts.errors, `bind: no round|${condition}`);
+  if (!round) stackError(`bind: no round|${condition}`);
   return round;
 }
 
@@ -784,8 +734,10 @@ export function stackHolds(
   return holds.length ? holds : undefined;
 }
 
+/** Every instant a log can have: without the round nobody knows its ends. */
+const ALL_TIME = [0, Number.MAX_SAFE_INTEGER] as const;
 /** `stackHolds` for a reader that has the unit alone. No round entered for it
- * is an error, counted, and unknown from its first row to its last. */
+ * is an error, counted, and unknown whenever it is asked about. */
 export function stackHoldsOn(
   unit: ICombatUnit,
   spellId: string,
@@ -793,12 +745,7 @@ export function stackHoldsOn(
 ): StackHold[] | undefined {
   const round = askedRound(unit, "control");
   if (round) return stackHolds(round, unit.id, spellId, onSelf);
-  const at = [...unit.spellCastEvents, ...unit.auraEvents].map(
-    (r) => r.logLine.timestamp,
-  );
-  return at.length
-    ? [Math.min(...at), Math.max(...at)].map((fromMs) => ({ fromMs, ...NO_ROUND }))
-    : undefined;
+  return ALL_TIME.map((fromMs) => ({ fromMs, ...NO_ROUND }));
 }
 
 const sameHeld = (a: StackHeld, b: StackHeld): boolean =>

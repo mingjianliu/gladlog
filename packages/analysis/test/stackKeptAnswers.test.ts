@@ -14,14 +14,12 @@ import {
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { setActionStack } from "../src/actionWindows/enable";
-import { cutStackRound } from "../src/actionWindows/roundPrefix";
 import { ensureAnalysisData } from "../src/data/ensure";
 import { combatMemo, roundFingerprint } from "../src/utils/combatMemo";
-import { roundDigest } from "../src/utils/roundDigest";
+import { extractMajorCooldowns } from "../src/utils/cooldowns";
 import { ACTION_STACK_FLAGS } from "../src/utils/stackReadiness";
 import {
   attachStackRound,
-  forgetRoundsForTest,
   type StackCut,
   stackProvider,
   type StackRound,
@@ -58,7 +56,6 @@ beforeAll(() => ensureAnalysisData());
 afterEach(() => {
   restore();
   restore = () => {};
-  forgetRoundsForTest();
 });
 
 const SACRIFICE = "6940";
@@ -160,8 +157,7 @@ describe("问过别的问题以后,答案和头一次问一样", () => {
     use("D", { unknown: "drop" });
     cold = new Map(
       QUESTIONS.map((q) => {
-        forgetRoundsForTest();
-        return [show(q), put(stackRoundOf(written()), q)];
+              return [show(q), put(stackRoundOf(written()), q)];
       }),
     );
   }, 120_000);
@@ -207,129 +203,129 @@ describe("问过别的问题以后,答案和头一次问一样", () => {
   });
 });
 
-describe("同一个回合的另一份拷贝", () => {
+describe("两个回合不共用答案,也不互相弄脏", () => {
   type Copy = ReturnType<typeof written>;
   // (the fixture numbers its rows on: one made, the others copies of it)
   const made = written();
   made.units[FOE]!.info = { ...made.units[FOE]!.info!, teamId: "1" };
-  const full = () => witnessed(lines().join("\n"), START);
-  const bound = (
-    change: (c: Copy) => void = () => {},
-    streams: ReturnType<typeof full> | undefined = full(),
-  ) => {
-    const combat = structuredClone(made);
-    change(combat);
+  const evidence = (toS = 60) => witnessed(lines(0, toS).join("\n"), START);
+  const bound = (streams = evidence()) => {
+    const combat: Copy = structuredClone(made);
     attachStackRound(combat, streams);
-    return stackRoundOf(combat);
+    return { combat, streams };
+  };
+  const say = (combat: Copy, spell: string, s: number, who = MATE) => {
+    const said = stackProvider().cooldown(
+      stackRoundOf(combat),
+      who,
+      spell,
+      START + s * 1000,
+      who,
+    );
+    return `${said?.state}/${said?.code}`;
   };
   beforeEach(() => use("D", { unknown: "drop" }));
 
-  it("一字不差:接着用头一份的答案;差一个字段就是另一个回合", () => {
-    const first = bound();
-    expect(bound()).toBe(first);
-    expect(bound((c) => (c.endTime -= 1))).not.toBe(first);
-    // who recorded it: the recorder's own rows are read otherwise
-    expect(bound((c) => (c.playerId = MATE))).not.toBe(first);
-    expect(
-      bound((c) => (c.units[HERO]!.auraEvents[0]!.destUnitName += "x")),
-    ).not.toBe(first);
-    expect(bound()).toBe(first);
+  it("两份拷贝各有各的回合,一字不差也一样;每份自己的单位都绑在自己那份上", () => {
+    const [one, other] = [bound().combat, bound().combat];
+    expect(stackRoundOf(one)).not.toBe(stackRoundOf(other));
+    for (const c of [one, other])
+      for (const unit of Object.values(c.units))
+        expect(stackRoundOfUnit(unit)).toBe(stackRoundOf(c));
   });
 
-  it("第二份拷贝自己的单位都绑上了:拿着单位来问的读者不退回旧台账", () => {
-    const first = bound();
-    const copy = structuredClone(made);
-    attachStackRound(copy, full());
-    for (const unit of Object.values(copy.units))
-      expect(stackRoundOfUnit(unit)).toBe(first);
+  it("复审 1:只有一个名字不同的两个回合(等长、同一个字符串哈希)各答各的", () => {
+    const [A, B] = ["Player-1-1C0F80FA", "Player-1-F10CFFC0"];
+    const on = (target: string) => {
+      const combat: Copy = structuredClone(made);
+      combat.units[HERO]!.spellCastEvents = [];
+      combat.units[HERO]!.auraEvents = [];
+      combat.units[HERO]!.info = {
+        ...combat.units[HERO]!.info!,
+        talents: [{ id1: 81616, id2: 102604, count: 1 }],
+      };
+      for (const id of [A, B])
+        combat.units[id] = { ...structuredClone(made.units[MATE]!), id, spellCastEvents: [] };
+      combat.units[MATE] = {
+        ...structuredClone(made.units[HERO]!),
+        id: MATE,
+        auraEvents: [],
+        spellCastEvents: [cast(PROTECTION, 5, MATE, target) as never],
+      };
+      for (const id of [A, B])
+        combat.units[id]!.auraEvents =
+          id === target ? [aura("25771", 5, true, id, MATE) as never] : [];
+      attachStackRound(combat, evidence());
+      return stackProvider().cooldown(stackRoundOf(combat), HERO, PROTECTION, START + 8000, A);
+    };
+    expect(on(A)?.code).toMatch(/^forbearance/);
+    expect(on(B)?.code).not.toMatch(/^forbearance/);
   });
 
-  it("证据差一行,或没有证据,或带着自己的行:不是同一个", () => {
-    const first = bound();
-    expect(bound(() => {}, witnessed(lines(0, 50).join("\n"), START))).not.toBe(first);
-    const bare = structuredClone(made);
-    expect(stackRoundOf(bare)).not.toBe(first);
-    expect(stackRoundOf(structuredClone(made))).not.toBe(stackRoundOf(bare));
-    const own = (c: Copy) => (c.rawLines = lines());
-    expect(bound(own)).not.toBe(bound(own));
+  it("复审 2:一份的证据、按键被改掉再绑,没动过的那份照旧", () => {
+    const [mine, theirs] = [bound(), bound()];
+    const before = say(theirs.combat, VIAL, 9);
+    expect(before).toBe("ready/opening-roster");
+    mine.streams.roundLines!.rows.length = 0;
+    attachStackRound(mine.combat, mine.streams);
+    mine.combat.units[MATE]!.spellCastEvents[0] = cast(KICK, 12, MATE, FOE) as never;
+    expect(say(theirs.combat, VIAL, 9)).toBe(before);
+    expect(say(bound().combat, VIAL, 9)).toBe(before);
+    expect(say(theirs.combat, VIAL, 14)).toMatch(/^down/);
   });
 
-  it("绑过以后被改动的回合,不冒充改动以前的那个", () => {
-    const first = bound();
-    first.combat.units[HERO]!.spellCastEvents.push(cast(PROTECTION, 30) as never);
-    expect(bound()).not.toBe(first);
+  it("绑过以后添了行的回合,重新绑就重读", () => {
+    const { combat, streams } = bound();
+    const first = stackRoundOf(combat);
+    expect(say(combat, VIAL, 9)).toBe("ready/opening-roster");
+    combat.units[MATE]!.spellCastEvents.unshift(cast(VIAL, 3, MATE) as never);
+    attachStackRound(combat, streams);
+    expect(stackRoundOf(combat)).not.toBe(first);
+    expect(say(combat, VIAL, 9)).toMatch(/^down/);
   });
 
-  it("换一个队友当录制者:冷却、控制、死活共用一份,公共冷却各问各的;问出来的和单独问一样", () => {
-    const as = (who: string) => bound((c) => (c.playerId = who));
-    const [hero, mate] = [as(HERO), as(MATE)];
-    expect(mate).not.toBe(hero);
-    expect(hero.unsaid).toBeDefined();
-    expect(mate.unsaid).toBe(hero.unsaid);
-    // the other team reads the sides the other way round
-    expect(as(FOE).unsaid).not.toBe(hero.unsaid);
-
-    for (const q of shuffled(QUESTIONS, 4)) put(hero, q);
-    const wrong = QUESTIONS.filter((q) => {
-      forgetRoundsForTest();
-      const alone = { ...as(MATE), unsaid: undefined };
-      return JSON.stringify(put(mate, q)) !== JSON.stringify(put(alone, q));
-    });
-    expect(wrong.slice(0, 5).map((q) => JSON.stringify(q))).toEqual([]);
-  }, 120_000);
-
-  it("公共冷却不碰共用的那份,冷却碰", () => {
-    const own = bound((c) => (c.playerId = HERO));
-    const spoilt = {
-      ...own,
-      unsaid: {
-        ...own.unsaid!,
-        get combat(): never {
-          throw new Error("asked");
-        },
-      },
-    } as StackRound;
-    const code = (q: Partial<Question>) =>
-      put(spoilt, { ...QUESTIONS[0]!, ms: START + 33_000, ...q })?.code;
-    expect(code({ ask: "gcd" })).not.toBe("stack-error");
-    expect(code({ ask: "cooldown" })).toBe("stack-error");
+  it("证据差一行、没有证据:不是同一个", () => {
+    const combat: Copy = structuredClone(made);
+    const as = (streams: ReturnType<typeof evidence> | undefined) => {
+      attachStackRound(combat, streams);
+      return stackRoundOf(combat);
+    };
+    const all = evidence();
+    const first = as(all);
+    expect(as(all)).toBe(first);
+    expect(as(evidence(50))).not.toBe(first);
+    expect(as(undefined)).not.toBe(first);
+    expect(as(all)).toBe(first);
   });
+});
 
-  it("共用的那份里没有录制者:读到就抛错,不会悄悄按某一个人答", () => {
-    const { unsaid } = bound((c) => (c.playerId = HERO));
-    const cut = (r: StackRound) =>
-      cutStackRound(r, { ms: START + 30_000, cut: "after" }).combat;
-    expect(() => cut(unsaid!).playerId).toThrow("round.playerId is not known");
-    expect(cut(bound((c) => (c.playerId = HERO))).playerId).toBe(HERO);
+describe("只取决于玩家配置的读数", () => {
+  const info = () => ({
+    teamId: "0",
+    specId: 65,
+    talents: [{ id1: 81616, id2: 102604, count: 1 }],
+    pvpTalents: [] as string[],
+    equipment: [] as unknown[],
   });
-
-  it("摘要:改动任何一处叶子都变;说不清的东西不给摘要", () => {
-    const value = () => ({
-      a: [1, 2.5, -0, { b: "x", c: null, d: undefined }],
-      e: { f: true, g: [] as unknown[] },
-    });
-    const base = roundDigest(value());
-    expect(roundDigest(value())).toBe(base);
-    const changes: Array<(v: ReturnType<typeof value>) => void> = [
-      (v) => (v.a[0] = 3),
-      (v) => (v.a[1] = 2.5000000001),
-      (v) => (v.a[2] = 0),
-      (v) => Object.assign(v.a[3] as object, { b: "y" }),
-      (v) => Object.assign(v.a[3] as object, { c: 0 }),
-      (v) => Object.assign(v.a[3] as object, { d: null }),
-      (v) => Object.assign(v.a[3] as object, { new: undefined }),
-      (v) => v.a.push(1),
-      (v) => (v.e.f = false),
-      (v) => v.e.g.push([]),
-      (v) => void delete (v as { e?: object }).e,
-    ];
-    for (const [i, change] of changes.entries()) {
-      const v = value();
-      change(v);
-      expect(roundDigest(v), `${i}`).not.toBe(base);
-    }
-    expect(roundDigest({ f: () => 1 })).toBeUndefined();
-    expect(roundDigest({ m: new Map() })).toBeUndefined();
+  const ids = (i: ReturnType<typeof info>) => {
+    const unit = makeUnit("p", { ...paladin, info: i } as never);
+    return extractMajorCooldowns(unit, {
+      startTime: START,
+      endTime: START + 60_000,
+      units: { p: unit },
+    } as never)
+      .map((cd) => cd.spellId)
+      .sort();
+  };
+  it("复审 4:同一个配置对象改了天赋、加了天赋、换了 PvP 天赋,都按现在的读", () => {
+    const i = info();
+    const had = ids(i);
+    expect(had).toContain(PROTECTION);
+    i.talents[0]!.count = 0;
+    expect(ids(i)).toEqual(ids({ ...info(), talents: [{ ...info().talents[0]!, count: 0 }] }));
+    expect(ids(i)).not.toContain(PROTECTION);
+    i.talents.push({ id1: 81616, id2: 102604, count: 1 });
+    expect(ids(i)).toContain(PROTECTION);
   });
 });
 
@@ -398,13 +394,14 @@ describe("别处留着的读数,什么变了就要重读", () => {
     expect([read(), read()]).toEqual([5, 5]);
   });
 
-  it("换成内容一样的证据:不必重读;别的回合绑了什么,与它无关", () => {
+  it("同一份证据再绑一次:不必重读;别的回合绑了什么,与它无关", () => {
     use("D", { unknown: "drop" });
     const combat = written();
-    attachStackRound(combat, full());
+    const streams = full();
+    attachStackRound(combat, streams);
     const read = reader(combat);
     expect(read()).toBe(1);
-    attachStackRound(combat, full());
+    attachStackRound(combat, streams);
     attachStackRound(written(50), full());
     expect(read()).toBe(1);
   });

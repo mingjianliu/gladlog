@@ -4173,7 +4173,9 @@ export function missedPurgeNotActionable(
       w.reachFromSeconds !== undefined &&
       w.timeSeconds + w.durationSeconds - w.reachFromSeconds >= barS,
     onCooldownThroughout:
+      // (a return nobody dates may have been in time)
       w.purgeReadyAtSeconds !== undefined &&
+      w.purgeReadyAtSeconds !== Infinity &&
       w.timeSeconds + w.durationSeconds - w.purgeReadyAtSeconds < barS,
   };
 }

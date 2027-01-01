@@ -241,7 +241,7 @@ import {
   specPassiveOwned,
 } from "./talentModifiers";
 import { talentModifierOwnershipOf } from "./talentOwnership";
-import { unitLogInstant } from "./talents";
+import { buildText, unitLogInstant } from "./talents";
 import {
   choiceSelectionResolved,
   getPlayerTalentedSpellInfo,
@@ -6759,7 +6759,7 @@ interface IPlayerTalentIdSets {
 const talentIdSetsCache = new WeakMap<ICombatUnit, IPlayerTalentIdSets>();
 const setsOfInfo = new WeakMap<
   object,
-  Map<string, { from: readonly unknown[]; sets: IPlayerTalentIdSets }>
+  Map<string, IPlayerTalentIdSets>
 >();
 
 export function playerTalentIdSets(unit: ICombatUnit): IPlayerTalentIdSets {
@@ -6767,23 +6767,20 @@ export function playerTalentIdSets(unit: ICombatUnit): IPlayerTalentIdSets {
   if (cached !== undefined) return cached;
   // A round cut at a place (`actionWindows/roundPrefix.ts`) has units of its
   // own and the players' one COMBATANT_INFO: everything the sets are read off
-  // is in the key or compared, and nothing is kept before the talent tables
+  // is in the key, as it reads now, and nothing is kept before the talent tables
   // are in.
   const { info } = unit;
-  const from = [talentsOf(unit), info?.equipment] as const;
   const key = [
     unit.spec,
-    info?.pvpTalents?.join(),
+    buildText(info),
     JSON.stringify(unitLogInstant(unit)),
   ].join("|");
   let byKey = info && setsOfInfo.get(info);
   const known = byKey?.get(key);
-  const result = known?.from.every((x, i) => x === from[i])
-    ? known.sets
-    : readPlayerTalentIdSets(unit);
-  if (info && result !== known?.sets && result.talentedSpellIds) {
+  const result = known ?? readPlayerTalentIdSets(unit);
+  if (info && !known && result.talentedSpellIds) {
     if (!byKey) setsOfInfo.set(info, (byKey = new Map()));
-    byKey.set(key, { from, sets: result });
+    byKey.set(key, result);
   }
   talentIdSetsCache.set(unit, result);
   return result;

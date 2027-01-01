@@ -14,6 +14,7 @@
 import type { AtomicArenaCombat, ICombatUnit } from "@gladlog/parser-compat";
 import { CombatUnitReaction, LogEvent } from "@gladlog/parser-compat";
 
+import { analysisDataEpoch } from "../data/ensure";
 import {
   ccFullDurationSeconds,
   getEnglishSpellName,
@@ -88,7 +89,6 @@ import {
   type Place,
   type PrefixRound,
   stillOpen,
-  unsaidAt,
 } from "./roundPrefix";
 
 type Replay = ReturnType<typeof makeReplayCooldown>;
@@ -128,8 +128,11 @@ interface PrefixRead {
   reach?: ReachRead | null;
 }
 
-/** All the adapter knows of the whole round. */
+/** All the adapter knows of the whole round. What is kept here was worked out
+ * with the data tables that were in by then (`dataEpoch`): a page may be drawn
+ * before the last of them, and is drawn again after. */
 interface Frame {
+  dataEpoch: number;
   startMs: number;
   endMs: number;
   /** the last places asked: the readers ask several buttons at one */
@@ -139,6 +142,8 @@ interface Frame {
   /** what held a unit at a place. A stretch asks every place of the round
    * once for each spell, and the prefixes kept are far fewer than those. */
   controls: Map<string, ControlRead | undefined>;
+  /** the instants worth asking about a unit's controls (`stackControlPlaces`) */
+  edges: Map<string, readonly number[]>;
   /** the players as the roster has them, no row of theirs */
   roster: Map<string, ICombatUnit>;
   /** the buttons that are asked about at the same places, by each of them
@@ -164,13 +169,16 @@ export function questionBounds(combat: AtomicArenaCombat): {
 }
 
 function frameOf(round: StackRound): Frame {
+  const dataEpoch = analysisDataEpoch();
   let frame = frames.get(round);
-  if (!frame) {
+  if (frame?.dataEpoch !== dataEpoch) {
     frame = {
+      dataEpoch,
       ...questionBounds(round.combat),
       prefixes: new Map(),
       answers: new Map(),
       controls: new Map(),
+      edges: new Map(),
       roster: new Map(),
       together: new Map(),
     };
@@ -507,10 +515,8 @@ function answerTogether(
 /** These buttons are about to be asked about at the same places. What is
  * answered does not turn on it, only how often the round is cut. */
 function askedTogether(round: StackRound, buttons: readonly Button[]): void {
-  for (const asked of [round, round.unsaid])
-    if (asked)
-      for (const button of buttons)
-        frameOf(asked).together.set(buttonKey(button), buttons);
+  const { together } = frameOf(round);
+  for (const button of buttons) together.set(buttonKey(button), buttons);
 }
 
 /** Whom else a button a lockout can stop goes to. */
@@ -931,7 +937,6 @@ export function stackControlAt(
 /** The first place whose reading (`ROWS_READ_MS` on) is past an instant. */
 const placePast = (ms: number) => Math.floor(ms - ROWS_READ_MS) + 1;
 
-const controlEdges = new WeakMap<StackRound, Map<string, readonly number[]>>();
 
 /** The instants worth asking about a unit's controls, over its life in the
  * round: where one starts, ends, may end or stops being told. The whole round
@@ -940,8 +945,7 @@ export function stackControlPlaces(
   round: StackRound,
   unitId: string,
 ): readonly number[] {
-  let byUnit = controlEdges.get(round);
-  if (!byUnit) controlEdges.set(round, (byUnit = new Map()));
+  const { edges: byUnit } = frameOf(round);
   let places = byUnit.get(unitId);
   if (!places) {
     const { combat, streams } = round;
@@ -1144,26 +1148,14 @@ export function stackReachAt(
 
 /** Switching the stack on is what loads it; importing this file registers it. */
 registerStackProvider({
-  // (a global cooldown is read otherwise for the recorder, and the distances
-  // on a state that names them)
-  cooldown: (round, unitId, spellId, ms, target, cut = "before") =>
-    guarded(() =>
-      stackCooldownAt(unsaidAt(round, ms), unitId, spellId, ms, target, cut),
-    ),
-  life: (round, unitId, ms, cut = "after") =>
-    guarded(() => stackLifeAt(unsaidAt(round, ms), unitId, ms, cut)),
+  cooldown: (...ask) => guarded(() => stackCooldownAt(...ask)),
+  life: (...ask) => guarded(() => stackLifeAt(...ask)),
   gcd: (...ask) => guarded(() => stackGcdAt(...ask)),
   reach: (...ask) => guarded(() => stackReachAt(...ask)),
-  control: (round, unitId, spellId, onSelf, ms, cut = "after") =>
-    guarded(() =>
-      stackControlAt(unsaidAt(round, ms), unitId, spellId, onSelf, ms, cut),
-    ),
-  controlPlaces: (round, ...ask) =>
-    guardedRead(() => stackControlPlaces(round.unsaid ?? round, ...ask)),
+  control: (...ask) => guarded(() => stackControlAt(...ask)),
+  controlPlaces: (...ask) => guardedRead(() => stackControlPlaces(...ask)),
   controlEnds: (unit) => guardedRead(() => controlApplications(unit)),
-  cooldownPlaces: (round, ...ask) =>
-    guardedRead(() => stackCooldownPlaces(round.unsaid ?? round, ...ask)),
-  everPlaces: (round, ...ask) =>
-    guardedRead(() => stackEverPlaces(round.unsaid ?? round, ...ask)),
+  cooldownPlaces: (...ask) => guardedRead(() => stackCooldownPlaces(...ask)),
+  everPlaces: (...ask) => guardedRead(() => stackEverPlaces(...ask)),
   together: (...ask) => void guardedRead(() => askedTogether(...ask)),
 });

@@ -74,6 +74,17 @@ export function unitLogInstant(
 type TalentTuple = { id1: number; id2: number; count: number } | null;
 const talentsOfCache = new WeakMap<object, TalentTuple[] | undefined>();
 
+/** A loadout's entries, one after the other: the same text for the same talents
+ * and no other. */
+const loadoutText = (talents: readonly TalentTuple[] | undefined): string =>
+  (talents ?? [])
+    .map((t) => (t ? `${t.id1}:${t.id2}:${t.count}` : ""))
+    .join();
+/** A player's whole COMBATANT_INFO as it reads now, for a key: whatever a
+ * reading takes of it, the key has it. */
+export const buildText = (info: object | undefined): string =>
+  info ? JSON.stringify(info) : "";
+
 /**
  * A walk of one loadout, kept by the loadout's own array and the spec: a round
  * cut at hundreds of places (`actionWindows/roundPrefix.ts`) has a new unit
@@ -83,13 +94,11 @@ const talentsOfCache = new WeakMap<object, TalentTuple[] | undefined>();
 function perLoadout<T extends object>(
   read: (specId: number, talents: TalentTuple[]) => T | null,
 ): (specId: number, talents: TalentTuple[]) => T | null {
-  const kept = new WeakMap<object, Map<number, { of: number; made: T }>>();
+  const kept = new WeakMap<object, Map<number, { of: string; made: T }>>();
   return (specId, talents) => {
     // (an array a test fills after it was read is another loadout)
-    let of = talents.length;
-    for (const t of talents)
-      if (t) for (const n of [t.id1, t.id2, t.count]) of = (Math.imul(of, 31) + n) | 0;
-    const bySpec = kept.get(talents) ?? new Map<number, { of: number; made: T }>();
+    const of = loadoutText(talents);
+    const bySpec = kept.get(talents) ?? new Map<number, { of: string; made: T }>();
     const known = bySpec.get(specId);
     if (known?.of === of) return known.made;
     const made = read(specId, talents);

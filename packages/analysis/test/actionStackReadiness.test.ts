@@ -60,6 +60,7 @@ import {
   both,
   gcdReading,
   ledgerSays,
+  onStackError,
   pressReadiness,
   PROVEN,
   reachReading,
@@ -1129,20 +1130,34 @@ describe("绑定与缓存(复核 P2-1、P2-2)", () => {
     const r = pressReadiness(true, makeUnit("p9", rogue), KICK, START + 3_000);
     expect([r.said, r.code]).toEqual(["unknown", "no-round"]);
     expect(untold(r)).toBe(true);
+    const heard: string[] = [];
+    onStackError((what) => heard.push(what));
+    try {
+      stackCounts.errors.clear();
+      for (const s of [3, 4])
+        pressReadiness(true, makeUnit("p9", rogue), KICK, START + s * 1000);
+      // told once, counted each time
+      expect(heard).toEqual(["bind: no round|cooldown"]);
+      expect([...stackCounts.errors.values()]).toEqual([2]);
+    } finally {
+      onStackError(() => {});
+      stackCounts.errors.clear();
+      pressReadiness(true, makeUnit("p9", rogue), KICK, START + 3_000);
+    }
     expect([...stackCounts.errors]).toEqual([["bind: no round|cooldown", 1]]);
   });
-  it("…被控时段也一样:没好没坏都不说,整段不知道", () => {
+  it.each([[[]], [[5]], [[5, 10]]])("…被控时段也一样:哪一刻都不知道,不管它有几行(%j)", (at: number[]) => {
     use("B", { unknown: "drop" });
     const hero = makeUnit("p9", {
       ...rogue,
-      spellCastEvents: [cast(VIAL, 1, "p9"), cast(VIAL, 50, "p9")],
+      spellCastEvents: at.map((s) => cast(VIAL, s, "p9")),
     });
-    const shut = (say: Say) =>
-      cannotCastIntervalsForSpells(hero, new Set([FOE]), [VIAL], [], undefined, say).map((iv) => [iv.from - START, iv.to - START]);
-    expect([shut(PROVEN), shut(unlessDown(PROVEN))]).toEqual([
-      [[1000, 50_000]],
-      [],
-    ]);
+    const shutAt = (say: Say, s: number) =>
+      cannotCastIntervalsForSpells(hero, new Set([FOE]), [VIAL], [], undefined, say).some(
+        (iv) => iv.from <= START + s * 1000 && START + s * 1000 < iv.to,
+      );
+    for (const s of [0, 3, 7, 20])
+      expect([shutAt(PROVEN, s), shutAt(unlessDown(PROVEN), s)]).toEqual([true, false]);
     expect([...stackCounts.errors.keys()]).toEqual(["bind: no round|control"]);
   });
 });
