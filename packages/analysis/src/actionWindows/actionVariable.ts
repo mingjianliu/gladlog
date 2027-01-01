@@ -78,7 +78,7 @@ type Result = {
 const GAP_ALLOWANCE_S = 2;
 const FLOOR_ALLOWANCE_FRACTION = 0.2;
 
-function knownFloor(unit: ICombatUnit, id: string) {
+export function knownFloor(unit: ICombatUnit, id: string) {
   const base = unitCooldownOf(unit, id);
   if (!base || !base.talentsKnown || base.cooldownSeconds <= 0)
     return undefined;
@@ -726,7 +726,7 @@ function spentSpiral(
     prev = line;
   }
   const ledger = unitCooldownEntry(giver!, roster, "374968");
-  const spiral = ledger && pressedBy(ledger, start, ms);
+  const spiral = ledger && ledgerBy(ledger, start, ms);
   const price = knownFloor(source, "374968");
   if (!spiral || !price || price.capacity !== 1 || spiral.casts.length !== 1 ||
       Math.round(spiral.casts[0]!.timeSeconds * 1000) + start !== trigger.timestamp) return;
@@ -822,7 +822,7 @@ function pairedCharge(
 /** The button's ledger as far as it had got by `ms`: the presses that had gone
  * out, and what had shortened them by then. A give-back that came later is none
  * yet — the safety margin below would take it for one. */
-function pressedBy(entry: Entry, startMs: number, ms: number): Entry {
+export function ledgerBy(entry: Entry, startMs: number, ms: number): Entry {
   const queryS = (ms - startMs) / 1000;
   const by = <T extends { atSeconds: number }>(given: readonly T[]): T[] =>
     given.filter((r) => r.atSeconds < queryS);
@@ -923,7 +923,7 @@ export function buildVariableProbe(
     if (!entries.has(id)) entries.set(id, unitCooldownEntry(unit, combat, id));
     const ledger = entries.get(id);
     if (!ledger || ledger.isProcOnly) return undefined;
-    const entry = pressedBy(ledger, combat.startTime, ms);
+    const entry = ledgerBy(ledger, combat.startTime, ms);
     if (!entry.casts.length) return undefined;
     const actor = prefixUnit(unit, ms);
     const queryS = (ms - combat.startTime) / 1000;
