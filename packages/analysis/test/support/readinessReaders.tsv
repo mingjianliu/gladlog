@@ -363,7 +363,6 @@ analysis/src/utils/healerOffenseAnalysis.ts#ccFirstReachSecond	reach	ccReachAt	1
 analysis/src/utils/healerOffenseAnalysis.ts#ccReadinessAt	cooldown	cdReadiness	1	stack	
 analysis/src/utils/healerOffenseAnalysis.ts#computeContestedSegments	control	ownerCannotCastAtSecond	1	fact	a control the log wrote, whichever spell: no button asked, so the stack is not. 11 logs, 7,314 healer seconds: unknown to it 13, opposite 2; in 521 more this reading has the healer held while one of their heals could go out (it asks after any spell, not one)
 analysis/src/utils/healerOffenseAnalysis.ts#computeContestedTradeFacts	cooldown	computeEnemyInterruptAvailability	1	stack	an unknown is asked for first (`untold`) and left out
-analysis/src/utils/healerOffenseAnalysis.ts#computeContestedTradeFacts	cooldown	isCCReadyAt	1	stack	asked through `ccReadinessAt`; none of them on cooldown is said where one is untold
 analysis/src/utils/healerOffenseAnalysis.ts#computeContestedTradeFacts	cooldown	isInterruptUsable	1	stack	an unknown is asked for first (`untold`) and left out
 analysis/src/utils/healerOffenseAnalysis.ts#computeContestedTradeFacts	fallback	STANDING	1	stack	an unknown is asked for first (`untold`) and left out
 analysis/src/utils/healerOffenseAnalysis.ts#computeContestedTradeFacts	trinket	hiddenTrinketPressRemainingSeconds	1	fact	the presses the log has, and the seconds they hold the trinket for certain
@@ -372,7 +371,6 @@ analysis/src/utils/healerOffenseAnalysis.ts#computeSlackSegments	control	ownerCa
 analysis/src/utils/healerOffenseAnalysis.ts#computeWindowContributions	control	ownerCannotCastAtSecond	1	fact	a control the log wrote, whichever spell: no button asked, so the stack is not. 11 logs, 7,314 healer seconds: unknown to it 13, opposite 2; in 521 more this reading has the healer held while one of their heals could go out (it asks after any spell, not one)
 analysis/src/utils/healerOffenseAnalysis.ts#computeWindowContributions	cooldown	isCCReadyAt	2	stack	asked through `ccReadinessAt`; none of them on cooldown is said where one is untold
 analysis/src/utils/healerOffenseAnalysis.ts#computeWindowContributions	cooldown	ownerCcBackSecond	1	stack	asked through `ccReadinessAt`; none of them on cooldown is said where one is untold
-analysis/src/utils/healerOffenseAnalysis.ts#computeWindowCreationFacts	cooldown	isCCReadyAt	1	stack	asked through `ccReadinessAt`; none of them on cooldown is said where one is untold
 analysis/src/utils/healerOffenseAnalysis.ts#computeWindowCreationFacts	trinket	trinketReadiness	1	stack	
 analysis/src/utils/healerOffenseAnalysis.ts#isCCReadyByCasts	cooldown	chargesAvailableAt	1	ledger	`today`, beside the stack's answer
 analysis/src/utils/healerOffenseAnalysis.ts#isCCReadyByCasts	cooldown	isCooldownAvailableFromLastUse	1	ledger	`today`, beside the stack's answer

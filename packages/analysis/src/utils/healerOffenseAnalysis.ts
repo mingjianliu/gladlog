@@ -76,7 +76,7 @@ import {
 import { roundEndMs } from "./roundEnd";
 import { type InterruptibleCast, interruptibleCastOf } from "./spellMechanics";
 import { ccThreatReachYards } from "./spellRange";
-import { dropsUnknown, ledgerSays, type Readiness, sayingHeld, STANDING, toldOf, untold } from "./stackReadiness";
+import { dropsUnknown, ledgerSays, type Readiness, type Say, sayingHeld, STANDING, toldOf, untold } from "./stackReadiness";
 import { hasPressablePvpTrinket } from "./trinketType";
 import { firstDeathMs } from "./unitDeath";
 import { roomFor } from "./wholeLists";
@@ -703,7 +703,9 @@ export function computeContestedTradeFacts(
     // (codex R6C-16 #1: Chastise was ready at 73–75 s and in reach only at
     // 80 s, after it had gone out at 75.8 s — never both, yet the line read
     // "ready on enemy healer")
-    const readyAtFullDR = ccSpells.find(
+    // (the one named is the first of them: none where that turns on a control
+    // nobody knows the state of)
+    const readyAtFullDR = toldOf((say) => ccSpells.find(
       (s) =>
         drCategoryKnown(s.spellId, ownerApplied) &&
         // the line states the DR at the segment's start
@@ -720,7 +722,7 @@ export function computeContestedTradeFacts(
           combat,
           seg,
           (t) =>
-            isCCReadyAt(s, t) &&
+            say.ready(ccReadinessAt(s, t)) &&
             getDRLevelAtTime(
               enemyHealerDrHistory,
               drCategoryOfCast(s.spellId, ownerApplied),
@@ -728,7 +730,7 @@ export function computeContestedTradeFacts(
               matchStartMs,
             ) === "Full",
         ),
-    );
+    ));
     if (!readyAtFullDR) continue;
 
     const trinket = trinketReadiness(
@@ -1478,7 +1480,7 @@ export function computeWindowCreationFacts(
     // fact8 D12: the line is stamped at that second, not the span's start
     // (1d009670: Capacitor Totem back at 1:15 read `1:07 … ready`), and what
     // else it states is read there too
-    const firstUsable = (s: (typeof ccSpells)[number]) =>
+    const firstUsable = (s: (typeof ccSpells)[number], say: Say) =>
       !drCategoryKnown(s.spellId, ownerApplied) ||
       getDRLevelAtTime(
         enemyHealerDrHistory,
@@ -1494,7 +1496,7 @@ export function computeWindowCreationFacts(
             combat,
             seg,
             (t) =>
-              isCCReadyAt(s, t) &&
+              say.ready(ccReadinessAt(s, t)) &&
               getDRLevelAtTime(
                 enemyHealerDrHistory,
                 drCategoryOfCast(s.spellId, ownerApplied),
@@ -1502,10 +1504,15 @@ export function computeWindowCreationFacts(
                 matchStartMs,
               ) === "Full",
           );
-    const readyAtFullDR = ccSpells
-      .map((spell) => ({ spell, at: firstUsable(spell) }))
-      .filter((c): c is { spell: typeof c.spell; at: number } => c.at !== null)
-      .sort((a, b) => a.at - b.at)[0];
+    const readyAtFullDR = toldOf(
+      (say) =>
+        ccSpells
+          .map((spell) => ({ spell, at: firstUsable(spell, say) }))
+          .filter(
+            (c): c is { spell: typeof c.spell; at: number } => c.at !== null,
+          )
+          .sort((a, b) => a.at - b.at)[0],
+    );
     if (!readyAtFullDR) continue;
 
     const trinket = trinketReadiness(
