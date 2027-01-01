@@ -7,6 +7,8 @@ import {
 } from "@gladlog/parser-compat";
 import { describe, expect, it } from "vitest";
 
+import { RAMPAGING_BERSERKER_DISCOUNT } from "../src/data/furyAngerManagement";
+import inventory from "../src/data/talentEffectInventoryGenerated.json";
 import { EVENT_COOLDOWN_REDUCTIONS, powerSpendTriggers } from "../src/data/talentScriptedCooldowns";
 import { cdAvailableAt, unitCooldownEntry } from "../src/utils/cooldowns";
 import { replayReductions } from "../src/utils/replayReductions";
@@ -42,6 +44,15 @@ function warrior(rank: number, angerManagement = true) {
 }
 
 describe("Fury Anger Management", () => {
+  it("takes each rank's discount from the official row: rank x |base value|", () => {
+    const rows = inventory.rows.filter((r) => r.rowId === "1281055");
+    expect(rows.map((r) => [r.spellId, r.basePoints, r.pvpMultiplier])).toEqual([
+      [RAMPAGING_BERSERKER_DISCOUNT.talentId, -150, 1],
+    ]);
+    const perRank = Math.abs(rows[0]!.basePoints);
+    expect(RAMPAGING_BERSERKER_DISCOUNT.flatByRank.amounts).toEqual([perRank, 2 * perRank]);
+  });
+
   it.each([0, 1, 2])("prices only the Rampage during Recklessness at rank %i", (rank) => {
     const unit = warrior(rank);
     const combat: IArenaMatch = {
