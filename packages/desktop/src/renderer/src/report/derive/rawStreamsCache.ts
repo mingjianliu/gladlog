@@ -215,12 +215,12 @@ const scopeOf = (source: ReportSource): string => {
 };
 // (by the converted copy: one dropped and made again is entered again)
 const entered = new WeakMap<object, string>();
-// (a page says nothing where the stack could not answer: what failed is told
-// here)
-onStackError((what) => console.warn(`[action stack] ${what}`));
 onSourceMemoScope({
   of: scopeOf,
   enter(source) {
+    // (a page says nothing where the stack could not answer: what failed is
+    // told here)
+    onStackError((what) => console.warn(`[action stack] ${what}`));
     const scope = scopeOf(source);
     const round = toLegacySafe(source);
     if (entered.get(round) === scope) return;

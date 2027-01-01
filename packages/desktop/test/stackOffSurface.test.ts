@@ -124,6 +124,7 @@ const UNCALLED: Readonly<Record<string, readonly string[]>> = {
     "SPEC_NAMES_ZH",
     "TREND_BUCKET_MATCHES",
   ],
+  "only with the stack on: where a page hears of its errors": ["onStackError"],
   "loads or looks up a data table": [
     "analysisDataReady",
     "englishNameIndex",
