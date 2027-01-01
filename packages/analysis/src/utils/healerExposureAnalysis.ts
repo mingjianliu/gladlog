@@ -42,7 +42,7 @@ import {
   ccAvoidanceBuffsUpAt,
   IPlayerCCTrinketSummary,
   isGroundCc,
-  pvpTrinketRemainingSecondsAt,
+  pvpTrinketStateAt,
   rendersCcOnTeamLine,
 } from "./ccTrinketAnalysis";
 import { charmedStrictlyAt } from "./charmedPlayer";
@@ -90,6 +90,7 @@ import {
 } from "./positionSampling";
 import { fmtTime } from "./renderGrid";
 import { ccThreatRadiusYards, placingPressesOf } from "./spellRange";
+import { dropsUnknown } from "./stackReadiness";
 import { KW_UNTARGETABLE_AURA_IDS, untargetableEndS } from "./stealthActionEnd";
 import {
   firstHostileInteractionMs,
@@ -209,15 +210,24 @@ export interface IHealerCCThreat {
   pressedCount?: number;
 }
 
+/** `untold`: the action stack does not know it, and an unknown is left out. */
+type HealerTrinketState =
+  | "available"
+  | "on_cooldown"
+  | "passive"
+  | "none"
+  | "untold";
+
 export interface IHealerBurstExposure {
   atSeconds: number;
   burstDangerLabel: string;
-  trinketState: "available" | "on_cooldown" | "passive" | "none";
+  trinketState: HealerTrinketState;
   /** Seconds from match start when trinket returns, if on_cooldown */
   trinketAvailableAtSeconds: number | null;
   /** All non-Immune threats (both exposed and pillar-blocked) */
   threats: IHealerCCThreat[];
-  exposureLabel: HealerExposureLabel;
+  /** none where it turns on a trinket nobody knows the state of */
+  exposureLabel?: HealerExposureLabel;
   /** F194: nearest verified LoS-breaking reposition against an exposed threat.
    *  null when the zone is unmapped or no obstacle blocks any exposed threat. */
   losBreak?: { repositionYards: number; blocksEnemyName: string } | null;
@@ -276,7 +286,7 @@ function getTrinketStateAtSeconds(
   summary: IPlayerCCTrinketSummary,
   atSeconds: number,
 ): {
-  state: "available" | "on_cooldown" | "passive" | "none";
+  state: HealerTrinketState;
   availableAtSeconds: number | null;
 } {
   // No PvP trinket equipped (W1j, 0e0663e6): nothing to press, never "ready"
@@ -291,15 +301,30 @@ function getTrinketStateAtSeconds(
   // The one readiness predicate (W1j): own cooldown AND the racial lock —
   // e10c6bea printed "healer trinket ready" while the game was still
   // rejecting the Medallion press after Will to Survive.
-  const remaining = pvpTrinketRemainingSecondsAt(summary, atSeconds) ?? 0;
-  if (remaining <= 0) return { state: "available", availableAtSeconds: null };
-  return { state: "on_cooldown", availableAtSeconds: atSeconds + remaining };
+  const at = pvpTrinketStateAt(summary, atSeconds);
+  if (at?.state === "out")
+    return {
+      state: "on_cooldown",
+      availableAtSeconds:
+        at.remainingS === undefined ? null : atSeconds + at.remainingS,
+    };
+  // (a return the ledger alone leaves open has always read as back here)
+  return {
+    state: at?.state === "uncertain" && dropsUnknown() ? "untold" : "available",
+    availableAtSeconds: null,
+  };
 }
 
 function computeExposureLabel(
-  trinketState: "available" | "on_cooldown" | "passive" | "none",
+  trinketState: HealerTrinketState,
   exposedThreats: IHealerCCThreat[],
-): HealerExposureLabel {
+): HealerExposureLabel | undefined {
+  if (trinketState === "untold") {
+    const [up, gone] = (["available", "on_cooldown"] as const).map((state) =>
+      computeExposureLabel(state, exposedThreats),
+    );
+    return up === gone ? up : undefined;
+  }
   if (exposedThreats.length === 0) return "Safe";
   const hasFullDR = exposedThreats.some((t) => t.healerDRLevel === "Full");
   const has50DR = exposedThreats.some((t) => t.healerDRLevel === "50%");
@@ -1591,13 +1616,20 @@ export function formatHealerExposureEntries(
           ? "healer trinket passive"
           : e.trinketState === "none"
             ? "healer has no PvP trinket"
-            : `healer trinket on CD${e.trinketAvailableAtSeconds !== null ? ` (back ${fmtTime(cdWholeSecond(e.trinketAvailableAtSeconds))})` : ""}`;
+            : e.trinketState === "untold"
+              ? undefined
+              : `healer trinket on CD${e.trinketAvailableAtSeconds !== null ? ` (back ${fmtTime(cdWholeSecond(e.trinketAvailableAtSeconds))})` : ""}`;
 
     const trinketUnavailable =
       e.trinketState === "on_cooldown" || e.trinketState === "none";
     const noTrinket = e.trinketState === "none";
+    const fullDr = e.threats.some(
+      (t) => !t.losBlocked && t.healerDRLevel === "Full",
+    );
     const labelStr =
-      e.exposureLabel === "Critical"
+      e.exposureLabel === undefined
+        ? `exposure: ${fullDr ? "Full" : "50%"} DR`
+        : e.exposureLabel === "Critical"
         ? noTrinket
           ? "exposure: Full DR, no trinket"
           : "exposure: Full DR, trinket on CD"
@@ -1614,7 +1646,10 @@ export function formatHealerExposureEntries(
     // Actionable pillar hint: only on dangerous windows, only when a verified LoS-breaking
     // spot is within realistic repositioning distance (~30yd).
     const pillarStr =
-      (e.exposureLabel === "Critical" || e.exposureLabel === "Exposed") &&
+      (e.exposureLabel === "Critical" ||
+        e.exposureLabel === "Exposed" ||
+        // (either way, whatever the trinket)
+        (e.exposureLabel === undefined && fullDr)) &&
       e.losBreak &&
       e.losBreak.repositionYards <= 30
         ? // "that enemy only" (reliability round 2, 6fcb): a pillar that blocks
@@ -1670,7 +1705,7 @@ export function formatHealerExposureEntries(
     const alreadyStr = e.alreadyIn
       ? ` — healer already in ${e.alreadyIn.spellName} until ${fmtTime(e.alreadyIn.untilSeconds)} (the DR levels count it)`
       : "";
-    let body = `${e.burstDangerLabel} burst — ${trinketStr}${alreadyStr} — ${labelStr}${e.alreadyIn ? "" : pillarStr}`;
+    let body = `${e.burstDangerLabel} burst${trinketStr === undefined ? "" : ` — ${trinketStr}`}${alreadyStr} — ${labelStr}${e.alreadyIn ? "" : pillarStr}`;
     if (losStr) body += ` | IN LoS: ${losStr}`;
     if (blockedRefs) body += ` | Pillar-blocked: ${blockedRefs}`;
     if (verdict) body += ` | → ${verdict}`;

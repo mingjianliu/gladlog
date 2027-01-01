@@ -61,7 +61,7 @@ import { LOS_SWEEP_GAP_MS } from "./positionSampling";
 import { fmtTime } from "./renderGrid";
 import { unaffordableIntervals } from "./resourceAt";
 import { spellReachForCaster } from "./spellRange";
-import {
+import { dropsUnknown,
   pressReadiness,
   type Say,
   sayingHeld,
@@ -698,10 +698,11 @@ export function freeToPressMsBefore(
   atSeconds: number,
   /** who the press would have gone to, as the line's own readiness asks */
   ask?: StackAsk,
+  say: Say = STANDING,
 ): number | undefined {
   if (freeMs === undefined) return undefined;
   const readyFor = offCooldownForLastSecondsBy(
-    (t) => STANDING.ready(cdReadiness(cd, t, ask)),
+    (t) => say.ready(cdReadiness(cd, t, ask)),
     atSeconds,
     freeMs / 1000 + CD_INSTANT_SLACK_S + 0.1,
   );
@@ -753,6 +754,7 @@ export function lastPressBehindAvailability(
   cd: Parameters<typeof cdAvailableAt>[0],
   atSeconds: number,
   ask?: StackAsk,
+  say: Say = STANDING,
 ): { atSeconds: number; atLatest: boolean } | undefined {
   const last = lastPressBefore(cd, atSeconds);
   if (last === undefined) return undefined;
@@ -761,7 +763,7 @@ export function lastPressBehindAvailability(
   // (codex round 2 on f5f05a6db)
   const view = cooldownViewBefore(cd, atSeconds);
   const inHandAt = (t: number) =>
-    STANDING.ready(cdReadiness(view, t, { ...ask, exact: true }));
+    say.ready(cdReadiness(view, t, { ...ask, exact: true }));
   for (let t = last.atSeconds + 1e-3; t < atSeconds; t += PRESS_BEHIND_STEP_S)
     if (!inHandAt(t)) return undefined;
   return inHandAt(atSeconds) ? last : undefined;
@@ -1220,8 +1222,10 @@ export function kickClosesButtonAtDeath(args: {
   targetId?: string;
   /** the button's ledger entry: its time on cooldown is no pressable time */
   cd?: Parameters<typeof cdAvailableAt>[0];
+  /** what an unknown control or cooldown counts as (`stackReadiness.ts`) */
+  say?: Say;
 }): boolean {
-  const { holder, spellId, matchStartMs, deathSeconds, onSelf } = args;
+  const { holder, spellId, matchStartMs, deathSeconds, onSelf, say } = args;
   const windowStart = Math.max(0, deathSeconds - LETHAL_WINDOW_SECONDS);
   if (deathSeconds <= windowStart) return false;
   const blocked = pressBlockedIntervalsForSpells(
@@ -1230,7 +1234,7 @@ export function kickClosesButtonAtDeath(args: {
     [spellId],
     args.units,
     onSelf,
-    { lifeSavingCounts: true, hardCcPerSpell: true },
+    { lifeSavingCounts: true, hardCcPerSpell: true, say },
   )
     .map((iv) => ({
       lockout: iv.lockout,
@@ -1253,6 +1257,36 @@ export function kickClosesButtonAtDeath(args: {
     args.cd,
     blocked,
     { target: args.targetId },
+    say,
+  );
+}
+
+/** Whether the holder had a pressable second for the spell in the lethal window
+ * turns on a control the action stack does not know of, and an unknown is left
+ * out: a line that says the button was not pressed says nothing. */
+export function controlUntoldAtDeath(
+  args: Omit<Parameters<typeof kickClosesButtonAtDeath>[0], "say" | "cd">,
+): boolean {
+  if (!dropsUnknown() || !stackReads("control")) return false;
+  const at = (ms: number) => (ms - args.matchStartMs) / 1000;
+  return (
+    toldOf((say) =>
+      wasSpellLockedOutThroughWindow(
+        { playerName: args.holder.name, ccInstances: [] },
+        args.deathSeconds,
+        () => true,
+        LETHAL_WINDOW_SECONDS,
+        undefined,
+        pressBlockedIntervalsForSpells(
+          args.holder,
+          args.hostileIds,
+          [args.spellId],
+          args.units,
+          args.onSelf,
+          { lifeSavingCounts: true, hardCcPerSpell: true, say },
+        ).map((iv) => ({ fromS: at(iv.from), toS: at(iv.to) })),
+      ),
+    ) === undefined
   );
 }
 

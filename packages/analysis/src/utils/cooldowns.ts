@@ -10955,7 +10955,7 @@ export function findCheaperDefensiveAlternatives(
         // button is asked at the press's own instant as well (codex
         // 85-tk-L8-T464-1 #2: Survival of the Fittest named at 100.2 s for
         // a charge back at 100.4 s).
-        ((other.charges ?? 1) <= 1 ||
+        (((other.charges ?? 1) <= 1 && !stackReads("cooldown")) ||
           sayingHeld().ready(
             cdReadiness(other, atSeconds, { button: true, exact: true }),
           )) &&

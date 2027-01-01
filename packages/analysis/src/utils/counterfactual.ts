@@ -1,5 +1,6 @@
 import { CombatUnitType, ICombatUnit } from "@gladlog/parser-compat";
 
+import { sayingHeld } from "./stackReadiness";
 import { castKeyOfAura, castsOfEffectAura } from "../data/castEffectAuras";
 import { CLOAK_OF_SHADOWS_ID } from "../data/cloakOfShadowsLabel";
 import {
@@ -35,14 +36,15 @@ import {
 } from "./cooldowns";
 import {
   CD_INSTANT_SLACK_S,
-  cdAvailableAt,
-  cdReadyInTimeAt,
+  cdReadiness,
+  cdReadinessInTime,
   HP_SAMPLE_RADIUS_MS,
   IMajorCooldownInfo,
 } from "./cooldowns";
 import {
   COUNTERFACTUAL_WINDOW_S,
   IMissedExternal,
+  controlUntoldAtDeath,
   offCooldownForLastSecondsBy,
   wasLockedOutThroughWindow,
 } from "./deathOutcomeAnalysis";
@@ -879,7 +881,7 @@ function selfOffCooldownSinceS(
   deathS: number,
 ): number | undefined {
   const readyFor = offCooldownForLastSecondsBy(
-    (t) => cdAvailableAt(cd, t),
+    (t) => sayingHeld().ready(cdReadiness(cd, t)),
     deathS,
     COUNTERFACTUAL_WINDOW_S + CD_INSTANT_SLACK_S,
   );
@@ -1035,7 +1037,27 @@ export function computeUnusedSelfCounterfactuals(
       })
     )
       continue;
-    if (!cdReadyInTimeAt(cd, deathS)) continue;
+    if (
+      !sayingHeld().ready(cdReadinessInTime(cd, deathS, { target: victim.id }))
+    )
+      continue;
+    if (
+      controlUntoldAtDeath({
+        holder: victim,
+        summary: victimCcSummary,
+        hostileIds: new Set(
+          Object.values(combat.units)
+            .filter((u) => u.reaction !== victim.reaction)
+            .map((u) => u.id),
+        ),
+        spellId: cd.spellId,
+        units: Object.values(combat.units),
+        matchStartMs: combat.startTime,
+        deathSeconds: deathS,
+        onSelf: true,
+      })
+    )
+      continue;
     // a button the game refused then (Ice Block under Hypothermia, Divine
     // Shield under Forbearance — read just before the death, where the
     // debuff still holds; codex R6C-04 #1) saved nobody

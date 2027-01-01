@@ -30,7 +30,7 @@ import {
   petLastPresenceRow,
   petReplacedBySummonAt,
 } from "./petPresence";
-import {
+import { controlReading,
   backAtMs,
   dropsUnknown,
   pressReadiness,
@@ -845,11 +845,22 @@ export function computeEnemyInterruptAvailability(
       allUnits,
     );
     if (gone) continue;
-    const ccd =
-      hostileIds !== undefined &&
-      caster !== undefined &&
-      castBlockingAuraAt(caster, hostileIds, atMs, def.spellId, allUnits) !==
-        undefined;
+    const control =
+      hostileIds !== undefined && caster !== undefined
+        ? controlReading(
+            castBlockingAuraAt(
+              caster,
+              hostileIds,
+              atMs,
+              def.spellId,
+              allUnits,
+            ) === undefined,
+            caster,
+            def.spellId,
+            atMs,
+          )
+        : undefined;
+    const ccd = control !== undefined && STANDING.down(control);
     // Preserve the exact predicate's zero sentinel when quantizing for the
     // timeline. A positive sub-second remainder still means unavailable.
     const remainingMs = interruptCooldownRemainingMs(enemy, def.spellId, atMs, {
@@ -876,8 +887,9 @@ export function computeEnemyInterruptAvailability(
       seen,
       assumedReady: cdRemainingSeconds === 0 && !seen,
       ccd,
-      ...(combat &&
-        interruptUntold(enemy, def.spellId, atMs) && { untold: true as const }),
+      // (one on cooldown is no kick, whatever holds its caster)
+      ...(((combat && interruptUntold(enemy, def.spellId, atMs)) ||
+        (remainingMs === 0 && untold(control))) && { untold: true as const }),
     });
   }
   return result;

@@ -70,7 +70,7 @@ import { fmtTime, toRenderSecond } from "../utils/renderGrid";
 import { affordableAt, type ManaFallback } from "../utils/resourceAt";
 import type { RosterSides } from "../utils/rosterSide";
 import { playableEndMs } from "../utils/roundEnd";
-import { type Readiness, readTogether, STANDING, untold } from "../utils/stackReadiness";
+import { dropsUnknown, PROVEN, type Readiness, readTogether, STANDING, untold } from "../utils/stackReadiness";
 import { getPvpToolkit } from "../utils/talentBehaviors";
 import { unitLogInstant } from "../utils/talents";
 import { DEATH_CASCADE_MS, isDeadAt } from "../utils/unitDeath";
@@ -836,7 +836,23 @@ const friendlyResCds = (...of: Parameters<typeof everyResCd>) =>
 const isUntold = (
   e: ReturnType<typeof everyResCd>[number],
   timeSeconds: number,
-) => !e.holderDead && untold(resReadinessOf(e.cd, timeSeconds));
+) =>
+  !e.holderDead &&
+  (untold(resReadinessOf(e.cd, timeSeconds)) ||
+    untoldUnpressed(e.cd, timeSeconds));
+
+/** A button never pressed that is not shown to be in hand: "ready" was said of
+ * it for want of a press. One the stack shows to be gone has no return to
+ * print here either. */
+function untoldUnpressed(cd: IMajorCooldownInfo, timeSeconds: number): boolean {
+  return (
+    dropsUnknown() &&
+    resReadinessOf(cd, timeSeconds) === undefined &&
+    !PROVEN.ready(
+      cdReadiness(cd, timeSeconds, { button: true, printedSecond: true }),
+    )
+  );
+}
 
 function everyResCd(
   timeSeconds: number,

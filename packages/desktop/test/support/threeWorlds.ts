@@ -215,6 +215,23 @@ export function worldViolations(
         ...statement(k),
       });
   }
+  // What a bracket says it says of the entry it stands behind: of one that has
+  // others there, it is no longer the same word.
+  for (const [k, says] of u!.behind)
+    for (const x of says) {
+      const not = (["ready", "down"] as const).filter((_, i) => {
+        const there = [r, d][i]!.behind.get(k);
+        return there && !there.has(x);
+      });
+      const { entry, about, says: of } = statement(k);
+      if (not.length)
+        violations.push({
+          what: not.length > 1 ? "in neither" : `not in ${not[0]!}`,
+          entry,
+          about,
+          says: `${x} of ${of}`,
+        });
+    }
   // A row that only heads others goes with the last of them: one that is not
   // there, and that the two worlds have nothing under in common.
   const under = (about: string) =>

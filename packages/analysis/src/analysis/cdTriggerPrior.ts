@@ -52,6 +52,7 @@
  * paladin who changes aura mid-round with no press is read by the round
  * (no such round in either corpus; same review, #1).
  */
+import { type Say, toldAmong } from "../utils/stackReadiness";
 import { CombatUnitReaction, type ICombatUnit } from "@gladlog/parser-compat";
 
 import type { CdTriggerPriorRef } from "../data/cdTriggerPrior";
@@ -67,7 +68,7 @@ import {
 } from "../utils/cannotCastIntervals";
 import {
   cdHelpsRecipient,
-  cdReadyInTimeAt,
+  cdReadinessInTime,
   extractMajorCooldowns,
   gridHpPct,
   gridHpSample,
@@ -281,6 +282,17 @@ export function cdTriggerObservations(
  * the dip.
  */
 export function cdPriorHoldEpisodes(
+  ...of: HoldArgs
+): CdPriorHoldEpisode[] {
+  // (a line of one counts the seconds the button was there: told where it is
+  // the same whichever way an unknown one was)
+  return toldAmong((say) => holdEpisodesBy(say, ...of));
+}
+type HoldArgs = Parameters<typeof holdEpisodesBy> extends [Say, ...infer A]
+  ? A
+  : never;
+function holdEpisodesBy(
+  say: Say,
   owner: any,
   combat: any,
   refOf: (spellId: string) => CdTriggerPriorRef | null,
@@ -435,7 +447,7 @@ export function cdPriorHoldEpisodes(
       // has its own clause ("you could not cast it for Ns of that dip").
       let firstReadySec: number | null = null;
       for (let t = s; t <= episodeEndSec; t++) {
-        const ready = cdReadyInTimeAt(cd, t);
+        const ready = say.ready(cdReadinessInTime(cd, t));
         if (ready) firstReadySec ??= t;
         if (!ownerCanActAt(t, cd.spellId)) continue;
         castableSecs++;

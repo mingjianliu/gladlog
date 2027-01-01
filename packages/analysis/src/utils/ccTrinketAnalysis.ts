@@ -192,13 +192,19 @@ import {
   spellRangeIsFloor,
   spellReachForCaster,
 } from "./spellRange";
-import {
+import { controlReading, STANDING,
+  both,
   dropsUnknown,
   MAYBE,
+  pressReadiness,
   PROVEN,
+  type Readiness,
   type ReturnDate,
   type Say,
+  sayingHeld,
   stackOn,
+  stackReads,
+  untold,
 } from "./stackReadiness";
 import { summonKindWord } from "./summonKind";
 import { nonPlayerUnitKill, summonedAtMs } from "./summonLife";
@@ -2419,6 +2425,8 @@ export interface IInterruptInstance {
   /** …and what the row says of the kickers that is one thing with the kicks
    * nothing is said of (`untold`) in hand and another with them gone */
   kickerFactsUntold?: (keyof KickerFacts)[];
+  /** …the two rows themselves, for what is concluded from them */
+  kickerFactsWays?: [had: KickerFacts, gone: KickerFacts];
   /** The root or hard CC holding the OWNER at cast start (F-K6d: 9c9d8601
    * @63.9 was told to step out of range while in Entangling Roots). Roots
    * are the shared "could this unit move" predicate (`rootIntervalsOf` over
@@ -2762,6 +2770,22 @@ export function kickersAtCastStart(o: {
             : leftBy(PROVEN) <= 0,
     };
   };
+  /** was the kicker kept from its kick by a control just then */
+  const held = (kicker: ICombatUnit, spellId: string, ms: number): boolean =>
+    !(o.say ?? STANDING).ready(
+      controlReading(
+        castBlockingAuraAt(
+          kicker,
+          o.hostileToEnemies as Set<string>,
+          ms,
+          spellId,
+          o.roundUnits as ICombatUnit[],
+        ) === undefined,
+        kicker,
+        spellId,
+        ms,
+      ),
+    );
   for (const enemy of o.enemies) {
     const kit = interruptForUnit(enemy);
     if (!kit) continue;
@@ -2824,14 +2848,7 @@ export function kickersAtCastStart(o: {
     // landed — and dropped only when held at both: a stun that ended
     // 0.1 s into the cast says nothing about a kick that returned
     // 0.3 s in (Fable re-review of the batch).
-    const heldAt = (ms: number) =>
-      castBlockingAuraAt(
-        kicker,
-        o.hostileToEnemies as Set<string>,
-        ms,
-        kit.spellId,
-        o.roundUnits as ICombatUnit[],
-      );
+    const heldAt = (ms: number) => held(kicker, kit.spellId, ms);
     if (
       late
         ? heldAt(castStartMs + cdLeft) && heldAt(kickMs)
@@ -2883,13 +2900,7 @@ export function kickersAtCastStart(o: {
       });
     if (
       cdLeft <= 0 &&
-      !castBlockingAuraAt(
-        petKicker,
-        o.hostileToEnemies as Set<string>,
-        castStartMs,
-        id,
-        o.roundUnits as ICombatUnit[],
-      )
+      !held(petKicker, id, castStartMs)
     )
       kickers.push({
         enemy: o.enemies.find((e) => e.id === petKicker.ownerId),
@@ -4344,7 +4355,11 @@ export function readyTrinketRacialNameAt(
       claim: "ready",
     },
   );
-  return ready <= atMs ? (ccBreakAbilityName(id) ?? id) : undefined;
+  return sayingHeld().ready(
+    pressReadiness(ready <= atMs, unit, id, atMs, { button: true }),
+  )
+    ? (ccBreakAbilityName(id) ?? id)
+    : undefined;
 }
 
 /**
@@ -4453,17 +4468,86 @@ export function hiddenTrinketPressMayFallIn(
   );
 }
 
+/** Whose trinket a summary is about, while the action stack is on: what the
+ * stack is asked with and the summary never held. A symbol key, as a ledger
+ * entry's holder (`stackReadiness.ts` `heldEntry`): a copy of it keeps it, no
+ * reader sees it. */
+const TRINKET_HOLDER = Symbol("trinketHolder");
+interface TrinketHolder {
+  unit: ICombatUnit;
+  startMs: number;
+}
+const heldBy = (unit: ICombatUnit, startMs: number) =>
+  stackOn() ? { [TRINKET_HOLDER]: { unit, startMs } satisfies TrinketHolder } : {};
+
+/** The Medallion beside the action stack's answer at round second `atS`;
+ * undefined where the stack has nothing to say: it is off, the summary is a
+ * hand-built one, or the trinket is no Medallion (Adaptation goes off by
+ * itself: no press of it is modelled). */
+function medallionReading(
+  summary: Parameters<typeof pvpTrinketRemainingSecondsAt>[0],
+  atS: number,
+  today: boolean,
+  renderGrid: boolean,
+): (Readiness & { atMs: number }) | undefined {
+  const held = (summary as { [TRINKET_HOLDER]?: TrinketHolder })[TRINKET_HOLDER];
+  if (!held || !stackReads("cooldown")) return undefined;
+  if (summary.trinketType === "Adaptation") return undefined;
+  const at = (s: number) =>
+    pressReadiness(today, held.unit, MEDALLION_SPELL_ID, held.startMs + s * 1000, {
+      button: true,
+    });
+  const atMs = held.startMs + atS * 1000;
+  // (a press spends the whole second it prints at)
+  const r = renderGrid ? both(at(atS), at(Math.floor(atS) + 0.999)) : at(atS);
+  return { ...r, atMs };
+}
+
 /**
  * The PvP trinket's state at round second `atS`, for a reader that prints
  * either state: `ready`, `out` (with the seconds left, read as the `out`
  * claim), or `uncertain` when an unseen press leaves its return between the
  * two readings (`hiddenTrinketPressRemainingSeconds`) — such a reader prints
  * neither then (T368, codex -1c #1). null = no PvP trinket to press.
+ *
+ * With the action stack on it is the stack's answer: `uncertain` where it
+ * does not know and an unknown is left out (`untold`: not even that is said), `out` without a number where it
+ * has no date for the return.
  */
 export function pvpTrinketStateAt(
   summary: Parameters<typeof pvpTrinketRemainingSecondsAt>[0],
   atS: number,
   opts: { renderGrid?: boolean } = {},
+):
+  | { state: "ready" }
+  | { state: "out"; remainingS?: number }
+  | { state: "uncertain"; untold?: true }
+  | null {
+  const ledger = ledgerTrinketStateAt(summary, atS, opts);
+  if (ledger === null) return null;
+  const r = medallionReading(
+    summary,
+    atS,
+    ledger.state === "ready",
+    opts.renderGrid === true,
+  );
+  if (!r) return ledger;
+  if (r.said === "unknown")
+    return untold(r) ? { state: "uncertain", untold: true } : ledger;
+  if (r.said === "ready") return { state: "ready" };
+  const remainingS =
+    r.readyMs !== undefined && r.readyMs > r.atMs
+      ? (r.readyMs - r.atMs) / 1000
+      : ledger.state === "out"
+        ? ledger.remainingS
+        : undefined;
+  return { state: "out", ...(remainingS !== undefined && { remainingS }) };
+}
+
+function ledgerTrinketStateAt(
+  summary: Parameters<typeof pvpTrinketRemainingSecondsAt>[0],
+  atS: number,
+  opts: { renderGrid?: boolean },
 ):
   | { state: "ready" }
   | { state: "out"; remainingS: number }
@@ -5828,19 +5912,25 @@ function analyzePlayerCCAndTrinketUncached(
           trinketCooldownSeconds,
           racialTrinketLocks: racialTrinketLocksS,
           trinketHiddenPressTimes: trinketHiddenPressTimesS,
+          ...heldBy(player, matchStartMs),
         };
         const atS = (w.applyMs - matchStartMs) / 1000;
         const st = pvpTrinketStateAt(trinketView, atS);
         if (st?.state === "out") {
           trinketState = "on_cooldown";
-          trinketCDSecondsLeft = Math.ceil(st.remainingS);
+          if (st.remainingS !== undefined)
+            trinketCDSecondsLeft = Math.ceil(st.remainingS);
           // an unseen press: its return lies between the two readings, and
           // when they print different seconds the line states the later one
           // as a bound (codex 80-PIPE-267-M8 #6)
           const latest = pvpTrinketRemainingSecondsAt(trinketView, atS, {
             hiddenClaim: "ready",
           });
-          if (latest !== null && Math.ceil(latest) > trinketCDSecondsLeft) {
+          if (
+            latest !== null &&
+            trinketCDSecondsLeft !== undefined &&
+            Math.ceil(latest) > trinketCDSecondsLeft
+          ) {
             trinketCDSecondsLeft = Math.ceil(latest);
             trinketCDLeftIsUpperBound = true;
           }
@@ -5966,7 +6056,15 @@ function analyzePlayerCCAndTrinketUncached(
               claim: "out",
             },
           ) - w.applyMs;
-        if (leftMs > 0)
+        // (said only where it is down, whoever knows of it)
+        if (
+          leftMs > 0 &&
+          sayingHeld().down(
+            pressReadiness(false, player, ownedTrinketRacialId, w.applyMs, {
+              button: true,
+            }),
+          )
+        )
           breakRacialOnCd = {
             name:
               ccBreakAbilityName(ownedTrinketRacialId) ?? ownedTrinketRacialId,
@@ -6175,6 +6273,7 @@ function analyzePlayerCCAndTrinketUncached(
 
     let kickerFacts = NO_KICKER_FACTS;
     let kickerFactsUntold: (keyof KickerFacts)[] | undefined;
+    let kickerFactsWays: [KickerFacts, KickerFacts] | undefined;
     let sourceDistYd: number | null = null;
     let sourceDistSampleGapS: number | null = null;
     let sourceKickReadyInS: number | null = null;
@@ -6468,6 +6567,7 @@ function analyzePlayerCCAndTrinketUncached(
           const [had, gone] = [MAYBE, PROVEN].map((say) =>
             factsOf(kickersAtCastStart({ ...sweep, say }).kickers),
           ) as [KickerFacts, KickerFacts];
+          kickerFactsWays = [had, gone];
           kickerFactsUntold = (Object.keys(had) as (keyof KickerFacts)[]).filter(
             (k) => had[k] !== gone[k],
           );
@@ -6496,6 +6596,7 @@ function analyzePlayerCCAndTrinketUncached(
       ...(sourceGapCloserUp && { sourceGapCloserUp }),
       ...(sourceKickAsked && { sourceKickAsked }),
       ...(kicksAsked && { kicksAsked }),
+      ...(kickerFactsUntold?.length && { kickerFactsWays }),
       ...(kickerFactsUntold && { kickerFactsUntold }),
       ownerImmobileBy,
       ownerImmobileEndedIntoCastS,
@@ -8163,6 +8264,7 @@ function analyzePlayerCCAndTrinketUncached(
   ccAvoidedInstances.sort((a, b) => a.atSeconds - b.atSeconds);
 
   return {
+    ...heldBy(player, matchStartMs),
     playerName: player.name,
     playerSpec: specToString(player.spec),
     trinketType,

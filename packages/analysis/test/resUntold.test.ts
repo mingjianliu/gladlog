@@ -29,24 +29,35 @@ afterEach(() => {
   restore = () => {};
 });
 
+const CLOAK = "31224";
 /** pressed 0:10; the stack's answer at the second `s` */
 const use = (
   unknown: "accuse" | "drop",
   stateAt: (s: number) => StackAnswer["state"],
+  /** the button nobody presses */
+  unpressedAt: (s: number) => StackAnswer["state"] = () => "ready",
 ) => {
   restore = setActionStack("A", { unknown });
   registerStackProvider({
     ...real,
-    cooldown: (_round, _unit, _spell, ms) => ({
-      state: stateAt((ms - START) / 1000),
+    cooldown: (_round, _unit, spell, ms) => ({
+      state: (spell === CLOAK ? unpressedAt : stateAt)((ms - START) / 1000),
       code: "x",
     }),
   });
   const combat = round({ ...rogue, spellCastEvents: [cast(VIAL, 10)] });
-  return { cd: entryOf(combat), owner: combat.units[HERO]! };
+  const cd = entryOf(combat);
+  // (an entry of its own, as the ledger has one for it)
+  const cloak = {
+    ...entryOf(combat, CLOAK),
+    spellName: "Cloak",
+    casts: [],
+    neverUsed: true,
+  };
+  return { cd, cloak, owner: combat.units[HERO]! };
 };
 
-const rows = ({ cd, owner }: ReturnType<typeof use>, times: number[]) => {
+const rows = ({ cd, cloak, owner }: ReturnType<typeof use>, times: number[]) => {
   const entries = times.map((t, id) => ({
     timeSeconds: t,
     lines: [
@@ -66,7 +77,7 @@ const rows = ({ cd, owner }: ReturnType<typeof use>, times: number[]) => {
     matchStartMs: START,
     owner,
     // a second button, never pressed: a row with nothing on it is not printed
-    resOwnerCDs: [cd, { ...cd, spellId: "31224", spellName: "Cloak", casts: [] }],
+    resOwnerCDs: [cd, cloak],
     snapshotFn: buildResourceSnapshot,
     ownerSpec: "Rogue_Assassination",
     ccTrinketSummaries: [],
@@ -110,6 +121,21 @@ describe("[RES]:状态不知道的技能整项不印", () => {
     expect(got[1]).not.toContain("Δ");
     expect(got[3]).toMatch(new RegExp(`rdy:.*${NAME}.*cd:`));
     expect(got[3]).not.toContain("Δ");
+    expect(resUntoldRows).toBeGreaterThan(0);
+  });
+
+  it("从没按过的按钮也要问:栈证不了在手就不印,并有图例;开场头 5 秒也一样", () => {
+    const asked: string[] = [];
+    const u = use("drop", () => "ready", (s) => (s < 15 ? "unknown" : "ready"));
+    const answering = stackProvider();
+    registerStackProvider({
+      ...answering,
+      cooldown: (...a) => (asked.push(a[2]), answering.cooldown(...a)),
+    });
+    const { rows: got, resUntoldRows } = rows(u, [3, 12, 30]);
+    expect(asked).toContain(CLOAK);
+    for (const r of got.slice(0, 2)) expect(r).not.toContain("Cloak");
+    expect(got[2]).toContain("Cloak");
     expect(resUntoldRows).toBeGreaterThan(0);
   });
 

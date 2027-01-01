@@ -165,7 +165,12 @@ export function computeMatchArchetype(
   const hasHealer = friends.some((p) => isHealerSpec(p.spec));
   const criticalOrExposedBurstWindows = hasHealer
     ? healerExposures.filter(
-        (e) => e.exposureLabel === "Critical" || e.exposureLabel === "Exposed",
+        (e) =>
+          e.exposureLabel === "Critical" ||
+          e.exposureLabel === "Exposed" ||
+          // one of the two, whatever the trinket that nobody knows of
+          (e.exposureLabel === undefined &&
+            e.threats.some((t) => !t.losBlocked && t.healerDRLevel === "Full")),
       ).length
     : null;
 

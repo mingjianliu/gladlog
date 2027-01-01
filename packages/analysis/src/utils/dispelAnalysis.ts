@@ -116,7 +116,7 @@ import { fmtTime } from "./renderGrid";
 import { buildRosterSides } from "./rosterSide";
 import { roundEndMs } from "./roundEnd";
 import { spellRangeForCaster, spellReachForCaster } from "./spellRange";
-import {
+import { toldOf,
   backAtMs,
   dropsUnknown,
   MAYBE,
@@ -2265,6 +2265,8 @@ export interface IMissedCleanseWindow {
   consequenceDemoted?: boolean;
   /** True if the healer who could remove this dispelType had their cleanse on CD */
   cleanseWasOnCD: boolean;
+  /** …and whether it was is not known: no line says so (`untold`) */
+  cdUntold?: true;
   cdBurnedOn?: {
     spellName: string;
     priority: DispelPriority;
@@ -2368,6 +2370,9 @@ export interface IMissedPurgeWindow {
   purgeableOnTarget?: number;
   /** True if all eligible purgers had their purge ability on CD at the start of the miss window */
   purgeWasOnCD: boolean;
+  /** …and whether it was, or when it came back, is not known: no line says
+   * so, and nobody is charged (`untold`) */
+  cdUntold?: true;
   /** F-P7: when the team's purge came back (match seconds), only when it
    * was on cooldown at application. */
   purgeReadyAtSeconds?: number;
@@ -2439,6 +2444,8 @@ export interface IHeldPurge {
 }
 
 export interface IScopedPurgerFacts {
+  /** whether its tool was back is not known (`untold`) */
+  cdUntold?: true;
   purgerName: string;
   tool: Pick<IScopedPurgeTool, "name" | "scope" | "note" | "castSeconds">;
   /** when the tool came back, only when it was on cooldown at application */
@@ -2486,6 +2493,7 @@ export function missedPurgesFor(
         purgeReadyAtSeconds: _teamReadyAt,
         cdBurnedOn: _teamBurn,
         purgersBlockedS: _teamBlocked,
+        cdUntold: _teamCdUntold,
         reachFromSeconds: _teamReachFrom,
         ...rest
       } = w;
@@ -2493,6 +2501,7 @@ export function missedPurgesFor(
         {
           ...rest,
           purgeWasOnCD: mine.purgeReadyAtSeconds !== undefined,
+          ...(mine.cdUntold && { cdUntold: true as const }),
           ...(mine.purgeReadyAtSeconds !== undefined
             ? { purgeReadyAtSeconds: mine.purgeReadyAtSeconds }
             : {}),
@@ -4037,6 +4046,7 @@ export function formatMissedCleanseExemption(
   w: Pick<
     IMissedCleanseWindow,
     | "cleanseWasOnCD"
+    | "cdUntold"
     | "cdBurnedOn"
     | "dispellersLockedOut"
     | "lockUntold"
@@ -4049,7 +4059,7 @@ export function formatMissedCleanseExemption(
   >,
 ): string {
   let out = "";
-  if (w.cleanseWasOnCD) {
+  if (w.cleanseWasOnCD && !w.cdUntold) {
     const burned = w.cdBurnedOn
       ? ` (used on ${w.cdBurnedOn.spellName} ${w.cdBurnedOn.secondsBefore.toFixed(1)}s before)`
       : "";
@@ -4157,6 +4167,7 @@ export function missedPurgeNotActionable(
     | "timeSeconds"
     | "durationSeconds"
     | "viaScopedTool"
+    | "cdUntold"
   >,
 ): {
   lockedOut: boolean;
@@ -4176,6 +4187,7 @@ export function missedPurgeNotActionable(
       // (a return nobody dates may have been in time)
       w.purgeReadyAtSeconds !== undefined &&
       w.purgeReadyAtSeconds !== Infinity &&
+      !w.cdUntold &&
       w.timeSeconds + w.durationSeconds - w.purgeReadyAtSeconds < barS,
   };
 }
@@ -4214,6 +4226,7 @@ export function formatMissedPurgeExemption(
     | "lockUntold"
     | "losReachable"
     | "reachFromSeconds"
+    | "cdUntold"
     | "purgeReadyAtSeconds"
     | "timeSeconds"
     | "durationSeconds"
@@ -4239,6 +4252,7 @@ export function formatMissedPurgeExemption(
   // application" alone hides 9 s of a buff that was purgeable after.
   // …and where nobody can (`stackReadiness.ts` `backAtMs`), that it was down
   // is all there is to say
+  if (w.cdUntold) return out;
   if (w.purgeReadyAtSeconds === Infinity)
     out += " | purge on cooldown at application";
   else if (w.purgeReadyAtSeconds !== undefined) {
@@ -5454,6 +5468,7 @@ function reconstructDispelSummaryUncached(
           );
 
           let cleanseWasOnCD = false;
+          let cdUntold = false;
           let cdBurnedOn:
             | {
                 spellName: string;
@@ -5560,7 +5575,7 @@ function reconstructDispelSummaryUncached(
             // cleanse by the count above (none held: nothing to count),
             // and each cast-priced one (Mass Dispel, Singe Magic) by its
             // own press inside its own cooldown
-            const outOfCleanses = (d: ICombatUnit): boolean => {
+            const outOfCleanses = (d: ICombatUnit, say?: Say): boolean => {
               const held = removalIds(d);
               const ordinary = held.filter(
                 (id) => !CAST_PRICED_REMOVAL_IDS.has(id),
@@ -5570,7 +5585,9 @@ function reconstructDispelSummaryUncached(
                 ordinary.some(
                   (id) =>
                     (!spent && DISPEL_COOLDOWNS_BY_SPELL.get(id) === 0) ||
-                    STANDING.ready(pressReadiness(!spent, d, id, applyTs)),
+                    (say ?? STANDING).ready(
+                      pressReadiness(!spent, d, id, applyTs),
+                    ),
                 )
               )
                 return false;
@@ -5580,14 +5597,19 @@ function reconstructDispelSummaryUncached(
               if (ordinary.length === 0 && castPriced.length === 0)
                 return dispellersWhoUsedCD.has(d.name);
               return castPriced.every((id) =>
-                castPricedRemovalOnCooldown(d, id, applyTs, friendlyPets),
+                castPricedRemovalOnCooldown(d, id, applyTs, friendlyPets, say),
               );
             };
+            cdUntold =
+              activeDispellers.length > 0 &&
+              toldOf((say) =>
+                activeDispellers.every((d) => outOfCleanses(d, say)),
+              ) === undefined;
 
             // If every active dispeller who wasn't CC'd had used their cleanse recently...
             if (
               activeDispellers.length > 0 &&
-              activeDispellers.every(outOfCleanses)
+              activeDispellers.every((d) => outOfCleanses(d))
             ) {
               cleanseWasOnCD = true;
               // allyCleanse is sorted by timeSeconds; a dispeller whose only
@@ -5637,6 +5659,7 @@ function reconstructDispelSummaryUncached(
               rosterSides,
             ),
             cleanseWasOnCD,
+            ...(cdUntold && { cdUntold: true as const }),
             cdBurnedOn,
             ...(() => {
               // the types every capable dispeller's own button removes
@@ -5975,7 +5998,7 @@ function reconstructDispelSummaryUncached(
             const eligiblePurgers = generalOpen
               ? generalPurgers
               : scoped.map((x) => x.unit);
-            const readyAtOf = (p: ICombatUnit): number => {
+            const readyAtOf = (p: ICombatUnit, say?: Say): number => {
               const tool = generalOpen ? undefined : scopedToolOf.get(p.id);
               return tool !== undefined
                 ? abilitiesReadyAtSeconds(
@@ -5984,6 +6007,7 @@ function reconstructDispelSummaryUncached(
                     new Set(),
                     applyTs,
                     combat.startTime,
+                    say,
                   )
                 : purgeReadyAtSeconds(
                     p,
@@ -5994,6 +6018,7 @@ function reconstructDispelSummaryUncached(
                     ),
                     applyTs,
                     combat.startTime,
+                    say,
                   );
             };
             const reachOf = (d: ICombatUnit): number => {
@@ -6076,8 +6101,12 @@ function reconstructDispelSummaryUncached(
               // is back at the earliest eligible purger's readiness, read from
               // its cooldown-consuming casts — not a constant 8 s, not only
               // when every purger is CD-gated, not from removals only.
-              const teamReadyAt = Math.min(...eligiblePurgers.map(readyAtOf));
+              const teamReadyAt = Math.min(...eligiblePurgers.map((p) => readyAtOf(p)));
               const purgeWasOnCD = teamReadyAt > applyRelative;
+              const purgeCdUntold =
+                toldOf((say) =>
+                  Math.min(...eligiblePurgers.map((p) => readyAtOf(p, say))),
+                ) === undefined;
               let cdBurnedOn:
                 | {
                     spellName: string;
@@ -6146,6 +6175,7 @@ function reconstructDispelSummaryUncached(
                 priority,
                 ...(windowUntold && { untold: true as const }),
                 purgeWasOnCD,
+                ...(purgeCdUntold && { cdUntold: true as const }),
                 ...(purgeWasOnCD ? { purgeReadyAtSeconds: teamReadyAt } : {}),
                 cdBurnedOn,
                 teamUnderPressure,
@@ -6216,14 +6246,20 @@ function reconstructDispelSummaryUncached(
                 ...(scoped.length > 0
                   ? {
                       scopedPurgers: scoped.map(({ unit, tool }) => {
-                        const readyAt = abilitiesReadyAtSeconds(
-                          unit,
-                          new Set([tool.castSpellId]),
-                          new Set(),
-                          applyTs,
-                          combat.startTime,
-                        );
+                        const readyBy = (say?: Say) =>
+                          abilitiesReadyAtSeconds(
+                            unit,
+                            new Set([tool.castSpellId]),
+                            new Set(),
+                            applyTs,
+                            combat.startTime,
+                            say,
+                          );
+                        const readyAt = readyBy();
                         return {
+                          ...(toldOf(readyBy) === undefined && {
+                            cdUntold: true as const,
+                          }),
                           purgerName: unit.name,
                           tool: {
                             name: tool.name,

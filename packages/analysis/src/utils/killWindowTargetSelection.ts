@@ -126,6 +126,8 @@ export interface IEnemySnapshot {
   defensivesAvailable: string[];
   /** Major defensive CDs that are on cooldown or whose buff is currently active. */
   defensivesUnavailable: string[];
+  /** …and one or more on neither list: nobody can tell (`untold`) */
+  defensivesUntold?: true;
   /** true = trinket off cooldown (including never observed being used — the
    * start-of-match reset means it is ready), false = on cooldown; none where
    * the action stack does not know (`untold`). */
@@ -309,7 +311,8 @@ export function getDefensiveStateAtTime(
   /** as in `killOpportunityAt`: with none, a button nobody can tell the state
    * of is on neither list */
   say?: Say,
-): { available: string[]; unavailable: string[] } {
+): { available: string[]; unavailable: string[]; untold: boolean } {
+  let open = false;
   const available: string[] = [];
   const unavailable: string[] = [];
 
@@ -437,8 +440,13 @@ export function getDefensiveStateAtTime(
       unavailable.push(effectData.name);
     } else if (say || !untold(inHand)) {
       available.push(effectData.name);
-    }
+    } else open = true;
   }
+  const unpressed = (spellId: string, name: string) => {
+    const r = unpressedReadiness(enemy, combat!, spellId, windowStartSeconds);
+    if (!say && untold(r)) open = true;
+    else if ((say ?? STANDING).ready(r)) available.push(name);
+  };
   // a roster defensive in the kit and never pressed is in hand the whole
   // round (user ruling 2026-10-20, fact1215 retest idx 60 — the span's
   // reading, `computeOffensiveWindows`)
@@ -448,13 +456,13 @@ export function getDefensiveStateAtTime(
       !castsBySpell.has(r.spellId) &&
       !isNoWallButtonOf(r.spellId, enemy, combat!)
     )
-      available.push(r.name);
+      unpressed(r.spellId, r.name);
   // …and an aura-read baseline defensive never pressed (Feign Death,
   // codex 85-tk-K-T106-1 #1)
   for (const id of combat ? kwAuraReadUnpressedInHand(enemy, combat) : [])
-    available.push(spellEffectData[id]!.name);
+    unpressed(id, spellEffectData[id]!.name);
 
-  return { available, unavailable };
+  return { available, unavailable, untold: open };
 }
 
 /**
@@ -521,7 +529,11 @@ function snapshotEnemy(
 ): IEnemySnapshot {
   const matchStartMs = combat.startTime;
   const hpPercent = getHpPercentAtTime(enemy, windowStartSeconds, matchStartMs);
-  const { available, unavailable } = getDefensiveStateAtTime(
+  const {
+    available,
+    unavailable,
+    untold: defensivesUntold,
+  } = getDefensiveStateAtTime(
     enemy,
     windowStartSeconds,
     matchStartMs,
@@ -547,6 +559,7 @@ function snapshotEnemy(
     hpPercent,
     defensivesAvailable: available,
     defensivesUnavailable: unavailable,
+    ...(defensivesUntold && { defensivesUntold: true as const }),
     trinketAvailable,
     noPressableTrinket: !hasPressablePvpTrinket(enemy, combat),
     tier,
@@ -863,27 +876,29 @@ export function analyzeKillWindowTargetSelection(
     // difference or nothing. Among multiple prime alternatives, name the
     // lowest-HP one (HP was the strongest same-tier ranking signal measured:
     // top-vs-bottom quartile 27.7x). Unknown HP sorts last, never invented.
-    const primeAlternatives = otherSnapshots.filter((s) => s.tier === "prime");
-    const bestAlternative = primeAlternatives.reduce<IEnemySnapshot | null>(
-      (best, s) => {
+    const lowestHp = (of: readonly IEnemySnapshot[]) =>
+      of.reduce<IEnemySnapshot | null>((best, s) => {
         if (!best) return s;
         return (s.hpPercent ?? Infinity) < (best.hpPercent ?? Infinity)
           ? s
           : best;
-      },
-      null,
+      }, null);
+    const bestAlternative = lowestHp(
+      otherSnapshots.filter((s) => s.tier === "prime"),
     );
-    const openAlternatives = otherSnapshots.filter((s) => !s.tier);
-    const anyPrime =
-      bestAlternative !== null || (openAlternatives.length ? undefined : false);
+    const open = otherSnapshots.some((s) => !s.tier);
+    const anyPrime = bestAlternative !== null || (open ? undefined : false);
+    // (one nobody knows the tier of, and that would be named if it is prime:
+    // "should have hit" has no name that holds, and says nothing without one)
+    const named =
+      lowestHp(otherSnapshots.filter((s) => s.tier === "prime" || !s.tier)) ===
+      bestAlternative;
     const betterTargetExists =
       focusedSnapshot.tier === "prime" || anyPrime === false
         ? false
-        : focusedSnapshot.tier && anyPrime;
-    const hpOf = (s: IEnemySnapshot | null) => s?.hpPercent ?? Infinity;
-    const named =
-      betterTargetExists &&
-      !openAlternatives.some((s) => hpOf(s) <= hpOf(bestAlternative));
+        : focusedSnapshot.tier && anyPrime && named
+          ? true
+          : undefined;
 
     results.push({
       windowFromSeconds: window.fromSeconds,
@@ -891,10 +906,10 @@ export function analyzeKillWindowTargetSelection(
       focusedTarget: focusedSnapshot,
       otherTargets: otherSnapshots,
       betterTargetExists,
-      betterTargetName: named
+      betterTargetName: betterTargetExists
         ? bestAlternative?.playerName
         : undefined,
-      betterTargetSpec: named
+      betterTargetSpec: betterTargetExists
         ? bestAlternative?.playerSpec
         : undefined,
     });
@@ -917,7 +932,8 @@ function fmtDefensives(snap: IEnemySnapshot): string {
     snap.defensivesAvailable.length === 0 &&
     snap.defensivesUnavailable.length === 0
   ) {
-    return "no defensives tracked";
+    // (…that anybody could tell of)
+    return snap.defensivesUntold ? "" : "no defensives tracked";
   }
   const parts: string[] = [];
   if (snap.defensivesUnavailable.length > 0) {

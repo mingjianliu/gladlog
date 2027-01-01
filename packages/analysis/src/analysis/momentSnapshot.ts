@@ -44,7 +44,7 @@ import {
 import { analyzeOutgoingCCChains } from "../utils/outgoingCcChains";
 import { INTERP_MAX_GAP_MS, LOS_SWEEP_GAP_MS } from "../utils/positionSampling";
 import { fmtTime } from "../utils/renderGrid";
-import { STANDING } from "../utils/stackReadiness";
+import { untold, STANDING } from "../utils/stackReadiness";
 import { withStealthActionEnds } from "../utils/stealthActionEnd";
 import type { PackItem } from "./deepDive";
 
@@ -257,15 +257,21 @@ export function buildMomentSnapshotItems(
     const cds: IMajorCooldownInfo[] = extractMajorCooldowns(u, combat);
     const ready: string[] = [];
     const onCd: string[] = [];
+    /** one is on neither list: an empty list is not "none" */
+    let open = false;
     for (const cd of cds) {
       // no button → neither "ready" nor "on cooldown" (GH #106 step 2)
       if (cdIsProcOnly(cd)) continue;
       // #25-1: damage-redirect externals carry the guard annotation — a bare
       // name in the victim's own "ready" reads as self-rescue advice.
-      if (STANDING.ready(cdReadiness(cd, midT, { button: true })))
-        ready.push(selfCastNoopAnnotatedName(cd));
+      const r = cdReadiness(cd, midT, { button: true });
+      if (untold(r)) open = true;
+      else if (STANDING.ready(r)) ready.push(selfCastNoopAnnotatedName(cd));
       // GH #106 step 3: a combat-shortened cooldown past its fastest recast is
       // not certainly on cooldown — say so rather than list it as down
+      // (what the action stack shows to be down leaves no "may")
+      else if (r.code !== "ledger" && r.said === "down")
+        onCd.push(selfCastNoopAnnotatedName(cd));
       else if (cdMaybeAvailableAt(cd, midT))
         onCd.push(`${selfCastNoopAnnotatedName(cd)}(可能已好)`);
       else onCd.push(selfCastNoopAnnotatedName(cd));
@@ -279,8 +285,12 @@ export function buildMomentSnapshotItems(
         t: String(midT),
         unit: sn(u.name),
         role: roleOf(u, ownerName),
-        ready: ready.length ? ready.join("、") : "无",
-        onCd: onCd.length ? onCd.join("、") : "无",
+        ...((ready.length || !open) && {
+          ready: ready.length ? ready.join("、") : "无",
+        }),
+        ...((onCd.length || !open) && {
+          onCd: onCd.length ? onCd.join("、") : "无",
+        }),
       },
     });
   }

@@ -939,7 +939,7 @@ export function deriveMistakesUncached(
       const why = missedPurgeNotActionable(w);
       if (why.lockedOut || w.lockUntold || why.noReach || why.onCooldownThroughout) continue;
       // …nor one whose purge was down, and back nobody knows when
-      if (w.purgeReadyAtSeconds === Infinity) continue;
+      if (w.purgeReadyAtSeconds === Infinity || w.cdUntold) continue;
       const charge = missedPurgeCharge(w);
       if (!charge) continue;
       const rule = RULE_BY_TYPE.get("missed-purge-kill-window")!;

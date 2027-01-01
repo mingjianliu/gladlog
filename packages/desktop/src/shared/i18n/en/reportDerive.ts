@@ -133,6 +133,8 @@ export const enReportDerive = {
   "report.pressure.trinketPassive": "passive trinket",
   "report.pressure.trinketOnCd": "trinket on cooldown",
   "report.pressure.losCover": "; LoS cover ~{yd} yd",
+  "report.pressure.exposureTitleBare": (p: MessageParams) =>
+    `Healer exposure · ${p.n} ${plural(p.n, "threat", "threats")} in LoS${p.los}`,
   "report.pressure.exposureTitle": (p: MessageParams) =>
     `Healer exposure (${p.label}) · ${p.n} ${plural(p.n, "threat", "threats")} in LoS · ${p.trinket}${p.los}`,
 

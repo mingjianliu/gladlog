@@ -22,7 +22,7 @@ import {
   deathCutCcBeforeDeath,
   deathNoBreakableCcPhrase,
   IPlayerCCTrinketSummary,
-  pvpTrinketRemainingSecondsAt,
+  pvpTrinketStateAt,
   renderedCcDuration,
   rendersCcOnTeamLine,
 } from "../utils/ccTrinketAnalysis";
@@ -33,7 +33,7 @@ import {
   cdIsDeathSaveOf,
   cdIsProcOnly,
   cdNeverSpent,
-  cdReadyInTimeAt,
+  cdReadinessInTime,
   DEFENSIVE_TAGS,
   getUnitHpAtTimestamp,
   ghostEndTroughInWindow,
@@ -60,7 +60,7 @@ import {
   ICounterfactualHit,
   IMitigationAuditRow,
 } from "../utils/counterfactual";
-import {
+import { controlUntoldAtDeath,
   enemyTargetReaches,
   kickClosesButtonAtDeath,
   lockoutWindowCcSpellIds,
@@ -96,6 +96,7 @@ import { type ManaFallback, manaReadingAt } from "../utils/resourceAt";
 import { buildRosterSides, type RosterSides } from "../utils/rosterSide";
 import { benchmarks } from "../utils/specBaselines";
 import { OFFENSIVE_CD_SPELL_IDS } from "../utils/spellDanger";
+import { sayingHeld } from "../utils/stackReadiness";
 import type { ReflectedAbsorbOwnIds } from "./spellOutcomeLines";
 import {
   damageEventLabel,
@@ -1166,9 +1167,7 @@ export function emitFriendlyDeathEntries<S>(params: {
         // (e10c6bea: Will to Survive locked the Medallion past this line).
         // A ready claim: an unseen press holds it to its latest return (T368).
         trinketAvailable =
-          pvpTrinketRemainingSecondsAt(summary, death.atSeconds, {
-            hiddenClaim: "ready",
-          }) === 0;
+          pvpTrinketStateAt(summary, death.atSeconds)?.state === "ready";
       }
 
       // F145: Teammate Defensive Persistence Check — find big buttons that were available at death
@@ -1192,6 +1191,8 @@ export function emitFriendlyDeathEntries<S>(params: {
         ? wasLockedOutByStunOnly(summary, death.atSeconds)
         : false;
       const allUnits = Array.from(unitsByName.values());
+      // "unused" says it was in hand
+      const held = sayingHeld();
 
       const readyAtDeath = allPlayerCDs
         // fact9 D17: a heal is no unused defensive
@@ -1209,7 +1210,11 @@ export function emitFriendlyDeathEntries<S>(params: {
         // availableWindows (that table also applies GRACE_SECONDS short-window
         // trimming, which serves the "cheaper alternative" advice and does not
         // apply to a point-in-time death query).
-        .filter((cd) => cdReadyInTimeAt(cd, death.atSeconds))
+        .filter((cd) =>
+          held.ready(
+            cdReadinessInTime(cd, death.atSeconds, { target: dyingUnit.id }),
+          ),
+        )
         // B12/C3: only flag if it was actually usable (not locked out through the lethal window, or
         // is a stunned-usable defensive AND the lockout window was stun-only — see finding #1 above).
         .filter(
@@ -1252,7 +1257,23 @@ export function emitFriendlyDeathEntries<S>(params: {
                   ),
                 undefined,
                 cd,
+                [],
+                { target: dyingUnit.id },
+                held,
               )),
+        )
+        .filter(
+          (cd) =>
+            !controlUntoldAtDeath({
+              holder: dyingUnit,
+              summary,
+              hostileIds: enemySourceIds(enemies, roundUnits ?? allUnits),
+              spellId: cd.spellId,
+              units: roundUnits ?? allUnits,
+              matchStartMs,
+              deathSeconds: death.atSeconds,
+              onSelf: true,
+            }),
         )
         // T672 (user ruling R234): a button whose school an enemy kick
         // locked inside the lethal window needs one contiguous pressable
@@ -1274,6 +1295,7 @@ export function emitFriendlyDeathEntries<S>(params: {
               deathSeconds: death.atSeconds,
               onSelf: true,
               cd,
+              say: held,
             }),
         )
         // Forbearance: a paladin can't press Spellwarding/BoP/LoH/Divine Shield if it self-applied

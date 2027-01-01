@@ -177,7 +177,7 @@ export function scopedMissedPurgeInstances(
           reach: noReachNote(w, lang),
           cd: why.onCooldownThroughout
             ? translate(lang, "report.dispel.toolOnCdThroughout")
-            : w.purgeReadyAtSeconds === Infinity
+            : w.purgeReadyAtSeconds === Infinity && !w.cdUntold
               ? translate(lang, "report.dispel.purgeOnCd")
               : "",
           notActionable: notActionable
@@ -319,7 +319,7 @@ function deriveDispelDashUncached(
             w.duringKillWindow && inWindow
             ? translate(lang, "report.dispel.inKillWindow")
             : "",
-          cd: w.purgeWasOnCD ? translate(lang, "report.dispel.purgeOnCd") : "",
+          cd: w.purgeWasOnCD && !w.cdUntold ? translate(lang, "report.dispel.purgeOnCd") : "",
           locked: w.purgersLockedOut && !w.lockUntold
             ? translate(lang, "report.dispel.dispellersLocked", {
                 blocked: lockedSecondsSuffix(w.purgersBlockedS, lang),
@@ -350,7 +350,7 @@ function deriveDispelDashUncached(
           target: w.targetName,
           spell: { id: w.spellId, name: fmtName(w.spellId, w.spellName, lang) },
           s: Math.round(w.durationSeconds),
-          cd: w.cleanseWasOnCD
+          cd: w.cleanseWasOnCD && !w.cdUntold
             ? translate(lang, "report.dispel.cleanseOnCd")
             : "",
           locked: w.dispellersLockedOut && !w.lockUntold

@@ -167,8 +167,13 @@ export function toldAmong<T>(read: (say: Say) => T[]): T[] {
  * (`untold`) was not shown to be. */
 export const sayingHeld = (): Say => (dropsUnknown() ? PROVEN : STANDING);
 
+// (an instant that never comes and one that always was are both `null` in JSON)
+const inText = (v: unknown): string | undefined =>
+  JSON.stringify(v, (_, x: unknown) =>
+    typeof x === "number" && !Number.isFinite(x) ? String(x) : x,
+  );
 const same = (a: unknown, b: unknown): boolean =>
-  a === b || JSON.stringify(a) === JSON.stringify(b);
+  a === b || inText(a) === inText(b);
 
 /** Ready by both readings. */
 export const both = (a: Readiness, b: Readiness): Readiness => {
@@ -547,6 +552,20 @@ export function aliveReading(
 ): Readiness {
   return unitReading("control", today, unit, `life|${atMs}`, (p, round, id) =>
     p.life(round, id, atMs),
+  );
+}
+
+/** Could the unit put the spell out at itself under the controls and locks on
+ * it just after the rows at `atMs`. One the stack does not follow (a pet) is
+ * the reader's own answer. */
+export function controlReading(
+  today: boolean,
+  unit: object,
+  spellId: string,
+  atMs: number,
+): Readiness {
+  return unitReading("control", today, unit, `${spellId}|${atMs}`, (p, round, id) =>
+    p.control(round, id, spellId, true, atMs),
   );
 }
 

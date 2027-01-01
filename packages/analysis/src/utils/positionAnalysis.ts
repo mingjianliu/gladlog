@@ -73,7 +73,7 @@ import { buildRosterSides, type RosterSides } from "./rosterSide";
 import { roundEndMs } from "./roundEnd";
 import { ccMechanicOf, SNARED_MECHANIC } from "./spellMechanics";
 import { spellReachToAccuse } from "./spellRange";
-import {
+import { sayingHeld, untold,
   ledgerSays,
   PROVEN,
   type Readiness,
@@ -863,6 +863,14 @@ function availability(cd: IMajorCooldownInfo, atSeconds: number): Readiness {
 
 /** A ready stretch of any length (`readyWindows`, fact7 D2): the question is
  * this instant, not whether it sat ready for a while. */
+function readyReading(cd: IMajorCooldownInfo, atSeconds: number): Readiness {
+  const today = isReadyAt(cd, atSeconds);
+  if (!stackReads("cooldown")) return ledgerSays(today);
+  const said = cdReadiness(cd, atSeconds, { button: true, exact: true });
+  return said.code === ledgerSays(today).code
+    ? ledgerSays(today)
+    : { ...said, today };
+}
 function isReadyAt(cd: IMajorCooldownInfo, atSeconds: number): boolean {
   return (cd.readyWindows ?? cd.availableWindows).some(
     (w) => atSeconds >= w.fromSeconds && atSeconds <= w.toSeconds,
@@ -1033,8 +1041,12 @@ export function computeOwnerPositionEvents(params: {
   // Hypothermia — `lockoutDebuffStopsPress`, [RES]'s reading; codex
   // 85-tk-L3-T440-1 #5: 605 e5844114 r5 1:22, Blessing of Protection, both
   // Blessings and Lay on Hands "available" under one Forbearance)
-  const pressableAt = (cd: IMajorCooldownInfo, atSeconds: number): boolean =>
-    isReadyAt(cd, atSeconds) &&
+  const pressableAt = (
+    cd: IMajorCooldownInfo,
+    atSeconds: number,
+    isSo: (r: Readiness) => boolean = (r) => sayingHeld().ready(r),
+  ): boolean =>
+    isSo(readyReading(cd, atSeconds)) &&
     !lockoutDebuffStopsPress(
       owner,
       cd.spellId,
@@ -1516,10 +1528,20 @@ export function computeOwnerPositionEvents(params: {
         dampeningPct: w.dampeningPct,
         ownerDefensiveAvailable:
           defensiveCDs.length > 0
-            ? defensiveCDs.some((cd) => pressableAt(cd, w.fromSeconds))
+            ? defensiveCDs.some((cd) => pressableAt(cd, w.fromSeconds)) ||
+              // none shown in hand: "none" only where none may have been
+              (defensiveCDs.some((cd) => pressableAt(cd, w.fromSeconds, untold))
+                ? undefined
+                : false)
             : undefined,
         ...(() => {
-          if (defensiveCDs.some((cd) => pressableAt(cd, w.fromSeconds)))
+          if (
+            defensiveCDs.some(
+              (cd) =>
+                pressableAt(cd, w.fromSeconds) ||
+                pressableAt(cd, w.fromSeconds, untold),
+            )
+          )
             return {};
           let back: { spellName: string; atSeconds: number } | undefined;
           // when a lockout debuff on the owner lifts inside the span: its
@@ -1682,7 +1704,7 @@ export function computeOwnerPositionEvents(params: {
     for (let t = 0; t <= sweepEndS; t += 1) {
       const tMs = matchStartMs + t * 1000;
       const inHand = offensiveCDs.map((cd) => availability(cd, t));
-      const allOffensivesReady = inHand.every(STANDING.ready);
+      const allOffensivesReady = inHand.every(sayingHeld().ready);
       const inBurst = burstWindows.some(
         (w) => t >= w.fromSeconds && t <= w.toSeconds,
       );

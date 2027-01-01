@@ -560,7 +560,7 @@ export function Timeline({
             <path
               key={`pe${i}`}
               data-testid="pressure-exposure"
-              className={`rpt-pressure-exposure rpt-pressure-exposure-${e.label.toLowerCase()}${e.afterAnalysedEnd ? " rpt-pressure-outside" : ""}`}
+              className={`rpt-pressure-exposure rpt-pressure-exposure-${(e.label ?? "Pressured").toLowerCase()}${e.afterAnalysedEnd ? " rpt-pressure-outside" : ""}`}
               d={`M ${cx} ${cy - 5} L ${cx + 4} ${cy} L ${cx} ${cy + 5} L ${cx - 4} ${cy} Z`}
             >
               <title>

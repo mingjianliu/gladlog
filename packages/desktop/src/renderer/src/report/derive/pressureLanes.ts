@@ -26,7 +26,9 @@ export interface PressureBand {
 }
 export interface ExposureMark {
   tS: number;
-  label: "Critical" | "Exposed" | "Pressured"; // Safe does not enter the lane
+  /** Safe does not enter the lane; none where the level turns on a trinket
+   * nobody knows the state of */
+  label?: "Critical" | "Exposed" | "Pressured";
   /** Hover text (in the UI language, assembled in derive): threat count /
    *  trinket state / LoS cover distance. */
   title: string;
@@ -75,6 +77,20 @@ function derivePressureLanesUncached(
       .filter((e) => e.exposureLabel !== "Safe")
       .map((e) => {
         const exposed = e.threats.filter((t) => !t.losBlocked).length;
+        const los =
+          e.losBreak && e.losBreak.repositionYards <= 30
+            ? translate(lang, "report.pressure.losCover", {
+                yd: e.losBreak.repositionYards,
+              })
+            : "";
+        if (e.exposureLabel === undefined)
+          return {
+            tS: e.atSeconds,
+            title: translate(lang, "report.pressure.exposureTitleBare", {
+              n: exposed,
+              los,
+            }),
+          };
         const trinket = translate(
           lang,
           e.trinketState === "available"
@@ -83,19 +99,13 @@ function derivePressureLanesUncached(
               ? "report.pressure.trinketPassive"
               : "report.pressure.trinketOnCd",
         );
-        const los =
-          e.losBreak && e.losBreak.repositionYards <= 30
-            ? translate(lang, "report.pressure.losCover", {
-                yd: e.losBreak.repositionYards,
-              })
-            : "";
         return {
           tS: e.atSeconds,
           label: e.exposureLabel as ExposureMark["label"],
           title: translate(lang, "report.pressure.exposureTitle", {
             label: exposureLevelLabel(
               lang,
-              e.exposureLabel as ExposureMark["label"],
+              e.exposureLabel as NonNullable<ExposureMark["label"]>,
             ),
             n: exposed,
             trinket,

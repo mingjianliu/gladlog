@@ -29,12 +29,12 @@ import {
   enemyHealerFactOnlyLocks,
 } from "../analysis/candidates/cooldownTiming";
 import { isHasteScaledCooldown } from "../data/hasteScaledCooldowns";
-import {
-  castSpellName,
+import {   castSpellName,
   cdAvailableAt,
   cdIsProcOnly,
   cdLatestRemainingSeconds,
   cdMaybeAvailableAt,
+cdReadiness,
   extractMajorCooldowns,
   isMeleeSpec,
 } from "./cooldowns";
@@ -45,6 +45,7 @@ import { fmtTime, toRenderSecond } from "./renderGrid";
 import { canReachTargetAt } from "./rootReachability";
 import { isOffensiveCdFor } from "./spellDanger";
 import { RANGE_HITBOX_SLACK_YD, spellRangeForCaster } from "./spellRange";
+import { sayingHeld, untold } from "./stackReadiness";
 import { isDeadAt } from "./unitDeath";
 
 /** The mark a press-only offensive cooldown carries on a kill-window line
@@ -132,6 +133,9 @@ export interface IKillWindowGateFacts {
    * reading the [RES] rows take (`cdAvailableAt`); printed with the ready
    * list, marked `[press-only]`, and never read by `accountable`. */
   readyPressOnlyCds?: string[];
+  /** With the action stack on: one that counts was neither shown in hand nor
+   * shown gone at that second. An empty `readyOffCds` does not say "none". */
+  offUntold?: true;
   /** The rendered second `readyOffCds` was sampled at — `toRenderSecond` of
    * the span start (ruling A46, 2026-09-30: the line prints that floored
    * second, so "ready" is read on it; the GH #31 start instant is unchanged
@@ -279,8 +283,13 @@ export function createKillWindowFactsComputer(
       const living = burstCds.filter(({ holder }) => !isDeadAt(holder, tMs));
       const label = (cd: { spellName: string; responseOnly?: boolean }) =>
         cd.responseOnly ? `${cd.spellName} ${PRESS_ONLY_TAG}` : cd.spellName;
+      const inHandAt = (cd: (typeof living)[number]["cd"], s: number) =>
+        cdReadiness(cd, s, { button: true });
       const certain = living.filter(({ cd }) =>
-        cdAvailableAt(cd, readyAtSecond),
+        sayingHeld().ready(inHandAt(cd, readyAtSecond)),
+      );
+      const offUntold = living.some(({ cd }) =>
+        untold(inHandAt(cd, readyAtSecond)),
       );
       const readyOffCds = certain
         .filter(({ cd }) => !cd.responseOnly)
@@ -292,7 +301,14 @@ export function createKillWindowFactsComputer(
       // F-C8 (GH #106 step 3): "no CD ready" must not state certain
       // unavailability for a cooldown combat shortens.
       const maybeOffCds = notCertain
-        .filter(({ cd }) => cdMaybeAvailableAt(cd, readyAtSecond))
+        // (the stack's "down" leaves no "may")
+        .filter(({ cd }) => {
+          const r = inHandAt(cd, readyAtSecond);
+          return (
+            (r.code === "ledger" || (r.said === "unknown" && !untold(r))) &&
+            cdMaybeAvailableAt(cd, readyAtSecond)
+          );
+        })
         .map(({ cd }) => ({
           name: label(cd),
           withinSeconds: cdLatestRemainingSeconds(cd, readyAtSecond),
@@ -321,11 +337,13 @@ export function createKillWindowFactsComputer(
             : {}),
         };
       };
-      for (const { cd, holder } of notCertain)
+      for (const { cd, holder } of notCertain) {
+        // ("came off cooldown inside": it was on it)
+        if (untold(inHandAt(cd, readyAtSecond))) continue;
         for (let s = readyAtSecond + 1; s <= lastSecond; s++) {
           if (isDeadAt(holder, startMs + s * 1000)) break;
           if (
-            cdAvailableAt(beforePressesOf(cd, s), s) ||
+            sayingHeld().ready(inHandAt(beforePressesOf(cd, s), s)) ||
             cdBackForPressInSecond(cd, s, toSeconds)
           ) {
             backInside.push({
@@ -338,6 +356,7 @@ export function createKillWindowFactsComputer(
             break;
           }
         }
+      }
       // F-KW1 / F-C12: what the team pressed. A press in the start's own
       // rendered second is spent at the sample (A45) and would otherwise be
       // invisible; everything later, up to the span end, is "inside".
@@ -404,6 +423,7 @@ export function createKillWindowFactsComputer(
       return {
         readyOffCds,
         ...(readyPressOnlyCds.length > 0 ? { readyPressOnlyCds } : {}),
+        ...(offUntold && { offUntold: true as const }),
         readyAtSecond,
         maybeOffCds,
         pressedAtStart,
@@ -474,7 +494,9 @@ export function killWindowFactsSuffix(f: IKillWindowGateFacts): string {
       .filter(([, body]) => body !== "")
       .map(([label, body]) => `${label}: ${body}`);
     const ready = [...f.readyOffCds, ...(f.readyPressOnlyCds ?? [])];
-    parts.push(
+    // (which of them was in hand is not known, and "none" would say it is)
+    if (ready.length > 0 || !f.offUntold)
+      parts.push(
       `team offensive CDs ready at ${fmtTime(f.readyAtSecond)}: ${
         ready.length > 0 ? ready.join("、") : "none"
       }${clauses.length > 0 ? ` (${clauses.join("; ")})` : ""}`,
@@ -496,7 +518,7 @@ export function killWindowAcquittal(f: IKillWindowGateFacts): string {
   // fact2 C8: a press-only cooldown ready at the start is printed in the
   // ready list but never makes the span accountable — the reason says so
   const pressOnly = (f.readyPressOnlyCds ?? []).length > 0;
-  if (f.readyOffCds.length === 0) {
+  if (f.readyOffCds.length === 0 && !f.offUntold) {
     // the two qualifications together (codex 20-F16-02 #4: with a press-only
     // one certainly ready, "no offensive CD certainly ready" contradicted the
     // ready list printed beside it)

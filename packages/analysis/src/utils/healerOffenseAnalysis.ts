@@ -23,8 +23,7 @@ import { castBarStartsOf } from "./castBarOutcomes";
 import { isControlCast } from "./castMissRows";
 import { ccReachAt, ccTargetBlockerIntervals } from "./ccTargetState";
 import { hiddenTrinketPressRemainingSeconds } from "./ccTrinketAnalysis";
-import {
-  cdAvailableAt,
+import { cdReadiness,
   chargesAvailableAt,
   cooldownPressViewAt,
   extractMajorCooldowns,
@@ -66,10 +65,7 @@ import {
   PRESS_ONLY_LEGEND,
   teamDamageTotalClause,
 } from "./killWindowFacts";
-import {
-  getHpPercentAtTime,
-  getTrinketStateAtTime,
-} from "./killWindowTargetSelection";
+import { getHpPercentAtTime, trinketReadiness } from "./killWindowTargetSelection";
 import { IOffensiveWindow } from "./offensiveWindows";
 import {
   fmtTime,
@@ -80,6 +76,7 @@ import {
 import { roundEndMs } from "./roundEnd";
 import { type InterruptibleCast, interruptibleCastOf } from "./spellMechanics";
 import { ccThreatReachYards } from "./spellRange";
+import { ledgerSays, type Readiness, sayingHeld, STANDING, untold } from "./stackReadiness";
 import { hasPressablePvpTrinket } from "./trinketType";
 import { firstDeathMs } from "./unitDeath";
 import { roomFor } from "./wholeLists";
@@ -527,7 +524,8 @@ export interface IContestedTradeFact {
   enemyHealerName: string;
   enemyHealerSpec: string;
   /** 'on CD' | 'available' | 'unknown' at segment start */
-  enemyHealerTrinket: string;
+  /** none where nobody knows it */
+  enemyHealerTrinket?: string;
   ownerHealing: number;
   ownerCCCasts: number;
   /** Enemy interrupts usable at segment start (`isInterruptUsable`: off
@@ -572,7 +570,7 @@ export function contestedTradeTail(
 
 /** One `[CONTESTED]` line. */
 export function formatContestedTradeLine(f: IContestedTradeFact): string {
-  return `  [CONTESTED] ${fmtTime(f.fromSeconds)}–${fmtTime(f.toSeconds)} (${f.durationSeconds}s, team min HP ${f.teamMinHpPct}%): ${f.ccSpellName} ready on enemy healer ${f.enemyHealerName} (DR Full, trinket ${f.enemyHealerTrinket}); you healed ${(f.ownerHealing / 1000).toFixed(0)}k, cast ${f.ownerCCCasts} CC${contestedTradeTail(f.ccInterruptible, f.enemyInterruptsReady)}`;
+  return `  [CONTESTED] ${fmtTime(f.fromSeconds)}–${fmtTime(f.toSeconds)} (${f.durationSeconds}s, team min HP ${f.teamMinHpPct}%): ${f.ccSpellName} ready on enemy healer ${f.enemyHealerName} (DR Full${f.enemyHealerTrinket === undefined ? "" : `, trinket ${f.enemyHealerTrinket}`}); you healed ${(f.ownerHealing / 1000).toFixed(0)}k, cast ${f.ownerCCCasts} CC${contestedTradeTail(f.ccInterruptible, f.enemyInterruptsReady)}`;
 }
 
 /** A whole `[CONTESTED]` line, as the gates (`checkContestedCastRisk`,
@@ -580,7 +578,7 @@ export function formatContestedTradeLine(f: IContestedTradeFact): string {
  * seconds, 4 = team min HP, 5 = the control's name, 6 = the enemy healer,
  * 7 = their trinket, 8 = healed (k), 9 = CC casts, 10 = the tail
  * (`contestedTradeTail`; `contestedTailForm` reads it). */
-export const CONTESTED_LINE_RE_SRC = String.raw`^ {2}\[CONTESTED\] (\d+:\d{2})–(\d+:\d{2}) \((\d+)s, team min HP (\d+)%\): (.+?) ready on enemy healer (\S+) \(DR Full, trinket ([\w ]+?)\); you healed (\d+)k, cast (\d+) CC((?:; enemy interrupts ready: \d+)? — .*)$`;
+export const CONTESTED_LINE_RE_SRC = String.raw`^ {2}\[CONTESTED\] (\d+:\d{2})–(\d+:\d{2}) \((\d+)s, team min HP (\d+)%\): (.+?) ready on enemy healer (\S+) \(DR Full(?:, trinket ([\w ]+?))?\); you healed (\d+)k, cast (\d+) CC((?:; enemy interrupts ready: \d+)? — .*)$`;
 
 /** Which `contestedTradeTail` form a rendered tail is — null when it is none
  * of the three to its last character. */
@@ -733,11 +731,10 @@ export function computeContestedTradeFacts(
     );
     if (!readyAtFullDR) continue;
 
-    const trinketAvailable = getTrinketStateAtTime(
+    const trinket = trinketReadiness(
       enemyHealer,
       seg.fromSeconds,
-      matchStartMs,
-      true,
+      combat as AtomicArenaCombat,
     );
     // A resync-only Medallion spend can establish a cooldown even when the
     // kill-tier reader has no cast. Use the shared definite-out bound here.
@@ -750,9 +747,13 @@ export function computeContestedTradeFacts(
       : 0;
     const enemyHealerTrinket = !hasPressablePvpTrinket(enemyHealer, combat)
       ? "none to press"
-      : trinketAvailable && hiddenSpendRemaining === 0
-        ? "available"
-        : "on CD";
+      : hiddenSpendRemaining > 0
+        ? "on CD"
+        : untold(trinket)
+          ? undefined
+          : STANDING.ready(trinket)
+            ? "available"
+            : "on CD";
 
     const interrupts = computeEnemyInterruptAvailability(
       enemies,
@@ -894,6 +895,9 @@ export interface IWindowContribution {
    * came back in its second second) — `ownerCcBackSecond`, the whole second
    * it reads ready from, printed as `(back inside: <Spell> m:ss)` (user
    * rulings R21 + A1). Absent = none came back. */
+  /** whether one of the owner's controls was in hand at the start is not
+   * known: the empty list does not say none was */
+  ownerCcUntold?: true;
   ownerCCBack?: Array<{ spellName: string; atSeconds: number }>;
   /** The health the WINDOW'S TARGET lost to the owner's hits inside the
    * rendered span — the measure of the line's own `team damage … total`
@@ -993,13 +997,23 @@ function collectOwnerCCSpells(
   });
 }
 
-export function isCCReadyAt(spell: IOwnerCCSpell, atSeconds: number): boolean {
+/** Is the control in hand: what a line that names it says. */
+export const isCCReadyAt = (spell: IOwnerCCSpell, atSeconds: number): boolean =>
+  sayingHeld().ready(ccReadinessAt(spell, atSeconds));
+
+/** …with the action stack's answer where the shared model has the button. */
+function ccReadinessAt(spell: IOwnerCCSpell, atSeconds: number): Readiness {
+  return spell.cooldownSeconds > 0 && spell.model
+    ? cdReadiness(
+        cooldownPressViewAt(spell.model, atSeconds, false),
+        atSeconds,
+        { button: true },
+      )
+    : ledgerSays(isCCReadyByCasts(spell, atSeconds));
+}
+
+function isCCReadyByCasts(spell: IOwnerCCSpell, atSeconds: number): boolean {
   if (spell.cooldownSeconds <= 0) return true; // spammable CC (no CD data) is always ready
-  if (spell.model)
-    return cdAvailableAt(
-      cooldownPressViewAt(spell.model, atSeconds, false),
-      atSeconds,
-    );
   if (spell.charges > 1)
     return (
       chargesAvailableAt(
@@ -1360,6 +1374,10 @@ export function computeWindowContributions(
       enemyHealerName: enemyHealer?.name ?? null,
       enemyHealerSpec: enemyHealer ? specToString(enemyHealer.spec) : null,
       ownerCCReady,
+      ...(!ownerDeadAtStart &&
+        ccSpells.some((s) =>
+          untold(ccReadinessAt(s, Math.floor(fromSeconds))),
+        ) && { ownerCcUntold: true as const }),
       ...(ownerCCBack.length > 0 ? { ownerCCBack } : {}),
       ownerCastCCInWindow,
       ...(ownerCcBarsBegun.length > 0 ? { ownerCcBarsBegun } : {}),
@@ -1479,18 +1497,18 @@ export function computeWindowCreationFacts(
       .sort((a, b) => a.at - b.at)[0];
     if (!readyAtFullDR) continue;
 
-    const trinketAvailable = getTrinketStateAtTime(
+    const trinket = trinketReadiness(
       enemyHealer,
       readyAtFullDR.at,
-      matchStartMs,
-      true,
+      combat as AtomicArenaCombat,
     );
     // Trinket available (including never observed being used — it resets at
     // the start of the match, so it counts as ready) → the healer can break
     // the opener; not a clean opportunity. Before the 2026-07-22 decision this
     // also let "unknown" through, and 95.5% of [OPPORTUNITY] lines rested on
     // that — implying opportunities that may not have existed.
-    if (trinketAvailable) continue;
+    // (the line says it is on cooldown: only where that is known)
+    if (!sayingHeld().down(trinket)) continue;
 
     facts.push({
       atSeconds: readyAtFullDR.at,
@@ -1768,7 +1786,10 @@ export function formatHealerOffenseForContext(
           // directly-constructed summaries without the field.
           (summary.ownerCCSpellsObserved?.length ?? ownerCCSpellNames.length) >
             0
-          ? `your CC on cooldown${ownerCcBackClause(w)}`
+          ? // (not where one of them may have been in hand)
+            w.ownerCcUntold
+            ? undefined
+            : `your CC on cooldown${ownerCcBackClause(w)}`
           : "no owner CC observed this match";
     const cast = w.ownerCastCCInWindow
       ? "you cast CC in this window"
@@ -1798,11 +1819,12 @@ export function formatHealerOffenseForContext(
       // with no ready offensive CD or a provably unreachable target renders
       // as an acquitted state, never a reproach (the value-gate smoke showed
       // teams killing WITHOUT ready CDs, so the gate binds only this side).
+      const why = killWindowAcquittal(w.gateFacts);
       const verdict = w.gateFacts.accountable
-        ? "never punished"
-        : `not punished — not accountable (${killWindowAcquittal(w.gateFacts)})`;
+        ? ", never punished"
+        : why && `, not punished — not accountable (${why})`;
       lines.push(
-        `  [VULNERABLE] ${fmtTime(w.fromSeconds)}–${fmtTime(w.toSeconds)} (${renderedWindowSeconds(w.fromSeconds, w.toSeconds)}s) on ${w.targetSpec} (${w.targetName}): no major defensives, ${verdict} (${teamDamageTotalClause(w.teamDamageInVulnSpan, w.teamAbsorbedInVulnSpan)}); ${killWindowFactsSuffix(w.gateFacts)}; ${ready}; ${cast}; ${dmg}; ${free}${teamHp}.`,
+        `  [VULNERABLE] ${fmtTime(w.fromSeconds)}–${fmtTime(w.toSeconds)} (${renderedWindowSeconds(w.fromSeconds, w.toSeconds)}s) on ${w.targetSpec} (${w.targetName}): no major defensives${verdict} (${teamDamageTotalClause(w.teamDamageInVulnSpan, w.teamAbsorbedInVulnSpan)}); ${[killWindowFactsSuffix(w.gateFacts), ready, cast].filter(Boolean).join("; ")}; ${dmg}; ${free}${teamHp}.`,
       );
     } else {
       // Kill windows are team-damage bursts inside the vulnerability span; the
@@ -1813,7 +1835,7 @@ export function formatHealerOffenseForContext(
           ? `; target defenseless ${fmtTime(w.vulnFromSeconds)}–${fmtTime(w.vulnToSeconds)}`
           : "";
       lines.push(
-        `  [KILL WINDOW] ${fmtTime(w.fromSeconds)}–${fmtTime(w.toSeconds)} on ${w.targetSpec} (${w.targetName}): ${killWindowFactsSuffix(w.gateFacts)}; ${ready}; ${cast}; ${dmg}; ${free}${teamHp}${spanNote}.`,
+        `  [KILL WINDOW] ${fmtTime(w.fromSeconds)}–${fmtTime(w.toSeconds)} on ${w.targetSpec} (${w.targetName}): ${[killWindowFactsSuffix(w.gateFacts), ready, cast].filter(Boolean).join("; ")}; ${dmg}; ${free}${teamHp}${spanNote}.`,
       );
     }
   }

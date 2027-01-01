@@ -40,6 +40,9 @@ export interface Reading {
   /** entry and [RES] row of every row printed in full: it says what is there,
    * not what left (`left`) */
   inFull: Set<string>;
+  /** entry, what it is about and the entry a bracket stands behind → what the
+   * brackets behind it say */
+  behind: Map<string, Set<string>>;
 }
 
 const SEP = "\u0001";
@@ -84,6 +87,8 @@ const OF = [
 const ALSO_OF = ["toS", "toSeconds", "windowFromSeconds", "windowToSeconds"];
 const isCard = (o: Obj) => "type" in o && ("facts" in o || "text" in o || "unitNames" in o);
 
+/** Between a bracket and the entry it stands behind. */
+const OF_ENTRY = "\u0002";
 /** What a bracket stands behind: the entry it qualifies, not the line. */
 const ofEntry = (before: string): string =>
   before
@@ -114,10 +119,18 @@ function partsOf(line: string, at = / \| |; | · /): string[] {
     inside.push([p, ofEntry(rest.slice(0, at))]);
     return "";
   });
+  // (a tag at the line's end is of the line, not of its last part)
+  const tags: string[] = [];
+  rest = rest.replace(/ (\[[A-Z][A-Z ]+\])\s*$/, (_, tag: string) => {
+    tags.push(tag);
+    return "";
+  });
   return [
     ...cut(rest, at),
+    ...tags,
     ...inside.flatMap(([p, of]) =>
-      cut(p, /; /).map((x) => (of ? `(${x}) of ${of}` : `(${x})`)),
+      // (a bracket with a list of its own is of the line)
+      cut(p, /; /).map((x) => `(${x})${of && !x.includes(": ") ? OF_ENTRY + of : ""}`),
     ),
   ];
 }
@@ -139,6 +152,7 @@ export function readingOf(
   const whole: Reading["whole"] = new Map();
   const cutFrom: Reading["cutFrom"] = new Map();
   const inFull: Reading["inFull"] = new Set();
+  const behind: Reading["behind"] = new Map();
   const norm = (n: Norm): boolean => {
     if (leaveOn.has(n)) return false;
     used.set(n, (used.get(n) ?? 0) + 1);
@@ -151,7 +165,12 @@ export function readingOf(
     uncut = [entry, about, printed].join(SEP);
     whole.set(uncut, (whole.get(uncut) ?? 0) + 1);
   };
-  const say = (about: string, says: string) => {
+  const say = (about: string, printed: string) => {
+    const [says, entryOf] = printed.split(OF_ENTRY) as [string, string?];
+    if (entryOf !== undefined) {
+      const at = [entry, about, entryOf].join(SEP);
+      behind.set(at, (behind.get(at) ?? new Set()).add(says));
+    }
     const key = [entry, about, says].join(SEP);
     said.set(key, (said.get(key) ?? 0) + 1);
     const of = cutFrom.get(key) ?? new Set();
@@ -372,6 +391,9 @@ export function readingOf(
   const headOf = (o: Obj): string => {
     const card = isCard(o);
     const nested = Object.values(o).find(isObj);
+    // a fact that is one word: without it there is no such row
+    if (o["kind"] === "trinketState")
+      return `kind="trinketState" state=${JSON.stringify(o["state"])}`;
     const keys = ALSO_OF.some((k) => o[k] !== undefined) && norm("row-identity") ? [...OF, ...ALSO_OF] : OF;
     const head = [o, ...(nested ? [nested] : [])]
       .map((x) =>
@@ -444,6 +466,8 @@ export function readingOf(
       // the facts of a pack are those of its items under the item's number
       const packs = (Array.isArray(value) ? value : [value]) as (Obj | null)[];
       for (const p of packs) {
+        // (no pack, nothing said)
+        if (p === null) continue;
         if (!isObj(p)) {
           read("", String(p));
           say("", String(p));
@@ -473,5 +497,5 @@ export function readingOf(
     }
     walk(value, "", "", []);
   }
-  return { said, used, whole, cutFrom, inFull };
+  return { said, used, whole, cutFrom, inFull, behind };
 }

@@ -207,7 +207,7 @@ export function controlDecisions(
     const earliest = windows.find((c) => c.opening.ms >= from);
     if (earliest) {
       const state = pvpTrinketStateAt(summary, (earliest.opening.ms - start) / 1000);
-      if (state) {
+      if (state && !(state.state === "uncertain" && state.untold)) {
         evidence.push({kind: "trinketState", state: state.state, atMs: earliest.opening.ms - start});
         clauses.push(`trinket cooldown at ${time(earliest.opening.ms)}: ${state.state === "ready"
           ? "model ready; use there unverified"

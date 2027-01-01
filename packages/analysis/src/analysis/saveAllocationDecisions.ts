@@ -28,7 +28,7 @@ import {
 import { foldSamePressRows } from "../utils/pressRow";
 import { castFailedInWindow, type RawStreams } from "../utils/rawStreams";
 import { roundEndMs } from "../utils/roundEnd";
-import { STANDING } from "../utils/stackReadiness";
+import { untold, STANDING } from "../utils/stackReadiness";
 import {
   CD_HOARD_RESPONSE_S,
   isSpendableDefensiveCd,
@@ -282,9 +282,10 @@ export function selfSavesAt(
       if (HYPOTHERMIA_GATED_IDS.has(cd.spellId))
         locks.push((hypothermia ??= lockoutAtPress(unit, all, "hypothermia", press, combat.startTime)));
       const exact = cooldownEntryExactAt(cd, atS, { pressesBefore: true });
+      const read = exact && readinessBefore(cd, atS, exact.remainingS <= 0);
+      // (one nobody knows is not read)
       const inHand =
-        exact &&
-        STANDING.ready(readinessBefore(cd, atS, exact.remainingS <= 0));
+        read && !untold(read) ? STANDING.ready(read) : undefined;
       return {
         spell: kitSpellNameOf(cd, unit),
         state: inHand === undefined

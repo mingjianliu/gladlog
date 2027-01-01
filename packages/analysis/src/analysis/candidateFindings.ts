@@ -2200,6 +2200,7 @@ export function kickEatenEvents(
         | "sourceKickAsked"
         | "kicksAsked"
         | "kickerFactsUntold"
+        | "kickerFactsWays"
         | "ownerImmobileBy"
         | "kickImmunityEnded"
         | "ownerImmobileEndedIntoCastS"
@@ -2441,7 +2442,14 @@ export function kickEatenEvents(
             ...(landedYd !== undefined
               ? { kickLandedFromYd: landedYd.toFixed(1) }
               : {}),
-            ...outRangeFact(k, r, landedYd),
+            // (a reason the other kickers give is said where it stands
+            // whether they had their kicks or not)
+            ...(!k.kickerFactsWays ||
+            k.kickerFactsWays
+              .map((w) => outRangeFact({ ...k, ...w }, r, landedYd).outRangeable)
+              .every((why, _, all) => why === all[0])
+              ? outRangeFact(k, r, landedYd)
+              : {}),
           };
         })(),
         ...(k.sourceDistYd != null
@@ -2762,9 +2770,21 @@ function withEnemyHands<C extends CandidateEvent>(
     >
   >,
   r: ReturnType<typeof kickEatenReach> | undefined,
-  card: C,
+  told: C,
 ): C {
-  if (!stackOn()) return card;
+  if (!stackOn()) return told;
+  // (one that is another number with a kick or a control nobody knows of)
+  const card = {
+    ...told,
+    facts: Object.fromEntries(
+      Object.entries(told.facts).filter(
+        ([fact]) =>
+          !k.kickerFactsUntold?.includes(
+            KICKER_FACTS[fact as keyof typeof KICKER_FACTS],
+          ),
+      ),
+    ),
+  };
   const castYd = r?.yourCastRangeYd ?? r?.yourReachYd ?? 0;
   const kicks = k.kicksAsked ?? [];
   const claim = (facts: string[], buttons: AccusedButton[]): HandClaim[] => {

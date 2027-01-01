@@ -125,7 +125,7 @@ import {
 } from "../utils/rosterSide";
 import { SOLO_SHUFFLE_BRACKET } from "../utils/roundEnd";
 import { getSpellSchoolName } from "../utils/spellSchools";
-import { STANDING } from "../utils/stackReadiness";
+import { type Say, sayingHeld, toldOf } from "../utils/stackReadiness";
 import { stealthOpenerAtRemoval } from "../utils/stealthActionEnd";
 import { type SummonKindWord, summonKindWord } from "../utils/summonKind";
 import {
@@ -139,6 +139,7 @@ import {
   deathTeardownWindowsMs,
   removedInDeathTeardown,
 } from "../utils/unitDeath";
+import { roomFor } from "../utils/wholeLists";
 import {
   type IRejectRun,
   reflectReturnOf,
@@ -153,7 +154,6 @@ import {
   ALTER_TIME_RETURN_ID,
 } from "./timelineSections/alterTime";
 import { rosterLabelOfId } from "./unitLabel";
-import { roomFor } from "../utils/wholeLists";
 
 export { isPassiveProcCast, PASSIVE_SPELL_BLOCKLIST };
 
@@ -3498,7 +3498,7 @@ export function buildKillSequenceBlock(params: {
             // candidateFindings' death-unused-defensive / external-unused; we
             // no longer compute readyAt by hand.
             if (
-              !STANDING.ready(
+              !sayingHeld().ready(
                 cdReadinessInTime(cd, deathTime, { target: dyingUnit?.id }),
               )
             )
@@ -3520,6 +3520,7 @@ export function buildKillSequenceBlock(params: {
               onSelf: isDyingPlayer,
               targetId: dyingUnit?.id,
               cd,
+              say: sayingHeld(),
             });
           });
 
@@ -3540,7 +3541,8 @@ export function buildKillSequenceBlock(params: {
               // T32: …and clipped to the spell's return from cooldown — a
               // defensive back inside the free stretch was free to press
               // only from then (`freeToPressMsBefore`, the gate's predicate)
-              const freeMs = freeToPressMsBefore(
+              const freeMsBy = (say: Say) =>
+                freeToPressMsBefore(
                 freeMsBefore(
                   pressBlockedIntervalsForSpells(
                     u.player as ICombatUnit,
@@ -3552,15 +3554,16 @@ export function buildKillSequenceBlock(params: {
                     // life-saving immunity as pressable through the stun
                     // (「快死时交就是保命」). T659 (R218 / R219): any
                     // other hard control is read per spell as well
-                    { lifeSavingCounts: true, hardCcPerSpell: true },
+                    { lifeSavingCounts: true, hardCcPerSpell: true, say },
                   ),
                   matchStartMs + Math.round(deathTime * 1000),
                 ),
                 u.cd,
                 deathTime,
                 { target: dyingUnit.id },
+                say,
               );
-              const freeNote =
+              const freeNoteOf = (freeMs: number | undefined) =>
                 freeMs === undefined
                   ? ""
                   : // "to press it", not bare "free": this is the named
@@ -3570,12 +3573,14 @@ export function buildKillSequenceBlock(params: {
                     // cast — the same words on both read as one number
                     // (review 40-FT-54)
                     ` (free to press it for the last ${(Math.round(freeMs / 100) / 10).toFixed(1)}s before the death)`;
+              const freeNote = toldOf((say) => freeNoteOf(freeMsBy(say))) ?? "";
               // Advice repair 02 (C4): the button was pressed and the
               // ledger reads it available ever since — say which use this is
               const pressedAt = lastPressBehindAvailability(
                 u.cd,
                 deathTime,
                 { target: dyingUnit.id },
+                sayingHeld(),
               );
               const pressedNote =
                 pressedAt === undefined

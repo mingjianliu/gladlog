@@ -113,6 +113,7 @@ export const zhReportDerive = {
   "report.pressure.trinketPassive": "被动饰品",
   "report.pressure.trinketOnCd": "饰品转 CD",
   "report.pressure.losCover": ";LoS 掩体 ~{yd} 码",
+  "report.pressure.exposureTitleBare": "治疗暴露· {n} 威胁在 LoS{los}",
   "report.pressure.exposureTitle":
     "治疗暴露({label})· {n} 威胁在 LoS · {trinket}{los}",
 
