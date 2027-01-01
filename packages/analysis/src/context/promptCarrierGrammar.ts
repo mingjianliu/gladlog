@@ -128,6 +128,7 @@ export const TIMELINE_TAGS: ReadonlySet<string> = new Set([
   "[REJECTED]",
   "[ROSTER]",
   "[ROT PRESSURE]",
+  "[SHIELD ON ENEMY]",
   "[SILENCE]",
   "[STACKED DEFENSIVES]",
   "[STATE]",
