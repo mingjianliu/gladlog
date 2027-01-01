@@ -49,7 +49,7 @@ const KEPT: Record<string, { reads: string; by: string }> = {
   },
   "utils/stackReadiness.ts#roundsOf": {
     reads: "the combat and the evidence",
-    by: "both objects; on a hit the evidence's content (`shapeOf`) and the number of rows are compared. Rows replaced one for one in place are not seen, as by `roundFingerprint`: no reader of the product writes to a round",
+    by: "both objects; on a hit the evidence's content (`shapeOf`) and the number of rows are compared. Rows replaced one for one in place are not seen, as by `roundFingerprint`: a round is not written to once it has entered (held by `desktop/test/roundsFrozen.test.ts`; with GLADLOG_ROUND_FREEZE=1 the three suites had no writer but tests, 2027-01-01)",
   },
   "utils/stackReadiness.ts#heldCopies": {
     reads: "the entry, its unit and combat",

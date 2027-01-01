@@ -22,7 +22,11 @@
  */
 import type { AtomicArenaCombat, ICombatUnit } from "@gladlog/parser-compat";
 
-import { registerBesideInput, registerMemoInput } from "./combatMemo";
+import {
+  asEntered,
+  registerBesideInput,
+  registerMemoInput,
+} from "./combatMemo";
 import type { ControlApplication } from "./controlLifecycle";
 import type { RawStreams } from "./rawStreams";
 
@@ -440,6 +444,8 @@ export function attachStackRound(
   combat: object,
   streams: RawStreams | undefined,
 ): void {
+  asEntered(combat);
+  if (streams) asEntered(streams);
   if (!anySwitch()) return;
   counted(() => {
     const entered = combat as AtomicArenaCombat;

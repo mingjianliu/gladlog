@@ -198,6 +198,32 @@ function deepFreeze(v: unknown, seen = new Set<object>()): void {
   Object.freeze(v);
 }
 
+let freezeRounds =
+  typeof process !== "undefined" && process.env?.GLADLOG_ROUND_FREEZE === "1";
+/** Test seam: freeze every round that enters the analysis from now on. */
+export function setRoundsFrozenForTest(on: boolean): void {
+  freezeRounds = on;
+}
+/**
+ * A round is not written to once it has entered the analysis: every cache
+ * here and the action stack's (`test/keptReadings.test.ts`) hold what they read
+ * of one by the object and the lengths of its lists, and would not see a row
+ * put in another's place. Under the switch the round, its units and all their
+ * rows are frozen where they enter, and a writer throws.
+ */
+export function asEntered<T extends object>(round: T): T {
+  if (freezeRounds) freezeAll(round, new Set());
+  return round;
+}
+function freezeAll(v: unknown, seen: Set<object>): void {
+  if (v === null || typeof v !== "object" || seen.has(v)) return;
+  seen.add(v);
+  // (a typed array has no elements of its own to freeze, and throws)
+  if (ArrayBuffer.isView(v)) return;
+  for (const child of Object.values(v)) freezeAll(child, seen);
+  Object.freeze(v);
+}
+
 /**
  * A whole-round reading that is ONE object (a summary, a timeline, a holder
  * of several readings), computed once per round object and key. Unlike
