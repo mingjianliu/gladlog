@@ -45,7 +45,7 @@ import { fmtTime, toRenderSecond } from "./renderGrid";
 import { canReachTargetAt } from "./rootReachability";
 import { isOffensiveCdFor } from "./spellDanger";
 import { RANGE_HITBOX_SLACK_YD, spellRangeForCaster } from "./spellRange";
-import { sayingHeld, untold } from "./stackReadiness";
+import { dropsUnknown, sayingHeld, untold } from "./stackReadiness";
 import { isDeadAt } from "./unitDeath";
 
 /** The mark a press-only offensive cooldown carries on a kill-window line
@@ -108,6 +108,61 @@ function friendlyReachesAt(
   const strict = reach("unreachable");
   if (strict !== false) return strict;
   return reach("unknown") === null ? "disputed" : false;
+}
+
+/**
+ * Did any friendly reach `target` with damage on some rendered second of the
+ * span? `null`: not known.
+ *
+ * Fail OPEN: reachable stays null until a recorded position pair
+ * actually disproves reach for EVERY sampled friendly.
+ *
+ * position F-K1 (ruling A61 = A, 2026-09-30): over the WHOLE span, one
+ * rendered second at a time — reachable as soon as any living friendly
+ * reaches on any second. The single sample at the span start called
+ * 539fef93's 1:34–1:50 "target unreachable" with the owner 3.0 yd from
+ * the target at 1:37. A friendly dead at a second (`isDeadAt`) is not
+ * sampled there: a corpse keeps its last position.
+ *
+ * `positionsNeeded` (the action stack on, an unknown dropped): a second with
+ * no position of the target shows nobody in reach either; without it such a
+ * second counts as reached.
+ */
+export function spanReach(
+  friends: readonly ICombatUnit[],
+  target: ICombatUnit,
+  fromSecond: number,
+  toSecond: number,
+  startMs: number,
+  zoneId: string | undefined,
+  positionsNeeded: boolean,
+): { reachable: boolean | null; disputed: boolean } {
+  let reachable: boolean | null = null;
+  // a living friendly with no position at a second is unknown there:
+  // "unreachable" needs every one of them read out of reach (codex
+  // 62-POSTHOC-13f #4 — the [ROOT] reach reading, 13g #1)
+  let anyUnknown = false;
+  let anyDisputed = false;
+  for (let s = fromSecond; s <= toSecond; s++) {
+    const sMs = startMs + s * 1000;
+    for (const f of friends) {
+      if (isDeadAt(f, sMs)) continue;
+      const pos = getUnitPositionAtTime(f, sMs, LOS_SWEEP_GAP_MS);
+      if (!pos) {
+        anyUnknown = true;
+        continue;
+      }
+      const r = friendlyReachesAt(f, pos, target, sMs, zoneId);
+      if (r === "disputed") anyDisputed = true;
+      else if (r === null && positionsNeeded) anyUnknown = true;
+      else if (r !== false) return { reachable: true, disputed: false };
+      else reachable = false;
+    }
+  }
+  return {
+    reachable: anyUnknown || anyDisputed ? null : reachable,
+    disputed: anyDisputed,
+  };
 }
 
 /** A cooldown named on a kill-window line with the second it is about. */
@@ -381,45 +436,15 @@ export function createKillWindowFactsComputer(
       const pressedInside = presses.filter(
         (p) => toRenderSecond(p.atSeconds) > readyAtSecond,
       );
-      // Fail OPEN: reachable stays null until a recorded position pair
-      // actually disproves reach for EVERY sampled friendly.
-      //
-      // position F-K1 (ruling A61 = A, 2026-09-30): over the WHOLE span, one
-      // rendered second at a time — reachable as soon as any living friendly
-      // reaches on any second. The single sample at the span start called
-      // 539fef93's 1:34–1:50 "target unreachable" with the owner 3.0 yd from
-      // the target at 1:37. A friendly dead at a second (`isDeadAt`) is not
-      // sampled there: a corpse keeps its last position.
-      let reachable: boolean | null = null;
-      // a living friendly with no position at a second is unknown there:
-      // "unreachable" needs every one of them read out of reach (codex
-      // 62-POSTHOC-13f #4 — the [ROOT] reach reading, 13g #1)
-      let anyUnknown = false;
-      let anyDisputed = false;
-      const zoneId = combat.startInfo?.zoneId;
-      scan: for (let s = readyAtSecond; s <= lastSecond; s++) {
-        const sMs = startMs + s * 1000;
-        for (const f of friends) {
-          if (isDeadAt(f, sMs)) continue;
-          const pos = getUnitPositionAtTime(f, sMs, LOS_SWEEP_GAP_MS);
-          if (!pos) {
-            anyUnknown = true;
-            continue;
-          }
-          const r = friendlyReachesAt(f, pos, target, sMs, zoneId);
-          if (r === "disputed") {
-            anyDisputed = true;
-            continue;
-          }
-          if (r !== false) {
-            reachable = true;
-            break scan;
-          }
-          reachable = false;
-        }
-      }
-      if (reachable === false && (anyUnknown || anyDisputed)) reachable = null;
-      const reachDisputed = reachable !== true && anyDisputed;
+      const { reachable, disputed: reachDisputed } = spanReach(
+        friends,
+        target,
+        readyAtSecond,
+        lastSecond,
+        startMs,
+        combat.startInfo?.zoneId,
+        dropsUnknown(),
+      );
       return {
         readyOffCds,
         ...(readyPressOnlyCds.length > 0 ? { readyPressOnlyCds } : {}),
@@ -435,7 +460,9 @@ export function createKillWindowFactsComputer(
           (h) => h.fromSeconds <= toSeconds && h.toSeconds >= fromSeconds,
         ),
         accountable:
-          readyOffCds.length > 0 && reachable !== false && !reachDisputed,
+          readyOffCds.length > 0 &&
+          (reachable === true ||
+            (reachable === null && !reachDisputed && !dropsUnknown())),
       };
     },
   };
@@ -603,11 +630,13 @@ export function buildDpsKillWindowLines(
       }
     } else {
       const f = computer.facts(target, w.fromSeconds, w.toSeconds);
+      const why = killWindowAcquittal(f);
+      // (neither is said where what it turns on is not known)
       const verdict = f.accountable
-        ? "never punished"
-        : `not punished — not accountable (${killWindowAcquittal(f)})`;
+        ? ", never punished"
+        : why && `, not punished — not accountable (${why})`;
       lines.push(
-        `  [VULNERABLE] ${fmtTime(w.fromSeconds)}–${fmtTime(w.toSeconds)} on ${w.targetSpec} (${w.targetName}): no major defensives, ${verdict} (${teamDamageTotalClause(w.friendlyDamageInWindow, w.friendlyAbsorbedInWindow)}); ${killWindowFactsSuffix(f)}.`,
+        `  [VULNERABLE] ${fmtTime(w.fromSeconds)}–${fmtTime(w.toSeconds)} on ${w.targetSpec} (${w.targetName}): no major defensives${verdict} (${teamDamageTotalClause(w.friendlyDamageInWindow, w.friendlyAbsorbedInWindow)}); ${killWindowFactsSuffix(f)}.`,
       );
     }
   }
