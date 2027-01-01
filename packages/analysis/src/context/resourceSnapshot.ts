@@ -1573,7 +1573,7 @@ function buildResourceSnapshotOnce({
       if (a && !a.affordable)
         noManaTag.set(
           kitSpellNameOf(cd, ownerUnit),
-          `(no mana ${k(a.mana)}/${k(a.cost)})`,
+          a.mana === null ? "(no mana)" : `(no mana ${k(a.mana)}/${k(a.cost)})`,
         );
     }
   }

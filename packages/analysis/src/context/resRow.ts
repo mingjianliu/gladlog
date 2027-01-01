@@ -73,7 +73,7 @@ export function splitResList(s: string): string[] {
 }
 
 /** A ledger entry's name without its display suffixes (`[1/2]`, `[1–2/2]`,
- * `(no mana 6.1k/11.5k)`). */
+ * `(no mana 6.1k/11.5k)` or `(no mana)` when only the shortfall is known). */
 export function resLedgerName(n: string): string {
-  return n.trim().replace(/(\[[\d–-]+\/\d+\]|\(no mana [^)]*\))+$/, "");
+  return n.trim().replace(/(\[[\d–-]+\/\d+\]|\(no mana(?: [^)]*)?\))+$/, "");
 }

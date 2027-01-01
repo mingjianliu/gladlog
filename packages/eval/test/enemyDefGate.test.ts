@@ -1358,6 +1358,15 @@ describe("checkResReturnAnnounced (the [RES] delta chain, b19)", () => {
     ...rows,
   ];
 
+  it("counts a return tagged with a proven shortfall but no balance", () => {
+    expect(checkResReturnAnnounced([
+      "0:10  [YOU] [CD]   Barkskin",
+      "      [RES] rdy:Barkskin  cd:Tranquility(20s)",
+      "0:35  [YOU] [CD]   Ironbark",
+      "      [RES] rdy:Δ +Tranquility(no mana)  cd:Ironbark(60s)",
+    ])).toEqual([]);
+  });
+
   it("a cooldown back at 0:13 that the next row (0:20) does not hold as ready is a failure", () => {
     const f = checkResReturnAnnounced(
       chain(

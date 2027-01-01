@@ -10,6 +10,7 @@ export {
   decodeArenaStart,
   decodeAura,
   decodeBaseUnits,
+  decodeCastCosts,
   decodeDamage,
   decodeExtraSpell,
   decodeHeal,

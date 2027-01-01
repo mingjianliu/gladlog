@@ -314,9 +314,8 @@ export function deathRecapsOfLegacy(
     const hostilePlayers = players.filter(
       (p) => p.reaction === CombatUnitReaction.Hostile,
     );
-    // the round's end too: the death window's freedom reads the free-cast
-    // auras over the round (codex 60-POSTHOC-09e #2: without it the card
-    // said 被控 where the prompt said 5 s free)
+    // Bound the stated prices to this round. Shuffle units may also
+    // contain casts from subsequent rounds with different loadouts.
     const outcomeCombat = {
       startTime: legacy.startTime,
       endTime: legacy.endTime,

@@ -4121,6 +4121,24 @@ export function natureSwiftnessSpentOnCyclone(
   return !end.takenBy && !end.takeUnclear && !end.holderDied;
 }
 
+/** Payment callback passed to cdHoardedEvents. Inputs are seconds into the round. */
+export function hoardedManaGate(
+  owner: ICombatUnit,
+  combat: { startTime: number; endTime: number },
+  rawStreams: RawStreams | undefined,
+) {
+  return (spellId: string, fromS: number, toS: number) =>
+    affordableWithin(
+      owner,
+      spellId,
+      combat.startTime + fromS * 1000,
+      combat.startTime + toS * 1000,
+      { rawStreams, matchStartMs: combat.startTime },
+      combat,
+      "accusation",
+    );
+}
+
 /** Team-play event integration: missed cleanse / missed purge (whole-team
  * scope) plus the owner being CC'd / interrupted. */
 function teamPlayEvents(
@@ -4698,15 +4716,7 @@ function teamPlayEvents(
           }),
           // F-H6: the shared affordability predicate, with the timeline's
           // raw mana fallback
-          (spellId: string, fromS: number, toS: number) =>
-            affordableWithin(
-              owner,
-              spellId,
-              combat.startTime + fromS * 1000,
-              combat.startTime + toS * 1000,
-              { rawStreams, matchStartMs: combat.startTime },
-              combat,
-            ),
+          hoardedManaGate(owner, combat, rawStreams),
           // F-MC1: owner ↔ crisis unit within the positional wall's reach at
           // the crisis second; a missing sample is "no" (fails closed)
           (spellId: string, crisisUnitId: string, tSec: number) => {
@@ -5384,6 +5394,7 @@ export function externalUnusedInputOf(p: {
         start + deathT * 1000,
         rawStreams?.available ? { rawStreams, matchStartMs: start } : undefined,
         combat,
+        "accusation",
       ).map((iv) => ({
         atSeconds: (iv.from - start) / 1000,
         durationSeconds: (iv.to - iv.from) / 1000,

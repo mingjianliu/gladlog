@@ -12,7 +12,7 @@ beforeAll(async () => {
   await ensureAnalysisData();
 });
 
-describe("codex 21-R12-a #2: the death window's affordability reads the round's free-cast auras", () => {
+describe("codex 21-R12-a #2: the death window prices Innervate from observed mana", () => {
   const sample = (t: number, mana: number) => ({
     advancedActorId: "Player-1234",
     logLine: { timestamp: t },
@@ -39,7 +39,7 @@ describe("codex 21-R12-a #2: the death window's affordability reads the round's 
       innervate("SPELL_AURA_REMOVED", 12_500),
     ],
   } as never;
-  it("a healer at 1.4k mana under Innervate could press Restoral through the window", () => {
+  it("a healer at 1.4k mana under Innervate cannot pay for Restoral", () => {
     const withBounds = deathWindowFreedom(
       u,
       new Set(),
@@ -50,10 +50,10 @@ describe("codex 21-R12-a #2: the death window's affordability reads the round's 
       undefined,
       { startTime: 0, endTime: 60_000 },
     )!;
-    expect(withBounds.longestFreeS).toBeGreaterThanOrEqual(5.9);
-    // without the round's bounds the free-cast aura is not read (the bug)
-    const without = deathWindowFreedom(u, new Set(), 0, 12, 6, "388615")!;
-    expect(without.longestFreeS).toBeLessThan(1);
+    expect(withBounds.longestFreeS).toBe(0);
+    const funded = { ...(u as object), advancedActions: [sample(5_000, 10_935)] } as never;
+    expect(deathWindowFreedom(funded, new Set(), 0, 12, 6, "388615",
+      undefined, { startTime: 0, endTime: 60_000 })!.longestFreeS).toBe(6);
   });
 });
 

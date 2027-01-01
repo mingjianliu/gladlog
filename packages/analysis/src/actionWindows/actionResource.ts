@@ -4,6 +4,7 @@ import { type AtomicArenaCombat, CombatUnitPowerType, type ICombatUnit, LogEvent
 import { reviewedBuild } from "../data/mechanismBuilds";
 import inventory from "../data/talentEffectInventoryGenerated.json";
 import { buffFullDurationForCaster } from "../utils/buffDuration";
+import { manaPrice } from "../utils/resourceAt";
 import { isResyncBatchAt, RESYNC_BATCH_SPAN_MS } from "../utils/resyncBatch";
 import { uniqueOpeningRoster } from "./actionOpening";
 import { SURGE_OF_LIGHT as surge, surgeLayers } from "./actionSurge";
@@ -11,10 +12,6 @@ import { prefixUnit } from "./actionUnitPrefix";
 
 export const consumers = new Set([2061, 1262763, 596, 186263]);
 const mana = CombatUnitPowerType.Mana;
-// 71319 SpellPower 10191. Success rows retain the nominal cost even
-// when Surge (114255, effects 2–4) halves the actual mana debit.
-const nominal = 10000;
-const discounted = 5000;
 type Sample = { sampleMs: number | null; sampleLine: number | null };
 
 export function buildActionResource(
@@ -55,12 +52,19 @@ export function buildActionResource(
   }
   return (id: string, ms: number, sample: Sample, price: number, current: number) => {
     const { sampleMs, sampleLine } = sample;
-    if (!reviewedBuild("surgeMana", inventory._meta.build) || id !== "186263" || String(unit.spec) !== "256" || price !== nominal ||
-        current < discounted || current >= nominal || sampleMs == null || sampleLine == null ||
+    if (inventory._meta.build !== "12.1.7.71319" || id !== "186263" || String(unit.spec) !== "256" ||
+        sampleMs == null || sampleLine == null ||
         !Number.isFinite(current) || ms > sampleMs + 300 ||
         ms <= sampleMs + RESYNC_BATCH_SPAN_MS ||
         isResyncBatchAt(unit, sampleMs))
       return;
+    // P10191 remains nominal on success rows. E156626 halves its debit.
+    // This is a conditional quote. Return it only after proving the
+    // matching charge, continuity and uncontested sample below.
+    const quote = manaPrice(unit, id, undefined, "fact", { provenAura: surge });
+    if (!quote || price !== quote.nominal) return;
+    const discounted = quote.at(ms);
+    if (current < discounted || current >= quote.nominal) return;
     const since = clock(ms);
     if (since == null || sampleMs < since) return;
 

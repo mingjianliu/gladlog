@@ -317,7 +317,6 @@ import {
 } from "../utils/pvpTrinketUses";
 import { pyrocosmRecharge } from "../utils/pyrocosmRecharge";
 import { REPLAY_CHARGE_SPACING, REPLAY_EVIDENCE_PRESS_IDS } from "../utils/replayCooldown";
-import { FREE_CAST_AURA_IDS } from "../utils/resourceAt";
 import { sentinelIds, sentinelRecovery } from "../utils/sentinelRecharge";
 import { OFFENSIVE_CD_DEAD_IDS,
   OFFENSIVE_CD_SPELL_IDS,
@@ -410,6 +409,7 @@ import {
   KICKED_HEAL_OVERRIDE_IDS,
   KICKED_OTHER_OVERRIDE_IDS,
 } from "./kickedSpellCategories";
+import { MANA_COST_SOURCES, UNEXPLAINED_MANA_DEBITS } from "./manaCostSources";
 import { MITIGATION_OVERRIDES, NO_MITIGATION_IDS } from "./mitigationData";
 import { MITIGATION_VERDICTS } from "./mitigationVerdicts";
 import { NO_COOLDOWN_ROW_BUTTON_IDS } from "./noCooldownRowButtons";
@@ -1294,9 +1294,6 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   t("CD_ROLE_TAGS", "utils/cooldowns.ts", "cast", () => keys(CD_ROLE_TAGS)),
   t("TEAM_HEAL_CD_IDS", "utils/cooldowns.ts", "cast", () =>
     set(TEAM_HEAL_CD_IDS),
-  ),
-  t("FREE_CAST_AURA_IDS", "utils/resourceAt.ts", "aura", () =>
-    set(FREE_CAST_AURA_IDS),
   ),
   t("AURA_ACTIVATION_PROVES_BUTTON_IDS", "data/auraActivation.ts", "cast", () =>
     set(AURA_ACTIVATION_PROVES_BUTTON_IDS),
@@ -2262,6 +2259,8 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   ),
   // Talent impact audit (2026-09-26): scripted cooldown effects — the talents
   // (vouched by COMBATANT_INFO) and the spells they act on (vouched by casts).
+  t("UNEXPLAINED_MANA_DEBITS", "data/manaCostSources.ts", "cast", () => [...UNEXPLAINED_MANA_DEBITS]),
+  t("MANA_COST_SOURCES", "data/manaCostSources.ts", "mixed", () => Object.keys(MANA_COST_SOURCES)),
   t("FREE_RECAST_WINDOWS", "data/talentScriptedCooldowns.ts", "mixed", () => [
     ...Object.keys(FREE_RECAST_WINDOWS),
     ...Object.values(FREE_RECAST_WINDOWS).map((w) => w.spellId),

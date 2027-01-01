@@ -196,6 +196,7 @@ function blocksOn(ctx: IRoundCtx, unit: any, spellId: string): ISpan[] {
     ctx.end,
     undefined,
     { startTime: ctx.start, endTime: ctx.end },
+    "accusation",
   ))
     out.push({ ...u, spellId: "mana" });
   return out;

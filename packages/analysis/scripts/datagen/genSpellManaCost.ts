@@ -61,7 +61,11 @@
 import { CombatUnitSpec } from "@gladlog/parser-compat";
 import fs from "fs-extra";
 
+import { MANA_COST_SOURCES } from "../../src/data/manaCostSources";
+import { PVP_TALENT_POOL_GENERATED } from "../../src/data/pvpTalentPoolGenerated";
+import talentIdMap from "../../src/data/talentIdMap.json";
 import { writeArtifact } from "./lib/emit";
+import { buildTalentInventory } from "./lib/talentInventory";
 import {
   assertColumns,
   assertMinRows,
@@ -73,6 +77,8 @@ import {
 export interface ISpellManaCostRaw {
   /** % of the caster's base max mana per cast (SpellPower.PowerCostPct). */
   pct?: number;
+  /** SpellPower.OrderIndex. Omitted for the first resource. */
+  slot?: number;
   /** Flat absolute mana cost (SpellPower.ManaCost) — mutually exclusive with
    * `pct` in every row observed so far; present only when `pct` is absent. */
   flat?: number;
@@ -137,6 +143,7 @@ function costEntry(row: Record<string, string>): ISpellManaCostRaw {
   const pct = Number(row.PowerCostPct);
   const flat = Number(row.ManaCost);
   const entry: ISpellManaCostRaw = {};
+  if (Number(row.OrderIndex) > 0) entry.slot = Number(row.OrderIndex);
   if (Number.isFinite(pct) && pct > 0) entry.pct = pct;
   if (Number.isFinite(flat) && flat > 0) entry.flat = flat;
   return entry;
@@ -223,7 +230,14 @@ export async function main(): Promise<void> {
   assertMinRows(parsed.rows, 1000, "SpellPower");
   assertColumns(
     parsed.header,
-    ["SpellID", "PowerType", "PowerCostPct", "ManaCost", "RequiredAuraSpellID"],
+    [
+      "SpellID",
+      "PowerType",
+      "PowerCostPct",
+      "ManaCost",
+      "OrderIndex",
+      "RequiredAuraSpellID",
+    ],
     "SpellPower",
   );
   const { table, skippedAuras } = transformSpellManaCostRows(
@@ -237,12 +251,70 @@ export async function main(): Promise<void> {
         ` did not resolve to a known spec — every row gated behind it was skipped`,
     );
   }
+  // Compile the same family-mask / label joins as talentEffectInventory.
+  // Visible replacements (e.g. 443454) need their own source family even
+  // when only their parent is a node. Keep non-priced targets too: they
+  // can consume a one-cast aura before the queried spell.
+  const rows = async (name: string) =>
+    parseCsv(await fetchTable(name, build, cacheDir)).rows;
+  const sources = new Map(
+    Object.entries(MANA_COST_SOURCES).map(([id, rule]) => [id, rule.specs]),
+  );
+  const inventory = buildTalentInventory({
+    talentTrees: talentIdMap as never,
+    pvpPool: PVP_TALENT_POOL_GENERATED,
+    specSpells: sources,
+    spellEffectRows: (await rows("SpellEffect")).filter((r) =>
+      sources.has(r.SpellID!),
+    ),
+    spellClassOptionsRows: await rows("SpellClassOptions"),
+    spellLabelRows: await rows("SpellLabel"),
+    spellCategoriesRows: [],
+  });
+  const modifiers = inventory.rows.flatMap((row) => {
+    const slot = [14, 34, 39].indexOf(row.misc0);
+    const school = row.aura === 72;
+    if (
+      row.effect !== 6 ||
+      (!school && (slot < 0 || ![108, 218].includes(row.aura)))
+    )
+      return [];
+    const targets = row.targets
+      .filter((t) => t.via === (row.aura === 218 ? "label" : "mask"))
+      .map((t) => t.spellId);
+    return [
+      {
+        source: row.spellId,
+        effect: row.rowId,
+        pct: row.basePoints * row.pvpMultiplier,
+        school: school ? row.misc0 : 0,
+        slot,
+        targets,
+      },
+    ];
+  });
+  // Increases (including 1271077) are reported by auditManaSources.
+  // Never silently introduce or discard one on a curated source.
+  for (const m of modifiers) {
+    if (m.pct >= 0) throw new Error("Review non-discount SpellEffect " + m.effect);
+  }
+  for (const id of sources.keys()) {
+    if (
+      !modifiers.some(
+        (m) => m.source === id && m.pct < 0 && (m.school || m.targets.length),
+      )
+    )
+      throw new Error("No mana modifier found for " + id);
+  }
   const outPath = new URL(
     "../../src/data/spellManaCostGenerated.json",
     import.meta.url,
   ).pathname;
   // small table; pretty-printing keeps the diff human-reviewable
-  writeArtifact(outPath, `${JSON.stringify({ entries: table }, null, 2)}\n`);
+  writeArtifact(
+    outPath,
+    `${JSON.stringify({ entries: table, modifiers }, null, 2)}\n`,
+  );
   console.log(
     `spellManaCostGenerated.json: ${Object.keys(table).length} spells,` +
       ` ${skippedAuras.length} distinct unmapped auras (build ${build})`,

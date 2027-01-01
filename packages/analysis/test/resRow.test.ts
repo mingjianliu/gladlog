@@ -60,6 +60,12 @@ describe("splitResList / resLedgerName", () => {
       splitResList("Invoke Chi-Ji, the Red Crane(12s),2:Ice Block(3s)"),
     ).toEqual(["Invoke Chi-Ji, the Red Crane(12s)", "2:Ice Block(3s)"]);
   });
+  it("recognizes a definite shortfall with an unknown exact balance", () => {
+    expect(resLedgerName("Tranquility(no mana)")).toBe("Tranquility");
+    expect(resLedgerName("Rebirth(no mana)[1/2]")).toBe("Rebirth");
+    expect(resLedgerName("Rebirth(no management)")).toBe("Rebirth(no management)");
+  });
+
   it("drops the charge and mana suffixes", () => {
     expect(resLedgerName(" Vanish[1/2]")).toBe("Vanish");
     expect(resLedgerName("Divine Steed[1–2/2]")).toBe("Divine Steed");

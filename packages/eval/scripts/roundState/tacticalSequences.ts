@@ -140,6 +140,10 @@ export function sequenceCards(i: TimingInput, cards: Cards) {
           ...(c.step.payment ? { budgetAtSnapshot: {
             buttonId: c.step.payment.buttonId, basis: c.step.payment.basis,
             nominalMana: c.step.payment.nominalMana, manaComponentOnly: c.step.payment.balance,
+            ...(c.step.payment.adjustedMana !== undefined && !waiver && {
+              adjustedMana: c.step.payment.adjustedMana,
+              adjustedBalance: c.step.payment.adjustedBalance,
+            }),
             ...(waiver && {
               followUpManaWaiver: {
                 ...("talent" in waiver ? { talent: waiver.talent } : { aura: waiver.aura }),

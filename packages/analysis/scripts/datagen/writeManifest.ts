@@ -453,6 +453,10 @@ export async function main(): Promise<void> {
           confused: count("confused"),
         };
       })(),
+      "uncertainManaDebitsGenerated.json": {
+        entries: readJson("uncertainManaDebitsGenerated.json").length,
+        bytes: statSync(dataDir + "uncertainManaDebitsGenerated.json").size,
+      },
       // BACKLOG #26 Task 4 (raw-streams plan): per-spell mana cost table
       // (genSpellManaCost.ts), scoped to observedSpellIdsGenerated's
       // mana-type (PowerType=0) spells. Entries with spec-conditional rows

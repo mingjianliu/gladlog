@@ -21,10 +21,13 @@
 import {
   type AtomicArenaCombat,
   decodeAdvanced,
+  decodeCastCosts,
   logLineInstantMs,
   parseTimestamp,
   splitLine,
 } from "@gladlog/parser-compat";
+
+import { statedManaDebit } from "../actionWindows/paymentReadings";
 
 /** raw.txt 一行 → `{ datePart, eventName, params }`,不是日志行返回 `null`。
  * 就是 parser 的 `splitLine`(同一引用),名字保留给既有消费者。 */
@@ -100,6 +103,9 @@ export interface ManaSample {
   unitGuid: string;
   mana: number;
   manaMax: number;
+  /** Nominal debit on this same payer row. The marker stays pre-debit. */
+  manaDebit?: number;
+  manaSpellId?: string;
 }
 
 export interface CastFailedEvent {
@@ -136,6 +142,9 @@ interface AbsManaSample {
   unitGuid: string;
   mana: number;
   manaMax: number;
+  /** Nominal debit on this same payer row. The marker stays pre-debit. */
+  manaDebit?: number;
+  manaSpellId?: string;
 }
 interface AbsCastFailedEvent {
   rawLineNumber: number;
@@ -209,8 +218,11 @@ function parseLineInto(
   if (actorGuid === undefined || !GUID_PREFIX_RE.test(actorGuid)) return;
   const mana = extractManaFromAdvanced(params, CAST_SUCCESS_ADVANCED_AT);
   if (!mana) return;
+  const debit = statedManaDebit(eventName, params[0], actorGuid,
+    decodeCastCosts(params, CAST_SUCCESS_ADVANCED_AT)?.find(c => c.powerType === 0)?.cost);
   manaSamples.push({
     absMs,
+    ...(debit ? { manaDebit: debit, manaSpellId: params[8] } : {}),
     unitGuid: actorGuid,
     mana: mana.mana,
     manaMax: mana.manaMax,
@@ -332,6 +344,7 @@ export function rawStreamsForRound(
       unitGuid: m.unitGuid,
       mana: m.mana,
       manaMax: m.manaMax,
+      ...(m.manaDebit ? { manaDebit: m.manaDebit, manaSpellId: m.manaSpellId } : {}),
     });
   }
   const castFailed: CastFailedEvent[] = [];

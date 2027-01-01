@@ -355,6 +355,9 @@ export function formatTimeline(
   const noManaRendered = entries.some((e) =>
     e.lines.some((l) => typeof l === "string" && l.includes("(no mana ")),
   );
+  const shortfallOnly = entries.some((e) =>
+    e.lines.some((l) => typeof l === "string" && l.includes("(no mana)")),
+  );
   const RES_FORBEARANCE_RE = new RegExp(RES_FORBEARANCE_RE_SRC);
   const resCcRoundEndRendered = entries.some((e) =>
     e.lines.some(
@@ -945,9 +948,10 @@ function timelineLegendLines(
     "  [RES] rdy: = abilities READY then. `rdy:Δ` = unchanged since the previous [RES], but for its tokens (`~X[k/N]` = X is still ready, now k of N charges);",
     // res-readiness F-C3 (ruling res R2 = A): off cooldown, but not payable —
     // legended only when a row carries the tag (the F-C16 convention)
-    ...(noManaRendered
+    ...(noManaRendered || shortfallOnly
       ? [
-          "    `X(no mana a/b)` = X is off cooldown but your mana (a) was below its cost (b) at that second — not pressable as it stood.",
+          ...(noManaRendered ? ["    `X(no mana a/b)` = X is off cooldown but your mana (a) was below its cost (b) at that second — not pressable as it stood."] : []),
+          ...(shortfallOnly ? ["    `X(no mana)` = X is off cooldown. Even the highest possible mana balance was below its cost. The exact balance is unknown."] : []),
           "    The tag is printed where X is listed: a full `rdy:` row or the `Δ` row where X came back. A later `Δ` row that",
           "    does not list X says nothing about its mana.",
         ]

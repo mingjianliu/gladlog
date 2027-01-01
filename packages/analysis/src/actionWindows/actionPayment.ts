@@ -1,17 +1,17 @@
 import { parseLine } from "@gladlog/parser";
 import { type AtomicArenaCombat, type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 
-import { reviewedBuild } from "../data/mechanismBuilds";
-import { manaCostForCast } from "../data/spellManaCost";
+import { manaCostRowFor } from "../data/spellManaCost";
 import inventory from "../data/talentEffectInventoryGenerated.json";
 import { COMPANION_CAST_ROWS } from "../utils/castPress";
 import { ESSENCE_BURST_AURA_IDS } from "../utils/combatStates";
-import { FREE_CAST_AURA_IDS } from "../utils/resourceAt";
+import { manaPrice } from "../utils/resourceAt";
 import { isResyncBatchAt, RESYNC_BATCH_SPAN_MS } from "../utils/resyncBatch";
-import { uniqueOpeningRoster } from "./actionOpening";
+import { uniqueOpeningRoster, verifiedOpeningTalents } from "./actionOpening";
 import shapes from "./actionPower.json";
 import type { RescueStep } from "./actionSequence";
-import { observationMs, paymentBarrier, type Pool, singleInteriorStart, validPool } from "./paymentReadings";
+import { prefixUnit } from "./actionUnitPrefix";
+import { manaAfterPayment, observationMs, paymentBarrier, type Pool, singleInteriorStart, statedManaDebit, validPool } from "./paymentReadings";
 import { channelCost, indexPower, type ManaWaiver, regrowthManaWaiver, stepCost, type TokenBudget, tokenBudget } from "./stepPower";
 
 const manaOnly = new Set(shapes.manaOnly);
@@ -40,16 +40,20 @@ export type StepPayment = {
   powerRows?: number[];
   channel?: NonNullable<ReturnType<typeof channelCost>> & { firstBalance?: StepPayment["balance"] };
   nominalMana?: number;
+  /** Follow-up only, before separate raw waiver proofs. The original
+   * budget veto remains in balance until a coaching ruling. */
+  adjustedMana?: number;
+  adjustedBalance?: StepPayment["balance"];
   breakMana?: number | null;
   zeroStarts?: { id: string; line: number }[];
   sample?: { ageMs: number; line: number; mana: number };
   balance?: "covered" | "short" | "thin-margin" | "stale" | "intervening" | "missing";
   manaWaiver?: ManaWaiver | OpeningManaWaiver;
-  grant?: { auraId: string; line: number; ageMs: number; scope: "mana" | "essence" };
+  grant?: { auraId: string; line: number; ageMs: number; scope: "essence" };
 };
 
 function noBaseDebit(id: string, spec: string) {
-  return zeroObserved.has(id) && !paired.has(id) && manaCostForCast(id, spec) == null;
+  return zeroObserved.has(id) && !paired.has(id) && manaCostRowFor(id, spec) == null;
 }
 
 // A success row can contain the pre-debit balance. Include intervening
@@ -68,7 +72,13 @@ function index(combat: AtomicArenaCombat) {
     };
     const a = r.advanced;
     const pools = a?.powers.filter(p => p.powerType === 0);
-    if (a && pools?.length) add(a.actorGuid, pools, false);
+    if (a && pools?.length) {
+      const debit = statedManaDebit(r.eventName, r.params[0], a.actorGuid,
+        r.castCosts?.find(c => c.powerType === 0)?.cost);
+      add(a.actorGuid, debit ? pools.map(p => ({
+        ...p, current: manaAfterPayment(p.current, debit),
+      })) : pools, false);
+    }
     const barrier = paymentBarrier(r);
     indexPower(powers, r, line, barrier);
     if (barrier) add(barrier, [], true,
@@ -111,24 +121,23 @@ export function readBudget(rows: Reading[], since: number, ms: number, price: nu
 // A grant is separate evidence. In particular an Essence Burst charge
 // does not establish that all components of a composite cost are free.
 function grant(u: ICombatUnit, button: string, since: number, ms: number): StepPayment["grant"] {
-  const echo = button === "364343" && String(u.spec) === "1468";
+  if (button !== "364343" || String(u.spec) !== "1468") return;
   const changes = u.auraEvents.filter(r => r.destUnitId === u.id && r.timestamp >= since && r.timestamp <= ms &&
-    (FREE_CAST_AURA_IDS.has(r.spellId ?? "") || (echo && r.spellId === "369299" && ESSENCE_BURST_AURA_IDS.has(r.spellId))));
+    r.spellId === "369299" && ESSENCE_BURST_AURA_IDS.has(r.spellId));
   const r = changes.at(-1);
   if (!r?.spellId || !r.srcUnitId || r.auraType !== "BUFF" || r.logLine.lineIndex == null ||
       r.timestamp !== r.logLine.timestamp || ms <= r.timestamp + RESYNC_BATCH_SPAN_MS ||
       isResyncBatchAt(u, r.timestamp)) return;
-  const mana = FREE_CAST_AURA_IDS.has(r.spellId);
   const ageMs = ms - r.timestamp;
-  if (ageMs >= (mana ? 8000 : 15000)) return;
+  if (ageMs >= 15000) return;
   const event = r.logLine.event;
   const prior = changes.at(-2);
   if (event !== LogEvent.SPELL_AURA_APPLIED &&
-      !(event === LogEvent.SPELL_AURA_REFRESH && !mana && prior?.spellId === r.spellId &&
+      !(event === LogEvent.SPELL_AURA_REFRESH && prior?.spellId === r.spellId &&
         prior.srcUnitId === u.id && prior.timestamp === r.timestamp && prior.amount === 1 &&
         prior.logLine.event === LogEvent.SPELL_AURA_REMOVED_DOSE)) return;
-  if (!mana && r.srcUnitId !== u.id) return;
-  return { auraId: r.spellId, line: r.logLine.lineIndex, ageMs, scope: mana ? "mana" : "essence" };
+  if (r.srcUnitId !== u.id) return;
+  return { auraId: r.spellId, line: r.logLine.lineIndex, ageMs, scope: "essence" };
 }
 
 export function buildStepPayment(combat: AtomicArenaCombat, clock: (ms: number) => number | null) {
@@ -142,12 +151,23 @@ export function buildStepPayment(combat: AtomicArenaCombat, clock: (ms: number) 
     const roster = uniqueOpeningRoster(combat, u, ms);
     if (since != null && roster && String(roster.info.specId) === String(u.spec)) {
       const spec = String(u.spec);
+      // Reconstruct only evidence available at the decision. Never use
+      // later casts to price this prefix or an unmatched talent purchase.
+      const payer = prefixUnit(u, ms);
+      if (payer.info) payer.info = {
+        ...payer.info,
+        talents: verifiedOpeningTalents(combat, u, ms) ? payer.info.talents : [],
+        pvpTalents: roster.info.pvpTalents.map(String),
+      };
+      const bounds = { startTime: Math.max(combat.startTime, since), endTime: ms + 1 };
+      const quote = (spell: string) => manaPrice(payer, spell, bounds, "accusation");
       if (!noBaseDebit(breakId, spec)) {
-        const cost = manaOnly.has(breakId) && !paired.has(breakId) ? manaCostForCast(breakId, spec) : null;
+        const cost = manaOnly.has(breakId) && !paired.has(breakId) ? quote(breakId)?.required(ms) : null;
         payment.breakMana = cost != null && cost > 0 ? cost : null;
         if (payment.breakMana == null) return { ...step, payment };
       }
-      const price = manaCostForCast(buttonId, spec);
+      const follow = quote(buttonId);
+      const price = follow?.required(ms);
       if (noBaseDebit(buttonId, String(u.spec))) payment.basis = "no-base-debit";
       if (multiple.has(buttonId)) payment.basis = "multiple";
       if ((manaOnly.has(buttonId) || multiple.has(buttonId)) && price != null && price > 0) {
@@ -193,7 +213,18 @@ export function buildStepPayment(combat: AtomicArenaCombat, clock: (ms: number) 
       const total = (payment.breakMana ?? 0) + (waived ? 0 : payment.nominalMana ?? 0);
       if (total > 0) {
         activity ??= index(combat);
-        Object.assign(payment, readBudget(activity.byId.get(u.id) ?? [], since, ms, total, spec));
+        const rows = activity.byId.get(u.id) ?? [];
+        Object.assign(payment, readBudget(rows, since, ms, total, spec));
+        // Keep the observed break and the follow-up separate. A computed
+        // discount alone cannot satisfy the raw waiver or release a veto.
+        if (!waived && follow && !payment.channel && payment.nominalMana === follow.nominal) {
+          const adjusted = follow.at(ms);
+          if (adjusted < follow.nominal) {
+            payment.adjustedMana = adjusted;
+            payment.adjustedBalance = readBudget(rows, since, ms,
+              adjusted + (payment.breakMana ?? 0), spec).balance;
+          }
+        }
       }
     }
     // A missing DB2 row or an aura alone never proves affordability.

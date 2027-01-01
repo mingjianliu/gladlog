@@ -937,10 +937,7 @@ export function deathWindowFreedom(
   optionSpellId?: string,
   // the round's units: an option the unit's pet casts is asked of the pet
   roundUnits?: readonly ICombatUnit[],
-  // the round's bounds, for the affordability reading's free-cast auras and
-  // the round's logged cast costs (codex 21-R12-a #2: without them a priest
-  // under Innervate read Guardian Spirit as unaffordable; the [RES] row and
-  // external-unused pass them)
+  // Match [RES] and external-unused when reading the round's observed cast costs.
   combatBounds?: { startTime: number; endTime: number },
   // the option would land on `unit` itself (a school-limited purge counts
   // only then, `stunLetsPress`)
@@ -979,6 +976,7 @@ export function deathWindowFreedom(
           matchStartMs + deathSeconds * 1000,
           undefined,
           combatBounds,
+          "accusation",
         );
   const result = freeGapCore(
     [...named, ...unpaid].map((iv) => ({

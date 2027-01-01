@@ -488,6 +488,8 @@ npx tsx packages/analysis/scripts/datagen/genAbilityEffects.ts
 #      the manifest records artifacts, only this file drives regeneration, same trap as 6g2 in 69382):
 #      spell mana cost ([MANA] context), the parser-compat spec/class enums, and the spec icon table.
 npx tsx packages/analysis/scripts/datagen/genSpellManaCost.ts
+# Regenerate the conservative spend set from both inventories before the manifest (§7b).
+npx tsx packages/analysis/scripts/datagen/auditManaSources.ts --write
 npx tsx packages/analysis/scripts/datagen/genCombatUnitEnums.ts
 npx tsx packages/analysis/scripts/datagen/genSpecIcons.ts
 
@@ -547,6 +549,14 @@ proc — cast-type trackers cannot resolve these; commented in spellCategories.t
 Must be all green. If step 4a data calibration assertions fail due to new data: prioritize manually calibrated values → add correct values into `SPELL_EFFECT_OVERRIDES` (override layer always wins), do not modify tests.
 
 ### 7b. Reverse Pass — Curated Lists vs. the Current Season's Corpus (2026-08-21)
+
+The §7b mana scan only covers sources in talentEffectInventoryGenerated. Effects outside that inventory, including 53390 and 54149, require a separate spend check. The generated uncertainty set combines priced targets of missing reductions with UNEXPLAINED_MANA_DEBITS. A cost between possible balances yields unknown. Run `node --import tsx packages/analysis/scripts/datagen/auditManaSources.ts --write` after review to rebuild uncertainManaDebitsGenerated.json. Run the command again without `--write` to check for drift.
+
+§7b 法力扫描仅覆盖 talentEffectInventoryGenerated 中的来源。53390、54149 等清单外效果须另查实扣。缺失减耗行的定价目标与 UNEXPLAINED_MANA_DEBITS 合并为生成的不确定清单。可能余额跨过下一笔价格时返回未知。 核完来源后加 `--write` 重建生成表，再去掉参数复跑校验。
+
+Run `node --import tsx packages/analysis/scripts/datagen/auditManaSources.ts` offline after regenerating both inventories. Compare negative SpellPower effects with MANA_COST_SOURCES and generated effect IDs. Review each missing source by spec, slot, tooltip, activation and observed debit. The last column lists priced mask or label matches before slot filtering, a school marker or a dash for no priced target. Nonnegative rows are explicitly unmodeled, including Divine Overload 1271077 (+20% Holy Light). Track unexplained Rejuvenation 774 and Holy Light 82326 net costs separately. Do not infer a discount from the mask alone.
+
+离线重跑上面的命令，按专精、费用槽、说明、激活条件与实扣复核负值缺项。正值与零值另列为未建模，含 1271077 的圣光术加价。774 与 82326 的净消耗仍待解释。
 
 Step 7 and the completeness check in the Notes are the **forward** direction (the corpus uses an id no list
 knows). The reverse direction — a list asserts an id the corpus **never shows** — is the GH #23 shape (a patch

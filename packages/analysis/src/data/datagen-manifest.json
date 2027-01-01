@@ -1,6 +1,6 @@
 {
   "build": "12.1.7.71319",
-  "generatedAt": "2026-12-22T15:20:14.459Z",
+  "generatedAt": "2026-12-31T22:12:51.600Z",
   "artifacts": {
     "talentIdMap.json": {
       "specs": 40
@@ -205,10 +205,14 @@
       "feared": 403,
       "confused": 406
     },
+    "uncertainManaDebitsGenerated.json": {
+      "entries": 27,
+      "bytes": 308
+    },
     "spellManaCostGenerated.json": {
       "entries": 346,
       "bySpecEntries": 63,
-      "bytes": 22307
+      "bytes": 32791
     },
     "hasteRatingGenerated.json": {
       "ratingPerPercent": 44,

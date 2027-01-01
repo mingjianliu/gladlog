@@ -431,13 +431,28 @@ describe("resourceAt — affordableAt / affordableWithin", () => {
         ],
       },
     };
+    expect(affordableAt(u, "388615", 12_999, fallback)?.affordable).toBe(false);
+    expect(affordableAt(u, "388615", 9_999, fallback)).toBeNull();
     expect(affordableWithin(u, "388615", 10_000, 12_000, fallback)).toBe(false);
     expect(affordableWithin(u, "388615", 10_000, 15_000, fallback)).toBe(true);
   });
 
-  it("under Innervate (FREE_CAST_AURA_IDS) the cost does not apply → null", () => {
+  it("payment uses the last equal-time row and never borrows from a later one", () => {
+    const u = unit([
+      sample(10_000, 12_000),
+      sample(10_000, 1_398),
+      sample(11_000, 12_000),
+    ]);
+    expect(affordableAt(u, "388615", 9_999)).toBeNull();
+    expect(affordableAt(u, "388615", 10_000)?.affordable).toBe(false);
+    expect(affordableAt(u, "388615", 10_999)?.affordable).toBe(false);
+    expect(manaReadingAt(u, 10_999)?.current).toBe(12_000);
+    expect(affordableAt(u, "388615", 11_000 + HP_SAMPLE_RADIUS_MS + 1)).toBeNull();
+  });
+
+  it("Innervate restores mana only when the tick is observed", () => {
     const u = {
-      ...(unit([sample(10_000, 1_398)]) as object),
+      ...(unit([sample(9_000, 435), sample(11_000, 10_935)]) as object),
       auraEvents: [
         {
           spellId: "29166",
@@ -460,10 +475,14 @@ describe("resourceAt — affordableAt / affordableWithin", () => {
       ],
     } as never;
     const combat = { startTime: 0, endTime: 60_000 };
-    expect(
-      affordableWithin(u, "388615", 10_000, 12_000, undefined, combat),
-    ).toBeNull();
-    expect(affordableWithin(u, "388615", 10_000, 12_000)).toBe(false);
+    expect(affordableAt(u, "388615", 9_000, undefined, combat)?.affordable).toBe(false);
+    expect(affordableWithin(u, "388615", 9_000, 10_999, undefined, combat)).toBe(false);
+    expect(affordableAt(u, "388615", 10_999, undefined, combat)?.affordable).toBe(false);
+    expect(affordableAt(u, "388615", 11_000, undefined, combat)?.affordable).toBe(true);
+    expect(affordableWithin(u, "388615", 9_000, 11_000, undefined, combat)).toBe(true);
+    expect(unaffordableIntervals(u, "388615", 9_000, 12_000, undefined, combat)).toEqual([
+      { from: 9_000, to: 11_000 },
+    ]);
   });
 
   it("unknown cost or no sample → null (no gate)", () => {
@@ -620,5 +639,41 @@ describe("resourceAt — the cost the unit's own cast rows state", () => {
     expect(
       affordableWithin(u, "115203", 10_000, 12_000, undefined, ROUND),
     ).toBeNull();
+  });
+});
+
+// parser-compat stores the advanced sample and cast on separate streams.
+describe("payment reads the remaining mana on the exact success row", () => {
+  const caster = (cost = 10000, srcUnitId = "payer") => ({
+    id: "payer", spec: "256",
+    advancedActions: [{
+      advancedActorId: "payer",
+      advancedActorPowers: [{type: 0, current: 12000, max: 250000}],
+      logLine: {event: "ADVANCED_SAMPLE", timestamp: 10000, lineIndex: 20},
+    }],
+    spellCastEvents: [{
+      spellId: "186263", srcUnitId,
+      powerCosts: [{type: 13, cost: 40}, {type: 0, cost}],
+      logLine: {event: "SPELL_CAST_SUCCESS", timestamp: 10000, lineIndex: 20},
+    }],
+  } as unknown as ICombatUnit);
+  it("cannot pay another 6500 a second after spending 10000 of 12000", () => {
+    const u = caster();
+    expect(affordableAt(u, "73325", 11000)).toEqual({mana: 2000, cost: 6500, affordable: false});
+    expect(manaReadingAt(u, 10000)?.current).toBe(12000);
+    expect(manaReadingAt(u, 10000, undefined, 3000, "payment")?.pct).toBe(1);
+  });
+  it("does not spend another actor's price or reuse a debit on a later same-ms sample", () => {
+    expect(affordableAt(caster(10000,"other"),"73325",11000)?.mana).toBe(12000);
+    const u = caster();
+    const first = u.advancedActions[0]!;
+    u.advancedActions.push({...first,logLine:{...first.logLine,lineIndex:21},
+      advancedActorPowers:[{...first.advancedActorPowers[0]!,current:6600}]});
+    expect(affordableAt(u,"73325",10000)?.mana).toBe(6600);
+    // With no round quote the official 10000 caps the higher stated cost.
+    expect(affordableAt(caster(17500),"73325",11000)?.mana).toBe(2000);
+    const low = caster();
+    low.advancedActions[0]!.advancedActorPowers![0]!.current = 8000;
+    expect(affordableAt(low,"73325",11000)?.mana).toBe(0);
   });
 });

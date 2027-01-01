@@ -3563,6 +3563,16 @@ const INDEX_A: PredicateRow[] = [
   },
   {
     file: `${A}/utils/resourceAt.ts`,
+    symbol: "manaPrice",
+    mod: resourceAt,
+  },
+  {
+    file: `${A}/utils/resourceAt.ts`,
+    symbol: "unaffordableIntervals",
+    mod: resourceAt,
+  },
+  {
+    file: `${A}/utils/resourceAt.ts`,
     symbol: "affordableAt",
     mod: resourceAt,
   },
@@ -3575,6 +3585,11 @@ const INDEX_A: PredicateRow[] = [
     file: `${A}/utils/resourceAt.ts`,
     symbol: "statedManaCostInRound",
     mod: resourceAt,
+  },
+  {
+    file: `${A}/data/spellManaCost.ts`,
+    symbol: "manaCostRowFor",
+    mod: spellManaCost,
   },
   {
     file: `${A}/data/spellManaCost.ts`,
