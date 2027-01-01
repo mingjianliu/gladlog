@@ -947,6 +947,25 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
     seconds: 1.5,
     note: "Wingleader — Breath of Eons −1.5 s per target struck by a Mass Eruption",
   },
+  // Accretion (Augmentation, 407876): "Eruption reduces the remaining
+  // cooldown of Upheaval by 1.0 sec" (DB2 12.1.7.71319 Spell.Description of
+  // 407876). SpellEffect 1071692 (407876, aura 42) triggers 411932, whose
+  // row 1078857 is effect 291, category 224, -1000 ms. The log shows one
+  // credit per target struck, Mass Eruption's extra targets (438653)
+  // included. Small sample: 69 press pairs, 9 logs, ranks from
+  // COMBATANT_INFO. Presses more than 0.5 s before the cooldown: 41 with no
+  // reduction, 32 at 1 s per Eruption, 4 at 1 s per target struck (3 of them
+  // by a holder of Instability Matrix, whose roll is not logged). 36 presses
+  // fall between the return without and with the credit; of 8 "not yet
+  // recovered" refusals outside the global cooldown and casts, none falls
+  // past the credited return.
+  "407876": {
+    targets: ["396286", "408092"],
+    triggerCastIds: [],
+    triggerHitIds: ["395160", "438653"],
+    seconds: 1,
+    note: "Accretion — Upheaval −1 s per target struck by Eruption",
+  },
   // Lethal Calibration (Survival, FT F20 2026-10-11): "Each enemy hit by
   // Wildfire Bomb reduces the cooldown of Boomstick by 2.0 sec, up to 10
   // sec." DB2 12.1.5.70391: SpellEffect 1272696 (aura 42, a server proc —
