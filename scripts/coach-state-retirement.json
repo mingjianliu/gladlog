@@ -510,8 +510,8 @@
     },
     "packages/analysis/src/context/timelineSections/setup.ts": {
       "component": "control",
-      "count": 16,
-      "sha256": "60228a6fa3ff77bcc37e11f302db64e5068a9824b581b91f3a913d50559f78bf"
+      "count": 15,
+      "sha256": "d14e9a78a27cf945cecb412895cc2efb0b75bff9cd75cc8b3070f22b12f03c32"
     },
     "packages/analysis/src/context/timelineSections/silence.ts": {
       "component": "control",
