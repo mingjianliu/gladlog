@@ -229,8 +229,7 @@ import {
   spellReachForCaster,
 } from "../utils/spellRange";
 import { getSpellSchoolName } from "../utils/spellSchools";
-import {
-  aliveReading,
+import {   aliveReading,
   dropsUnknown,
   gcdReading,
   MAYBE,
@@ -240,6 +239,7 @@ import {
   stackOn,
   stackReads,
   STANDING,
+toldOf,
 } from "../utils/stackReadiness";
 import { medianFinite } from "../utils/stats";
 import { getTalentAvoidanceTriggers } from "../utils/talentBehaviors";
@@ -6012,7 +6012,8 @@ function extractDeathSetups(
               ),
             ccInstances: healerSummary.ccInstances,
             // triage G5: the lock chain / free time facts (death.ts)
-            cannotCast: healerLockIntervals(
+            cannotCast: toldOf((say) =>
+              healerLockIntervals(
               healer,
               namedCannotCastIntervals(
                 healer,
@@ -6020,7 +6021,8 @@ function extractDeathSetups(
                 units,
               ),
               combat,
-            ),
+              say,
+            )),
             roots: healerSummary.rootInstances,
             matchStartMs: start,
             // T129: the cut the CC instances and roots carry

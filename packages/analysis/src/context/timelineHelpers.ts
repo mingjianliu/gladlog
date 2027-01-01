@@ -3278,7 +3278,10 @@ export function buildKillSequenceBlock(params: {
           isFriendlyDeath ? enemies : friends,
           params.allUnits ?? [],
         );
-        const lockChain = deathLockChain(
+        // (none where whether a heal was in hand across a kick's lock is not
+        // known, and the lock turns on it)
+        const lockChain = toldOf((say) =>
+          deathLockChain(
           healerLockIntervals(
             dyingHealer as ICombatUnit,
             namedCannotCastIntervals(
@@ -3287,14 +3290,18 @@ export function buildKillSequenceBlock(params: {
               (params.allUnits ?? []) as readonly ICombatUnit[],
             ),
             params.combat,
+            say,
           ),
           deathMs,
           KILL_SEQ_LOCK_LOOKBACK_S * 1000,
+        ),
         );
         // our healer only, as before (a summary exists for friends only):
         // the enemy healer has no roster label here and would print a bare
         // character name
-        if (healerSummary && lockChain.links.length > 0) {
+        if (lockChain === undefined) {
+          // how long is not told
+        } else if (healerSummary && lockChain.links.length > 0) {
           // WO6 #4 (n25, 82a2d681): two runs are not one chain
           const chainText = deathLockChainText(lockChain, (iv) =>
             getEnglishSpellName(iv.spellId),

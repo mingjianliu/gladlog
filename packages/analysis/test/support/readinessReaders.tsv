@@ -72,8 +72,8 @@ analysis/src/analysis/channelNote.ts#channelInterruptFacts	control	cannotCastInt
 analysis/src/analysis/controlDecisions.ts#controlDecisions	trinket	.trinketState	2	fact	the presses themselves, or how a control did end
 analysis/src/analysis/controlDecisions.ts#controlDecisions	trinket	pvpTrinketStateAt	1	stack	through `pvpTrinketStateAt`, whose unknown is `uncertain`
 analysis/src/analysis/controlDecisions.ts#skillRestrictions	control	pressBlockedIntervalsForSpells	1	stack	
-analysis/src/analysis/crisisDecisionPoints.ts#actionBlockedAt	control	namedCannotCastIntervals	1	open	the owner's blocked seconds: no spell is named, so the control stack is not asked
-analysis/src/analysis/crisisDecisionPoints.ts#crisisDecisionPoints	control	buildCannotCastIntervals	1	open	the owner's blocked seconds: no spell is named, so the control stack is not asked
+analysis/src/analysis/crisisDecisionPoints.ts#actionBlockedAt	control	namedCannotCastIntervals	1	fact	a control the log wrote, whichever spell: no button asked, so the stack is not. 11 logs, 7,314 healer seconds: unknown to it 13, opposite 2; in 521 more this reading has the healer held while one of their heals could go out (it asks after any spell, not one)
+analysis/src/analysis/crisisDecisionPoints.ts#crisisDecisionPoints	control	buildCannotCastIntervals	1	fact	a control the log wrote, whichever spell: no button asked, so the stack is not. 11 logs, 7,314 healer seconds: unknown to it 13, opposite 2; in 521 more this reading has the healer held while one of their heals could go out (it asks after any spell, not one)
 analysis/src/analysis/crisisDecisionPoints.ts#crisisDecisionPoints	cooldown	cdReadinessInTime	1	menu	the card's buttons go through `applyUnknownPolicy`
 analysis/src/analysis/crisisDecisionPoints.ts#crisisDecisionPoints	fallback	STANDING	1	menu	the card's buttons go through `applyUnknownPolicy`
 analysis/src/analysis/deepDive.ts#buildDeepDivePack	trinket	trinketStateFact	1	stack	through `pvpTrinketStateAt`, whose unknown is `uncertain`
@@ -151,8 +151,11 @@ analysis/src/utils/cannotCastIntervals.ts#castBlockingAuraAt	control	castBlockin
 analysis/src/utils/cannotCastIntervals.ts#hardCcAuraAt	control	castBlockingAuraIntervals	1	relay	its callers are rows
 analysis/src/utils/cannotCastIntervals.ts#healCooldownModel	cooldown	pressReadyAgainAtSeconds	1	model	what the ledger and the stack are both built on
 analysis/src/utils/cannotCastIntervals.ts#healCooldownModel	cooldown	sum	1	model	what the ledger and the stack are both built on
-analysis/src/utils/cannotCastIntervals.ts#healCoolingRuns	cooldown	healCooldownModel	1	open	seconds a healer could act: a heal cooling down takes them off
-analysis/src/utils/cannotCastIntervals.ts#healSpentAcross	cooldown	healCooldownModel	1	open	seconds a healer could act: a heal cooling down takes them off
+analysis/src/utils/cannotCastIntervals.ts#healCoolingRuns	cooldown	healCooldownModel	1	ledger	only inside a stretch a buff put the heal on the bar in a kick's lock
+analysis/src/utils/cannotCastIntervals.ts#healSpentAcross	cooldown	healCooldownModel	1	ledger	`today`, beside the stack's answer
+analysis/src/utils/cannotCastIntervals.ts#healSpentAcross	cooldown	pressReadiness	1	stack	asked as the lock ends; unknown, the lock chain is not told
+analysis/src/utils/cannotCastIntervals.ts#healSpentAcross	fallback	STANDING	1	stack	asked as the lock ends; unknown, the lock chain is not told
+analysis/src/utils/cannotCastIntervals.ts#healerLockIntervals	fallback	STANDING	1	stack	asked as the lock ends; unknown, the lock chain is not told
 analysis/src/utils/cannotCastIntervals.ts#intervalsForSpells	control	blockedForEverySpell	2	ledger	`today`, beside the stack's answer
 analysis/src/utils/cannotCastIntervals.ts#namedCannotCastIntervals	control	castBlockingAuraIntervals	1	model	what the ledger and the stack are both built on
 analysis/src/utils/cannotCastIntervals.ts#petBlockLists	control	blockedForEverySpell	1	ledger	`today`, beside the stack's answer
@@ -253,7 +256,7 @@ analysis/src/utils/counterfactual.ts#computeUnusedSelfCounterfactuals	control	wa
 analysis/src/utils/counterfactual.ts#computeUnusedSelfCounterfactuals	cooldown	cdReadinessInTime	1	stack	
 analysis/src/utils/counterfactual.ts#computeUnusedSelfCounterfactuals	cooldown	selfOffCooldownSinceS	1	stack	through `sayingHeld`
 analysis/src/utils/counterfactual.ts#selfOffCooldownSinceS	cooldown	cdReadiness	1	stack	
-analysis/src/utils/deathOutcomeAnalysis.ts#buildDeathOutcomeSummary	control	wasLockedOutThroughWindow	1	open	the whole lock of a death: no spell named, the controls of the summary
+analysis/src/utils/deathOutcomeAnalysis.ts#buildDeathOutcomeSummary	control	wasLockedOutThroughWindow	1	fact	a control the log wrote, whichever spell: no button asked, so the stack is not. 11 logs, 7,314 healer seconds: unknown to it 13, opposite 2; in 521 more this reading has the healer held while one of their heals could go out (it asks after any spell, not one)
 analysis/src/utils/deathOutcomeAnalysis.ts#buildDeathOutcomeSummary	cooldown	isReadyInTimeAt	2	stack	
 analysis/src/utils/deathOutcomeAnalysis.ts#buildDeathOutcomeSummary	reach	losBlockedOnEitherReading	1	fact	geometry of its own, not asked of the stack (positions: nearest or interpolated samples, later ones too). No sample: the line says whose position is missing (`reachUnsampled`)
 analysis/src/utils/deathOutcomeAnalysis.ts#cheaperDefensivesAtDeath	reach	enemyTargetReaches	1	fact	geometry of its own, not asked of the stack (positions: nearest or interpolated samples, later ones too). No sample: not named (fails closed), and no line says it was out of reach
@@ -352,20 +355,20 @@ analysis/src/utils/healerExposureAnalysis.ts#isEnemyInCC	control	hardCcAuraAt	1	
 analysis/src/utils/healerExposureAnalysis.ts#placingPressReadyAt	cooldown	pressReadiness	1	stack	
 analysis/src/utils/healerExposureAnalysis.ts#placingPressReadyAt	cooldown	unitCooldownAvailableAt	1	ledger	`today`, beside the stack's answer
 analysis/src/utils/healerExposureAnalysis.ts#placingPressReadyAt	fallback	STANDING	1	stack	
-analysis/src/utils/healerOffenseAnalysis.ts#buildHealerOffenseSummary	control	buildCannotCastIntervals	1	open	the owner's blocked seconds: no spell is named, so the control stack is not asked
+analysis/src/utils/healerOffenseAnalysis.ts#buildHealerOffenseSummary	control	buildCannotCastIntervals	1	fact	a control the log wrote, whichever spell: no button asked, so the stack is not. 11 logs, 7,314 healer seconds: unknown to it 13, opposite 2; in 521 more this reading has the healer held while one of their heals could go out (it asks after any spell, not one)
 analysis/src/utils/healerOffenseAnalysis.ts#ccBackForPressInSecond	cooldown	cdBackForPressInSecond	1	fact	the press itself is the proof that it was back
 analysis/src/utils/healerOffenseAnalysis.ts#ccBackForPressInSecond	cooldown	isCCReadyAt	1	stack	asked through `ccReadinessAt`; none of them on cooldown is said where one is untold
 analysis/src/utils/healerOffenseAnalysis.ts#ccFirstReachSecond	reach	ccReachAt	1	fact	geometry of its own, not asked of the stack (positions: nearest or interpolated samples, later ones too). No sample: its own answer (`no-position`), no control is called ready on it
 analysis/src/utils/healerOffenseAnalysis.ts#ccReadinessAt	cooldown	cdReadiness	1	stack	
-analysis/src/utils/healerOffenseAnalysis.ts#computeContestedSegments	control	ownerCannotCastAtSecond	1	open	the owner's blocked seconds: no spell is named, so the control stack is not asked
+analysis/src/utils/healerOffenseAnalysis.ts#computeContestedSegments	control	ownerCannotCastAtSecond	1	fact	a control the log wrote, whichever spell: no button asked, so the stack is not. 11 logs, 7,314 healer seconds: unknown to it 13, opposite 2; in 521 more this reading has the healer held while one of their heals could go out (it asks after any spell, not one)
 analysis/src/utils/healerOffenseAnalysis.ts#computeContestedTradeFacts	cooldown	computeEnemyInterruptAvailability	1	stack	an unknown is asked for first (`untold`) and left out
 analysis/src/utils/healerOffenseAnalysis.ts#computeContestedTradeFacts	cooldown	isCCReadyAt	1	stack	asked through `ccReadinessAt`; none of them on cooldown is said where one is untold
 analysis/src/utils/healerOffenseAnalysis.ts#computeContestedTradeFacts	cooldown	isInterruptUsable	1	stack	an unknown is asked for first (`untold`) and left out
 analysis/src/utils/healerOffenseAnalysis.ts#computeContestedTradeFacts	fallback	STANDING	1	stack	an unknown is asked for first (`untold`) and left out
 analysis/src/utils/healerOffenseAnalysis.ts#computeContestedTradeFacts	trinket	hiddenTrinketPressRemainingSeconds	1	fact	the presses the log has, and the seconds they hold the trinket for certain
 analysis/src/utils/healerOffenseAnalysis.ts#computeContestedTradeFacts	trinket	trinketReadiness	1	stack	
-analysis/src/utils/healerOffenseAnalysis.ts#computeSlackSegments	control	ownerCannotCastAtSecond	1	open	the owner's blocked seconds: no spell is named, so the control stack is not asked
-analysis/src/utils/healerOffenseAnalysis.ts#computeWindowContributions	control	ownerCannotCastAtSecond	1	open	the owner's blocked seconds: no spell is named, so the control stack is not asked
+analysis/src/utils/healerOffenseAnalysis.ts#computeSlackSegments	control	ownerCannotCastAtSecond	1	fact	a control the log wrote, whichever spell: no button asked, so the stack is not. 11 logs, 7,314 healer seconds: unknown to it 13, opposite 2; in 521 more this reading has the healer held while one of their heals could go out (it asks after any spell, not one)
+analysis/src/utils/healerOffenseAnalysis.ts#computeWindowContributions	control	ownerCannotCastAtSecond	1	fact	a control the log wrote, whichever spell: no button asked, so the stack is not. 11 logs, 7,314 healer seconds: unknown to it 13, opposite 2; in 521 more this reading has the healer held while one of their heals could go out (it asks after any spell, not one)
 analysis/src/utils/healerOffenseAnalysis.ts#computeWindowContributions	cooldown	isCCReadyAt	2	stack	asked through `ccReadinessAt`; none of them on cooldown is said where one is untold
 analysis/src/utils/healerOffenseAnalysis.ts#computeWindowContributions	cooldown	ownerCcBackSecond	1	stack	asked through `ccReadinessAt`; none of them on cooldown is said where one is untold
 analysis/src/utils/healerOffenseAnalysis.ts#computeWindowCreationFacts	cooldown	isCCReadyAt	1	stack	asked through `ccReadinessAt`; none of them on cooldown is said where one is untold
@@ -375,7 +378,7 @@ analysis/src/utils/healerOffenseAnalysis.ts#isCCReadyByCasts	cooldown	isCooldown
 analysis/src/utils/healerOffenseAnalysis.ts#isCCReadyByCasts	cooldown	sum	1	ledger	`today`, beside the stack's answer
 analysis/src/utils/healerOffenseAnalysis.ts#ownerCcBackSecond	cooldown	ccBackForPressInSecond	1	fact	the press itself is the proof that it was back
 analysis/src/utils/healerOffenseAnalysis.ts#ownerCcBackSecond	cooldown	isCCReadyAt	1	stack	asked through `ccReadinessAt`; none of them on cooldown is said where one is untold
-analysis/src/utils/healingGaps.ts#detectHealingGaps	control	buildCannotCastIntervals	1	open	the owner's blocked seconds: no spell is named, so the control stack is not asked
+analysis/src/utils/healingGaps.ts#detectHealingGaps	control	buildCannotCastIntervals	1	fact	a control the log wrote, whichever spell: no button asked, so the stack is not. 11 logs, 7,314 healer seconds: unknown to it 13, opposite 2; in 521 more this reading has the healer held while one of their heals could go out (it asks after any spell, not one)
 analysis/src/utils/hiddenPress.ts#canBeHiddenPress	cooldown	sum	1	model	what the ledger and the stack are both built on
 analysis/src/utils/hiddenPress.ts#isPressVariantOf	cooldown	sum	1	model	what the ledger and the stack are both built on
 analysis/src/utils/killAttempts.ts#extractKillAttempts	trinket	lockedTierTrinketHold	1	fact	the presses the log has, and the seconds they hold the trinket for certain

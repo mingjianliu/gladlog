@@ -68,6 +68,7 @@ import {
 } from "./spellMechanics";
 import {
   type HeldApplication,
+  pressReadiness,
   reading,
   type Say,
   stackHoldsOn,
@@ -438,6 +439,7 @@ export function healSpentAcross(
   presses: readonly number[],
   iv: Pick<NamedCannotCastInterval, "from" | "to">,
   combat?: AtomicArenaCombat,
+  say: Say = STANDING,
 ): boolean {
   const model = healCooldownModel(unit, spellId, combat);
   if (!model) return false;
@@ -450,7 +452,11 @@ export function healSpentAcross(
     (m, t) => (t < iv.from && t > m ? t : m),
     Number.NEGATIVE_INFINITY,
   );
-  return Number.isFinite(last) && model.readyAgainMs(last) >= iv.to;
+  const spent = Number.isFinite(last) && model.readyAgainMs(last) >= iv.to;
+  // (no press inside: in hand as it ends is in hand at some point of it)
+  return combat
+    ? !say.ready(pressReadiness(!spent, unit, spellId, iv.to))
+    : spent;
 }
 
 /**
@@ -541,6 +547,8 @@ export function healerLockIntervals<
   named: readonly T[],
   /** the round, for the shared cooldown model (`healSpentAcross`) */
   combat?: AtomicArenaCombat,
+  /** what a heal whose cooldown is not known counts as */
+  say: Say = STANDING,
 ): T[] {
   const heals = [...pressedHeals(unit)];
   return named.flatMap((iv) => {
@@ -551,7 +559,7 @@ export function healerLockIntervals<
     // less the time the heal was cooling down in them (`healCoolingRuns`)
     const free: LateOverrideSpan[] = [];
     for (const [id, presses] of heals) {
-      const spent = healSpentAcross(unit, id, presses, iv, combat);
+      const spent = healSpentAcross(unit, id, presses, iv, combat, say);
       if (!intervalBlocksSpell(iv, id) && !spent) return [];
       const spans = spent ? undefined : lateOverrideSpansOf(iv, id);
       if (!spans?.length) continue;
