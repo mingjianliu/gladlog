@@ -68,6 +68,11 @@ export interface DeathSetupParts {
   /** CC summary for the friendly healer (when the healer is not the victim). */
   healerCC?: {
     healerName: string;
+    readyDuringControl?: (
+      spellId: string,
+      fromS: number,
+      toS: number,
+    ) => string[];
     ccInstances: Array<{
       atSeconds: number;
       durationSeconds: number;
@@ -345,6 +350,13 @@ export function deathSetupEvents(parts: DeathSetupParts): CandidateEvent[] {
   if (lock) {
     const repeated: string[] = [];
     const chainFacts = lockChainFacts(parts, lock, repeated);
+    const ready = lock.spellId
+      ? parts.healerCC?.readyDuringControl?.(
+          lock.spellId,
+          Math.max(0, lock.atSeconds, deathT - DEATH_CC_LOOKBACK_S),
+          Math.min(deathT, endOf(lock)),
+        )
+      : undefined;
     out.push({
       ...(repeated.length ? { repeatedControls: repeated } : {}),
       id: `death-setup:${victim.id}:${Math.round(deathT)}:healer-locked`,
@@ -367,6 +379,7 @@ export function deathSetupEvents(parts: DeathSetupParts): CandidateEvent[] {
         cc: lock.spellName,
         duration: lock.durationSeconds.toFixed(1),
         ...chainFacts,
+        ...(ready?.length ? { readyDuringControl: ready.join(", ") } : {}),
       },
     });
   }

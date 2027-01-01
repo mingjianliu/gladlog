@@ -114,6 +114,11 @@ import { isDeferralWall } from "./incomingPressure";
 import { TOUCH_OF_KARMA_ID } from "./karmaFeed";
 import { CHANNEL_STOPPED_MAX_SHARE } from "./kickAudit";
 import {
+  petPressedSaveRows,
+  type PetPressRow,
+  petSavePressMissed,
+} from "./petPressedSaves";
+import {
   isProcOwnActivationAt,
   PROC_OWN_ACTIVATION_PAIR_MS,
 } from "./procTriggeredCast";
@@ -1744,7 +1749,7 @@ export const SELF_SAVE_IDS: ReadonlySet<string> = new Set<string>([
 ]);
 
 /** A press's own SPELL_MISSED row lies within this of it. */
-const SAVE_PRESS_MISS_MS = 200;
+export const SAVE_PRESS_MISS_MS = 200;
 
 /**
  * Did this press of a save aimed at an enemy miss, so that no save went up?
@@ -1800,6 +1805,9 @@ export function selfSaveCasts(
    * proc's row: Well-Honed Instincts' Frenzied Regeneration) — nobody
    * pressed it (B192 review 3: KILL ATTEMPTS read it `popped`) */
   procOwned?: true;
+  /** T549: the press was the unit's pet's (`petPressedSaveRows`) — the
+   * source its aura on the unit carries */
+  presserId?: string;
 }> {
   const out: Array<{
     atSeconds: number;
@@ -1808,29 +1816,51 @@ export function selfSaveCasts(
     unseenPress?: true;
     noPressLogged?: true;
     procOwned?: true;
+    presserId?: string;
   }> = [];
-  for (const cast of enemy.spellCastEvents ?? []) {
+  // T549 (GH #268 E1): a save the unit's pet pressed as its own spell
+  // (Master's Call, the pet's 53271 with no 272682 row) is the unit's press
+  const petPresses = petPressedSaveRows(enemy, SELF_SAVE_IDS);
+  for (const cast of [...(enemy.spellCastEvents ?? []), ...petPresses]) {
     if (cast.logLine.event !== LogEvent.SPELL_CAST_SUCCESS) continue;
     if (!cast.spellId || !SELF_SAVE_IDS.has(cast.spellId)) continue;
     if (isExternalSaveId(cast.spellId) && cast.destUnitId !== enemy.id)
       continue;
-    if (savePressMissed(enemy, cast.spellId, cast.logLine.timestamp)) continue;
+    const pet = "petCastSpellId" in cast ? (cast as PetPressRow) : undefined;
+    if (
+      pet
+        ? petSavePressMissed(enemy, pet, units ?? [], SAVE_PRESS_MISS_MS)
+        : savePressMissed(enemy, cast.spellId, cast.logLine.timestamp)
+    )
+      continue;
     out.push({
       atSeconds: (cast.logLine.timestamp - matchStartMs) / 1000,
       spellId: cast.spellId,
       spellName: getEnglishSpellName(cast.spellId, cast.spellName),
+      ...(pet ? { presserId: pet.srcUnitId } : {}),
     });
   }
+  // a pet's press is a logged press: a reading below of the same save near
+  // it (an unseen batch, an aura with no press) is that press (codex
+  // 85-tk-L11-T549-1 #7)
+  const nearPetPress = (id: string, ms: number) =>
+    petPresses.some(
+      (p) =>
+        p.spellId === id &&
+        Math.abs(p.logLine.timestamp - ms) <= SAVE_CAST_AURA_PAIR_S * 1000,
+    );
   // fact3 D35: a press made while the unit was unseen — no row, its aura new
   // in the batch that re-states the unit (`hiddenPressMs`), timed there
   for (const id of hiddenPressCandidates(enemy, (x) => SELF_SAVE_IDS.has(x)))
-    for (const ms of hiddenPressMs(enemy, id, matchStartMs, toMs))
+    for (const ms of hiddenPressMs(enemy, id, matchStartMs, toMs)) {
+      if (nearPetPress(id, ms)) continue;
       out.push({
         atSeconds: (ms - matchStartMs) / 1000,
         spellId: id,
         spellName: getEnglishSpellName(id, ""),
         unseenPress: true,
       });
+    }
   // …and the save an aura of the unit's own put up with no press of it at
   // all — a talent's or the spell's own rider (user ruling 2026-10-27,
   // DB2 descriptions): Guardian Spirit while channeling Divine Hymn (64843,
@@ -2009,6 +2039,7 @@ export function selfSaveCasts(
       )
         continue;
       if (pressedNear(castId, a.spellId!, ms)) continue;
+      if (nearPetPress(castId, ms)) continue;
     }
     out.push({
       atSeconds: (ms - matchStartMs) / 1000,
@@ -2416,7 +2447,7 @@ export function petRemovalEvents(
       // Only a matching pet success and buff on this holder qualify.
       if ([...existing, ...out].some(e =>
           MECHANIC_IMMUNITY_REMOVAL_ONLY_IDS.has(e.spellId) &&
-          (e.kind === "self-save" || e.petApplied) &&
+          e.kind === "self-save" &&
           Math.abs(e.atSeconds - atSeconds) <= SAVE_CAST_AURA_PAIR_S)) continue;
       out.push({
         kind: "self-save", atSeconds, spellId: castId,
@@ -2432,6 +2463,8 @@ export function petRemovalEvents(
 }
 
 export interface IEnemyDefensiveEvent {
+  /** The unit's pet pressed it as its own spell: the `[ENEMY DEF]` line says
+   * so (`PET_PRESS_NOTE`). */
   petApplied?: true;
   atSeconds: number;
   /** An aura kind's PRESS: the logged cast of the same button by the same
@@ -3968,7 +4001,12 @@ export function enemyDefensiveEventsUncached(
     });
   }
 
-  for (const cast of enemy.spellCastEvents ?? []) {
+  // …the pet's press of an external-capable save on an ally included
+  // (T549: Master's Call cast by the pet on a teammate)
+  for (const cast of [
+    ...(enemy.spellCastEvents ?? []),
+    ...petPressedSaveRows(enemy, SELF_SAVE_IDS),
+  ]) {
     if (cast.logLine.event !== LogEvent.SPELL_CAST_SUCCESS) continue;
     // F15 C1 (fact1215, 2026-10-16): a talent-shared wall's press that put
     // its copy on an ally (Flameshaper Obsidian Scales) is an external on
@@ -4070,7 +4108,17 @@ export function enemyDefensiveEventsUncached(
     // reached the ally (Pain Suppression IMMUNE on a cycloned DK, no aura
     // ever applied) put nothing on it. An unpaired press with no miss row
     // keeps its line — Lay on Hands leaves no aura.
-    if (!paired && externalPressMissed(enemy, cast, recipient.id)) continue;
+    // …a pet's press (T549) by the pet's own miss row, under its own cast
+    // id (batch review 80-WSL-B294-1 #2: the owner's rows under 272682
+    // never hold it, and a press refused on the ally read as received)
+    const petRow = "petCastSpellId" in cast ? (cast as PetPressRow) : undefined;
+    if (
+      !paired &&
+      (petRow
+        ? petSavePressMissed(enemy, petRow, enemies, SAVE_PRESS_MISS_MS)
+        : externalPressMissed(enemy, cast, recipient.id))
+    )
+      continue;
     const observed = paired ? paired.toS - paired.fromS : undefined;
     out.push({
       atSeconds,
@@ -4079,6 +4127,7 @@ export function enemyDefensiveEventsUncached(
       casterName: enemy.name,
       casterId: enemy.id,
       kind: "external",
+      ...(petRow ? { petApplied: true as const } : {}),
       recipientId: recipient.id,
       recipientName: recipient.name,
       ...(paired && observedAllyShell
@@ -4200,7 +4249,12 @@ export function enemyDefensiveEventsUncached(
       (mechanism?.kind === "absorb" && c.spellId !== TOUCH_OF_KARMA_ID) ||
       mechanism?.kind === "reduction";
     const own = figured
-      ? auraPairedToCast(c.spellId, c.atSeconds, intervalsOf(enemy), enemy.id)
+      ? auraPairedToCast(
+          c.spellId,
+          c.atSeconds,
+          intervalsOf(enemy),
+          c.presserId ?? enemy.id,
+        )
       : undefined;
     const absorbed =
       own && mechanism?.kind === "absorb"
@@ -4216,7 +4270,14 @@ export function enemyDefensiveEventsUncached(
     // 50 ms before the death the buff's end read as `ended at death`)
     const endAura =
       !figured && mechanism && c.spellId !== TOUCH_OF_KARMA_ID
-        ? auraPairedToCast(c.spellId, c.atSeconds, intervalsOf(enemy), enemy.id)
+        ? auraPairedToCast(
+            c.spellId,
+            c.atSeconds,
+            intervalsOf(enemy),
+            // a pet's press: its aura on the unit carries the pet's source
+            // (codex 85-tk-L11-T549-1 #4)
+            c.presserId ?? enemy.id,
+          )
         : undefined;
     // …and an aura's end belongs to the last activation inside its life: a
     // proc's run that a press then refreshed ends as the press's (codex
@@ -4238,7 +4299,7 @@ export function enemyDefensiveEventsUncached(
               o.spellId,
               o.atSeconds,
               intervalsOf(enemy),
-              enemy.id,
+              o.presserId ?? enemy.id,
             );
             return (
               later !== undefined &&
@@ -4277,6 +4338,8 @@ export function enemyDefensiveEventsUncached(
       casterName: enemy.name,
       casterId: enemy.id,
       kind: "self-save",
+      // the line says whose hand it was, as `petRemovalEvents`' does
+      ...(c.presserId ? { petApplied: true as const } : {}),
       ...(c.unseenPress ? { unseenPress: true as const } : {}),
       ...(c.noPressLogged ? { noPressLogged: true as const } : {}),
       ...(c.procOwned ? { procOwned: true as const } : {}),

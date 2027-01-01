@@ -196,6 +196,7 @@ import {
   ownCooldownVariantOf,
   variantSharesCooldownAt,
 } from "./overrideVariantEra";
+import { petPressedSaveRows } from "./petPressedSaves";
 import { INTERP_MAX_GAP_MS } from "./positionSampling";
 import { isProcOwnActivationAt } from "./procTriggeredCast";
 import { recordProductionFailure } from "./productionDiagnostics";
@@ -2255,6 +2256,10 @@ export interface ICooldownCast {
   cooldownSecondsOverride?: number;
   /** A free press (`freeRecast`): the press whose cooldown it stands on. */
   freeRecastOf?: number;
+  /** The press was the unit's controlled pet's own spell, taken in as the
+   * unit's save (`petPressedSaveRows`, T549): its `[YOU]` / `[TEAM] [CD]`
+   * line names it with `PET_PRESS_NOTE` (ruling R232). */
+  byPet?: true;
   /** A press that opened a free-recast window (`FREE_RECAST_WINDOWS`,
    * Escape from Reality): until this instant the spell can be pressed again
    * ignoring its cooldown, so it is available while the window is unused. */
@@ -2727,11 +2732,21 @@ export function hpAtPress(
       h.logLine.event !== LogEvent.SPELL_PERIODIC_HEAL &&
       isOwnEffect(h),
   );
+  // …the presser's pet's press of its save among them (T549: a Master's
+  // Call logged only as the pet's 53271 — codex 85-tk-L11-T549-1 #5, 605
+  // 62a69308 1:43: a reading of the press's ms logged before the pet's row
+  // is the press's HP)
+  const withPetPresses = (
+    u: Partial<Pick<ICombatUnit, "spellCastEvents" | "petSpellCastEvents">>,
+  ) => [
+    ...(u.spellCastEvents ?? []),
+    ...petPressedSaveRows(u, ENEMY_ONLY_SAVE_IDS),
+  ];
   const presserRows =
     cast.srcUnitId === unit.id
-      ? unit.spellCastEvents
+      ? withPetPresses(unit)
       : cast.presser?.id === cast.srcUnitId
-        ? cast.presser.spellCastEvents
+        ? withPetPresses(cast.presser)
         : undefined;
   /** the line of the press's own cast row in its ms */
   const loggedCastRowLine =
@@ -5569,6 +5584,38 @@ export function kitSpellNameOf(
 }
 
 /**
+ * `isPressOfCooldown` without its by-name branch: the row's id is the
+ * cooldown's, its alias (`canonicalSpellId`, dated by the press) or a talent's
+ * `pressedAs` replacement. A pet's press of its owner's save is read by id
+ * alone (pipeline T549, batch check B291c-1, 605 352b7bd2 r6: a Marksmanship
+ * hunter's own Master's Call 1241871 pressed 30.7 s after its pet's 53271 —
+ * read as the owner's 272682 — so the pet's cooldown is not the hunter's
+ * button, though both are named "Master's Call").
+ */
+export function isPressOfCooldownById(
+  e: {
+    spellId?: string | null;
+    logLine: { event: string; timestamp?: number };
+  },
+  spellId: string,
+  replacements: ReturnType<typeof talentReplacementsOf>,
+  clock?: { logClockOffsetMs?: number | null },
+): boolean {
+  if (e.logLine.event !== LogEvent.SPELL_CAST_SUCCESS || !e.spellId)
+    return false;
+  if (e.spellId === spellId) return true;
+  const at =
+    e.logLine.timestamp === undefined
+      ? undefined
+      : logInstantOf(clock, e.logLine.timestamp);
+  // dated by the press itself (Predator's Wake before 12.1.5 is no press of
+  // The Hunt — `variantSharesCooldownAt`, fact11 D22)
+  if (canonicalSpellId(e.spellId, at) === canonicalSpellId(spellId, at))
+    return true;
+  return replacements.pressedAs.get(spellId)?.includes(e.spellId) ?? false;
+}
+
+/**
  * "Is this SPELL_CAST_SUCCESS a press of cooldown `spellId` (English name
  * `spellName`) for this unit" — the single predicate for the cooldown ledger
  * (`extractMajorCooldowns`) and deathOutcomeAnalysis' `isAvailableAt` (agy
@@ -5595,16 +5642,7 @@ export function isPressOfCooldown(
 ): boolean {
   if (e.logLine.event !== LogEvent.SPELL_CAST_SUCCESS || !e.spellId)
     return false;
-  if (e.spellId === spellId) return true;
-  const at =
-    e.logLine.timestamp === undefined
-      ? undefined
-      : logInstantOf(clock, e.logLine.timestamp);
-  // dated by the press itself (Predator's Wake before 12.1.5 is no press of
-  // The Hunt — `variantSharesCooldownAt`, fact11 D22)
-  if (canonicalSpellId(e.spellId, at) === canonicalSpellId(spellId, at))
-    return true;
-  if (replacements.pressedAs.get(spellId)?.includes(e.spellId)) return true;
+  if (isPressOfCooldownById(e, spellId, replacements, clock)) return true;
   // A copy / tick / later stage of another press (`COPY_CAST_IDS`) is never a
   // press by its name: Champion's Spear's re-press 1271980 has a 6 s cooldown
   // of its own, which made it a "variant press" of the 90 s throw whenever it
@@ -7307,8 +7345,10 @@ function buildLedgerEntries(
   const talentSets = playerTalentIdSets(unit);
   const { talentedSpellIds, pvpTalentIds } = talentSets;
   // Build a fast lookup of all spell IDs the player actually cast this match.
+  // T549 (GH #268 E1): a save the unit's pet pressed as its own spell
+  // (Master's Call, the pet's 53271 with no 272682 row) is the unit's cast
   const castSpellIds = new Set<string>(
-    unit.spellCastEvents
+    [...unit.spellCastEvents, ...petPressedSaveRows(unit, ENEMY_ONLY_SAVE_IDS)]
       .filter((e) => e.logLine.event === LogEvent.SPELL_CAST_SUCCESS)
       .map((e) => e.spellId)
       .filter((id): id is string => id !== null),
@@ -9000,14 +9040,22 @@ function buildCooldownEntry(
   // A shift back into Tree of Life form while its buff runs logs a cast of
   // the cooldown's id and is no press (`isFormReshiftCast`; F15 C6 gave
   // 33891 a roster row, so the ledger reads its casts now).
-  const castEvents = (radiances ?? unit.spellCastEvents).filter(
-    (e) =>
-      isPressOfCooldown(e, spell.spellId, spell.name, replacements, unit) &&
-      // Filter by row before merging duplicates. A paid cast can share
-      // both millisecond and target with the free companion.
-      (!radiances || !radianceTrigger(e, radiances)) &&
-      !isFormReshiftCast(unit, e),
-  );
+  const castEvents = [
+    ...(radiances ?? unit.spellCastEvents).filter(
+      (e) =>
+        isPressOfCooldown(e, spell.spellId, spell.name, replacements, unit) &&
+        // Filter by row before merging duplicates. A paid cast can share
+        // both millisecond and target with the free companion.
+        (!radiances || !radianceTrigger(e, radiances)),
+    ),
+    // T549: the pet's press of the unit's save (`petPressedSaveRows`), by id
+    // alone — a same-name button of the unit's own is another cooldown
+    ...petPressedSaveRows(unit, ENEMY_ONLY_SAVE_IDS).filter((e) =>
+      isPressOfCooldownById(e, spell.spellId, replacements, unit),
+    ),
+  ]
+    .filter((e) => !isFormReshiftCast(unit, e))
+    .sort((a, b) => a.logLine.timestamp - b.logLine.timestamp);
 
   const isDefOrExternal = spell.tags.includes(SpellTag.Defensive);
   const isControl = spell.tags.includes(SpellTag.Control);
@@ -9062,6 +9110,8 @@ function buildCooldownEntry(
       );
       const timeSeconds = (pressMs - matchStartMs) / 1000;
       const cast: ICooldownCast = { timeSeconds };
+      // T549 (ruling R232): a press the pet logged as its own spell
+      if ("petCastSpellId" in e) cast.byPet = true;
       if (
         spell.spellId === "2983" &&
         e.srcUnitId === unit.id &&

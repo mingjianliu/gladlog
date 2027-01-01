@@ -5,7 +5,10 @@
  *
  * The decision point is a backlash debuff (Unstable Affliction / Vampiric
  * Touch, `DISPEL_PENALTY_SPELLS`) landing on a friendly while a capable
- * friendly dispeller is off cleanse cooldown. Two producers read the points:
+ * friendly dispeller is off cleanse cooldown. A ready Mass Dispel makes nobody
+ * available (user ruling 37, 2027-01-01; `RESERVED_REMOVAL_IDS`, shared with the
+ * missed / late cleanses); a debuff one did remove is still a point. Two
+ * producers read the points:
  *
  *   backlash-dispel         the OWNER dispelled it in the stratum the corpus
  *                           measured as net-negative and clean:
@@ -31,8 +34,8 @@
  * Shared predicates (CLAUDE.md): dispel events + backlash landing + the
  * dispeller's 4 s damage window come from `reconstructDispelSummary`
  * (the same object the [DISPEL] context lines render from); cleanse
- * availability replays that summary's `cleanseWasOnCD` rule
- * (`canDefensiveCleanse` × `cleanseRecoveryOf`); the target's HP is
+ * availability is the missed / late cleanses' per-button reading
+ * (`holdsExpectedCleanse` × `removalBackAtMs`); the target's HP is
  * `gridHpPct` at the decision instant itself (`t0`'s own ms — CLAUDE.md's
  * fourth signed exception, user ruling 2026-10-22, fact3 D45), every other
  * HP fact at a whole rendered second; incoming CC with DR level is
@@ -54,16 +57,16 @@ import {
 } from "../../utils/cooldowns";
 import {
   canDefensiveCleanse,
-  castPricedRemovalBackAtMs,
   DISPEL_PENALTY_SPELLS,
   dispelBacklashAuraId,
   type DispelPriority,
+  expectedRemovalSpellIdsFor,
   getDispelType,
+  holdsExpectedCleanse,
   type IDispelEvent,
-  isCastPricedRemoval,
-  ordinaryCleanseBackAt,
   reconstructDispelSummary,
-  removalSpellIdsFor,
+  removalBackAtMs,
+  reverseMagicIsTheRemoval,
 } from "../../utils/dispelAnalysis";
 import { isDeliberateDispel } from "../../utils/dispelKind";
 import { getDRCategory } from "../../utils/drAnalysis";
@@ -287,52 +290,42 @@ export function backlashDispelDecisionPoints(
     recordProductionFailure("backlashDispel.controlChains");
     incoming = [];
   }
+  // Reverse Magic is not a cleanse here: ruling R242 credits it in
+  // missed-cleanse only, behind its window gate (cooldown, control, 10 yd),
+  // which this round-wide reading cannot ask (codex 85-tk-L11-T679-1 #5:
+  // 2 | 2 rows lost the "CC landed with the cleanse on cooldown" facts,
+  // 1215 905ef1e0 r0 1:34)
   const capableFor = (dtype: string) =>
-    friendPlayers.filter((f) =>
-      canDefensiveCleanse(f as never, dtype as never),
+    friendPlayers.filter(
+      (f) =>
+        holdsExpectedCleanse(f as never, dtype as never) &&
+        !reverseMagicIsTheRemoval(f as never, dtype as never, false),
     );
-  // F-B2 (triage missed-cleanse): the cleanse-cooldown fact is
-  // `cleanseRecoveryOf`'s — per dispeller, with the PvP-talent +4 s on
-  // Cleanse (199330) and Purify's second charge (196439) — not the bare
-  // table value; charge-aware through the ledger's `chargeStateAt`.
-  // Returns when the dispeller's cleanse is back (≤ atRel = ready now).
-  // Per removal the dispeller holds for the type, and the soonest of them
-  // (codex 85-tk-L13-T631-1 #3, 823dce18 r3: Purify spent 4.1 s before a
-  // Vampiric Touch read "no dispeller available" with Mass Dispel never
-  // pressed that round): the ordinary cleanses by their dispel events, as
-  // before; a cast-priced removal (Mass Dispel, Singe Magic) by its own
-  // press rows, whatever it removed (`castPricedRemovalBackAtMs`).
+  // When the dispeller's cleanse is back (≤ atRel = ready now): the soonest of
+  // the buttons they are expected to spend on the type, each by its own
+  // charges — `removalBackAtMs`, the missed / late cleanses' reading, so a
+  // rider (Phantasm), a proc (Cleanse the Weak), a delayed repeat or another
+  // button's press spends nothing. Mass Dispel is left out (ruling 37,
+  // 2027-01-01). A spec whose button the table does not list is read as ready.
   const readyAt = (f: UnitLike, atRel: number, dtype: string): number => {
-    const held = removalSpellIdsFor(f as never, dtype as never);
-    const castPriced = held.filter(isCastPricedRemoval);
-    const ordinaryHeld = held.length === 0 || castPriced.length < held.length;
-    const atMs = combat.startTime + atRel * 1000;
-    const castPricedBack = castPriced.map(
-      (id) =>
-        (castPricedRemovalBackAtMs(
-          f as never,
-          id,
-          atMs,
-          friendlyPets as never,
-        ) -
-          combat.startTime) /
-        1000,
+    const atMs = startMs + Math.round(atRel * 1000);
+    const held = expectedRemovalSpellIdsFor(f as never, dtype as never);
+    if (held.length === 0) return -Infinity;
+    return rel(
+      Math.min(
+        ...held.map((id) =>
+          removalBackAtMs(
+            f as never,
+            id,
+            atMs,
+            startMs,
+            cleanses,
+            friendlyPets as never,
+            false,
+          ),
+        ),
+      ),
     );
-    const bySpell = new Map<string, number[]>();
-    for (const c of cleanses) {
-      if (c.sourceName !== f.name || c.timeSeconds >= atRel) continue;
-      // a cast-priced removal's dispel rows are its press rows' (above)
-      if (isCastPricedRemoval(c.dispelSpellId)) continue;
-      bySpell.set(c.dispelSpellId, [
-        ...(bySpell.get(c.dispelSpellId) ?? []),
-        c.timeSeconds,
-      ]);
-    }
-    let back = -Infinity;
-    for (const [spellId, times] of bySpell) {
-      back = Math.max(back, ordinaryCleanseBackAt(f as never, spellId, times, atRel));
-    }
-    return Math.min(ordinaryHeld ? back : Infinity, ...castPricedBack);
   };
   const offCd = (f: UnitLike, atRel: number, dtype: string): boolean =>
     readyAt(f, atRel, dtype) <= atRel;
@@ -395,8 +388,17 @@ export function backlashDispelDecisionPoints(
       const applyRel = rel(applyMs);
       const dtype = getDispelType(sid);
       if (!dtype) continue;
+      // whoever holds any removal, Mass Dispel included: what one did take
+      // off stays a decision (below)
+      if (
+        !friendPlayers.some(
+          (f) =>
+            canDefensiveCleanse(f as never, dtype as never) &&
+            !reverseMagicIsTheRemoval(f as never, dtype as never, false),
+        )
+      )
+        continue;
       const capable = capableFor(dtype);
-      if (capable.length === 0) continue;
       const available = capable.filter((f) => offCd(f, applyRel, dtype));
 
       const removals = cleanses.filter(
@@ -409,6 +411,8 @@ export function backlashDispelDecisionPoints(
       const pick = backlashRemovalDecision(removals, applyRel);
       if (pick === "no-decision") continue;
       const dispel = pick;
+      // left on by a team whose only removal is Mass Dispel: no opportunity
+      if (!dispel && capable.length === 0) continue;
       // one dispel cast that took two applications (two casters' copies) is
       // one decision: the earlier application's, the other copy among what
       // it co-removed

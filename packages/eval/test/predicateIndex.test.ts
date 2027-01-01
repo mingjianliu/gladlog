@@ -1231,6 +1231,16 @@ const INDEX_A: PredicateRow[] = [
   },
   {
     file: `${A}/utils/dispelAnalysis.ts`,
+    symbol: "reverseMagicReadyForWindow",
+    mod: dispelAnalysis,
+  },
+  {
+    file: `${A}/utils/dispelAnalysis.ts`,
+    symbol: "removalOpportunity",
+    mod: dispelAnalysis,
+  },
+  {
+    file: `${A}/utils/dispelAnalysis.ts`,
     symbol: "canRemoveAtWindow",
     mod: dispelAnalysis,
   },
@@ -1381,6 +1391,16 @@ const INDEX_A: PredicateRow[] = [
   {
     file: `${A}/utils/dispelAnalysis.ts`,
     symbol: "RESERVED_REMOVAL_IDS",
+    mod: dispelAnalysis,
+  },
+  {
+    file: `${A}/utils/dispelAnalysis.ts`,
+    symbol: "holdsExpectedCleanse",
+    mod: dispelAnalysis,
+  },
+  {
+    file: `${A}/utils/dispelAnalysis.ts`,
+    symbol: "removalBackAtMs",
     mod: dispelAnalysis,
   },
   {

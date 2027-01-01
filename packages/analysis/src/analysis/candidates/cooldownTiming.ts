@@ -1767,7 +1767,7 @@ export function missedSyncWindowEvents(
  * four-gate criterion (GH #25). Do not fold the two back together — they
  * are independently calibrated for different candidate types that happen to
  * share a number by coincidence, not by predicate. */
-export const CD_HOARD_CRISIS_HP_PCT = 35; // <标定定稿 2026-08-15,报告 p1p2-calibration.md>; consumer since 2026-08-30 is md-cyclone-window only
+export const CD_HOARD_CRISIS_HP_PCT = 35; // <标定定稿 2026-08-15,报告 p1p2-calibration.md>; consumer since 2026-08-30 is md-cyclone-window only (paused 2027-01-01, user ruling 37)
 
 /** Per-match cap for cd-hoarded. Carried forward from the retired
  * window-shaped predicate's <标定定稿 2026-08-15,报告 p1p2-calibration.md>

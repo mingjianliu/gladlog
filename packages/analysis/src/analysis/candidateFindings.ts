@@ -43,7 +43,10 @@ import {
   effectiveCooldownSeconds,
   getEnglishSpellName,
 } from "../data/spellEffectData";
-import { ENEMY_REDIRECT_SAVE_IDS } from "../data/spellIdLists";
+import {
+  ENEMY_ONLY_SAVE_IDS,
+  ENEMY_REDIRECT_SAVE_IDS,
+} from "../data/spellIdLists";
 import { schoolLockedBy, spellSchoolMask } from "../data/spellSchools";
 import { lookupSyncWindowPrior } from "../data/syncWindowPrior";
 import {
@@ -109,6 +112,7 @@ import {
   cdIsProcOnly,
   cdNeverSpent,
   computePressureWindows,
+  cooldownViewBefore,
   DEFENSIVE_TAGS,
   extractMajorCooldowns,
   type IMajorCooldownInfo,
@@ -118,6 +122,7 @@ import {
   isPassiveProcCast,
   isTeamSaveCD,
   kitSpellIdOf,
+  kitSpellNameOf,
   kitSpellReadyAt,
   lockoutDebuffStopsPress,
   lockoutDebuffStopsPressAtDeath,
@@ -130,6 +135,7 @@ import {
   unitCooldownAvailableAt,
   unitCooldownDownThrough,
   unitCooldownEntry,
+  unitCooldownLedger,
   unitCooldownOf,
   USABLE_WHILE_CONFUSED_SPELL_IDS,
   USABLE_WHILE_FEARED_SPELL_IDS,
@@ -154,6 +160,7 @@ import {
   removalIdsInHandForWindow,
   removalSpellIdsFor,
   RESERVED_REMOVAL_IDS,
+  REVERSE_MAGIC_SPELL_ID,
 } from "../utils/dispelAnalysis";
 import { drResetMsAt } from "../utils/drAnalysis";
 import { reconstructEnemyCDTimeline } from "../utils/enemyCDs";
@@ -181,6 +188,7 @@ import {
 } from "../utils/killWindowTargetSelection";
 import { distanceBetween, getUnitPositionAtTime } from "../utils/losAnalysis";
 import { computeOffensiveWindows } from "../utils/offensiveWindows";
+import { petPressedSaveRows } from "../utils/petPressedSaves";
 import {
   computeOwnerPositionEvents,
   type IPositionEvent,
@@ -1406,6 +1414,7 @@ export function missedCleanseEvents(
     | "coRemovesBacklash"
     | "worth"
     | "targetSelfBlockedS"
+    | "reverseMagicReadyIds"
   >[],
   owner: any,
   friends: any[],
@@ -1855,21 +1864,28 @@ function cleanseUsedFact(
     .map((c) => ({
       t: (c.logLine.timestamp - matchStartMs) / 1000,
       spell: getEnglishSpellName(String(c.spellId), c.spellName),
-      on: String(c.destUnitName ?? "?"),
+      // Reverse Magic is an area around the Demon Hunter: no target to
+      // name (R242; codex 85-tk-L11-T679-1 #7, 1215 7dc02282 r0 1:46 read
+      // "Reverse Magic on  +0.8s" off the press's empty destination)
+      on:
+        String(c.spellId) === REVERSE_MAGIC_SPELL_ID
+          ? null
+          : String(c.destUnitName ?? "?"),
     }))
     .filter((c) => c.t >= w.timeSeconds && c.t < endS - 0.1)
     .sort((a, b) => a.t - b.t);
   if (!used.length) return undefined;
   const groups = new Map<string, number[]>();
   for (const c of used) {
-    const k = `${c.spell}\u0000${c.on}`;
+    const k = `${c.spell}\u0000${c.on ?? "\u0001"}`;
     groups.set(k, [...(groups.get(k) ?? []), c.t - w.timeSeconds]);
   }
   return [...groups]
     .map(([k, offs]) => {
       const [spell, on] = k.split("\u0000");
       const n = offs.length > 1 ? `×${offs.length}` : "";
-      return `${spell}${n} on ${on} ${offs.map((o) => `+${(Math.floor(o * 10) / 10).toFixed(1)}`).join("/")}s`;
+      const where = on === "\u0001" ? "" : ` on ${on}`;
+      return `${spell}${n}${where} ${offs.map((o) => `+${(Math.floor(o * 10) / 10).toFixed(1)}`).join("/")}s`;
     })
     .join("、");
 }
@@ -1920,16 +1936,34 @@ function joinPressesWithOffsets(
  * there. One press under two ids is one spell (`pressIdsMatch`; pipeline
  * T561, GH #268 J3: c3b9a3ae r1 1:06, Typhoon's button 132469 refused 80 ms
  * after its cast 61391 went out was listed as a spell that never did).
- * position-mistake's `refusedPresses`.
+ * position-mistake's `refusedPresses`. A save the owner's pet pressed as its
+ * own spell went out as the owner's (`petPressedSaveRows`, the ledger's
+ * reading; pipeline T549, batch review 80-WSL-B294-1 #4: 605 bdce91c4
+ * 3:46.535, the pet's 53271 and the hunter's 272682 "Not yet recovered" in
+ * one ms).
  */
 export function refusedNeverWentOut(
-  owner: { id: string; spellCastEvents?: readonly unknown[] },
+  owner: {
+    id: string;
+    spellCastEvents?: readonly unknown[];
+    petSpellCastEvents?: readonly unknown[];
+  },
   castFailed: readonly CastFailedEvent[],
   startTime: number,
   fromS: number,
   toS: number,
 ): CastFailedEvent[] {
-  const wentOut = ((owner.spellCastEvents ?? []) as any[])
+  const wentOut = (
+    [
+      ...(owner.spellCastEvents ?? []),
+      ...petPressedSaveRows(
+        owner as Partial<
+          Pick<ICombatUnit, "spellCastEvents" | "petSpellCastEvents">
+        >,
+        ENEMY_ONLY_SAVE_IDS,
+      ),
+    ] as any[]
+  )
     .filter((c) => {
       const tS = (c.logLine.timestamp - startTime) / 1000;
       return (
@@ -4858,6 +4892,8 @@ function teamPlayEvents(
     }
   }
 
+  // PAUSED 2027-01-01 (user ruling 37): the registry row is `retired`, so the
+  // flag below is false until a value model prices a Mass Dispel.
   // md-cyclone-window (GH #25 MD 特例, user-ruled four-gate criterion
   // 2026-08-21): priest owner only. Every input is a shared predicate —
   // cyclone landings via buildAuraIntervals, chain gap via drResetMsAt (the
@@ -5562,6 +5598,101 @@ export function externalPressWindowOf(
   };
 }
 
+/** R220: the named control and every overlapping blocker must admit the
+ * button at the same instant its cooldown and resources permit a press.
+ * Each of the healer's cooldown buttons the named control lets through
+ * (`controlLetsPress`, on the healer itself), with its longest run of
+ * 100 ms samples inside [fromS, min(toS, the healer's own death)) at which
+ * it was off cooldown (`cdAvailableAt`), not stopped by anything on the
+ * healer (`pressBlockedIntervalsForSpells`, the death readers' reading),
+ * affordable (`unaffordableIntervals`) and not held by a lockout debuff
+ * (`lockoutDebuffStopsPress`, recipient = the healer). Buttons never ready
+ * are left out. T639 sampled readiness every 100 ms within the named
+ * control; `longestReadyS` = samples in the run × 0.1 s. */
+export function readyDuringHealerControlRuns(
+  healer: ICombatUnit,
+  combat: AtomicArenaCombat,
+  units: ICombatUnit[],
+  ids: Set<string>,
+  ccId: string,
+  fromS: number,
+  toS: number,
+  rawStreams?: RawStreams,
+): Array<{ name: string; longestReadyS: number }> {
+  const until = Math.min(toS, (firstDeathMs(healer) - combat.startTime) / 1000);
+  if (until <= fromS) return [];
+  const runs = new Map<string, number>();
+  const start = combat.startTime;
+  const { pvpTalentIds } = playerTalentIdSets(healer);
+  for (const cd of unitCooldownLedger(healer, combat)) {
+    const id = kitSpellIdOf(cd, healer);
+    if (
+      cd.isProcOnly ||
+      !controlLetsPress({ spellId: ccId, lockout: false }, id, {
+        pvpTalentIds,
+        onSelf: true,
+        lifeSavingCounts: true,
+      })
+    )
+      continue;
+    const blocked = pressBlockedIntervalsForSpells(
+      healer,
+      ids,
+      [id],
+      units,
+      true,
+      { hardCcPerSpell: true, lifeSavingCounts: true },
+    );
+    const unpaid = unaffordableIntervals(
+      healer,
+      id,
+      start + fromS * 1000,
+      start + until * 1000,
+      rawStreams?.available ? { rawStreams, matchStartMs: start } : undefined,
+      combat,
+    );
+    let run = 0;
+    let longest = 0;
+    for (
+      let ms = Math.round(start + fromS * 1000);
+      ms < start + until * 1000;
+      ms += 100
+    ) {
+      const t = (ms - start) / 1000;
+      const ready =
+        // the ledger as it stood before the sample: a press later in the
+        // same rendered second spends nothing yet (codex 85-tk-L22-T660-2
+        // #1, 1215 9917e72c r1: Emerald Communion cast at 39.639 s read the
+        // 39.596 s sample as spent)
+        cdAvailableAt(cooldownViewBefore(cd, t), t - CD_INSTANT_SLACK_S) &&
+        !blocked.some((iv) => iv.from <= ms && ms < iv.to) &&
+        !unpaid.some((iv) => iv.from <= ms && ms < iv.to) &&
+        !lockoutDebuffStopsPress(healer, id, healer, units, t, start);
+      run = ready ? run + 1 : 0;
+      longest = Math.max(longest, run);
+    }
+    if (longest === 0) continue;
+    const name = kitSpellNameOf(cd, healer);
+    runs.set(name, Math.max(runs.get(name) ?? 0, longest / 10));
+  }
+  return [...runs].map(([name, longestReadyS]) => ({ name, longestReadyS }));
+}
+
+/** R220 `facts.readyDuringControl`: the buttons ready at some sampled
+ * instant of the named control (`readyDuringHealerControlRuns`). A throw
+ * costs the field, never the healer-locked row (review 85-opus-T660-1
+ * P3-5, `externalUnusedInputOf`'s guard). */
+function readyDuringHealerControl(
+  ...args: Parameters<typeof readyDuringHealerControlRuns>
+): string[] {
+  try {
+    return readyDuringHealerControlRuns(...args).map((r) => r.name);
+  } catch {
+    recordProductionFailure("candidateFindings.readyDuringControl");
+    return [];
+  }
+}
+
 /** death-setup integration: assemble parts for each friendly death (summaries
  * are computed lazily, once per victim). */
 function extractDeathSetups(
@@ -5644,6 +5775,17 @@ function extractDeathSetups(
           const healerSummary = ccOf(healer);
           parts.healerCC = {
             healerName: healer.name,
+            readyDuringControl: (ccId, fromS, toS) =>
+              readyDuringHealerControl(
+                healer,
+                combat,
+                units,
+                enemySourceIds(enemies, units),
+                ccId,
+                fromS,
+                toS,
+                rawStreams,
+              ),
             ccInstances: healerSummary.ccInstances,
             // triage G5: the lock chain / free time facts (death.ts)
             cannotCast: healerLockIntervals(

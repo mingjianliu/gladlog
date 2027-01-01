@@ -286,7 +286,8 @@ export const MISTAKE_RULES: readonly MistakeRule[] = [
  * list does not). Five of its members are the corpus's most-fired types
  * (kick-eaten 44 %, death 43 %, death-setup 31 %, missed-cleanse 16 %,
  * md-cyclone-window 2 %, 400 library rounds 2026-09-06), and the coach-corpus
- * tooling once read it as a retirement list (GH #74).
+ * tooling once read it as a retirement list (GH #74). md-cyclone-window was
+ * paused on 2027-01-01 (user ruling 37); it stays in this set as retired.
  *
  * Now the two meanings are two exports of
  * `packages/analysis/src/data/candidateTypeRegistry.ts`:

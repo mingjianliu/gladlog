@@ -23,6 +23,7 @@ import {
 import { castBarStartsOf } from "./castBarOutcomes";
 import { isControlCast } from "./castMissRows";
 import { ccReachAt, ccTargetBlockerIntervals } from "./ccTargetState";
+import { hiddenTrinketPressRemainingSeconds } from "./ccTrinketAnalysis";
 import {
   cdAvailableAt,
   chargesAvailableAt,
@@ -647,6 +648,9 @@ export function computeContestedTradeFacts(
   /** the enemy healer's DR history beyond `enemyHealerCCInstances` — its
    * `drHistoryOnly` (fact6 F20: a control reflected back onto it) */
   enemyHealerDrHistoryOnly: CCWithDR = [],
+  enemyHealerTrinketSummary?: Parameters<
+    typeof hiddenTrinketPressRemainingSeconds
+  >[0],
 ): IContestedTradeFact[] {
   const matchStartMs = combat.startTime;
   // the DR point queries read the whole history (fact6 F20)
@@ -733,9 +737,18 @@ export function computeContestedTradeFacts(
       matchStartMs,
       true,
     );
+    // A resync-only Medallion spend can establish a cooldown even when the
+    // kill-tier reader has no cast. Use the shared definite-out bound here.
+    const hiddenSpendRemaining = enemyHealerTrinketSummary
+      ? hiddenTrinketPressRemainingSeconds(
+          enemyHealerTrinketSummary,
+          seg.fromSeconds,
+          "out",
+        )
+      : 0;
     const enemyHealerTrinket = !hasPressablePvpTrinket(enemyHealer, combat)
       ? "none to press"
-      : trinketAvailable
+      : trinketAvailable && hiddenSpendRemaining === 0
         ? "available"
         : "on CD";
 
@@ -1527,6 +1540,9 @@ export function buildHealerOffenseSummary(
   ownerPurgeTimesSeconds: ReadonlyArray<number>,
   /** the enemy healer summary's `drHistoryOnly` (fact6 F20) */
   enemyHealerDrHistoryOnly: CCWithDR = [],
+  enemyHealerTrinketSummary?: Parameters<
+    typeof hiddenTrinketPressRemainingSeconds
+  >[0],
 ): IHealerOffenseSummary {
   // One predicate for "could not cast", built as `healingGaps` and
   // `positionAnalysis` build it, for every reader of the section: the slack
@@ -1573,6 +1589,7 @@ export function buildHealerOffenseSummary(
     offensiveWindows,
     enemyHealerCCInstances,
     enemyHealerDrHistoryOnly,
+    enemyHealerTrinketSummary,
   );
 
   return {
