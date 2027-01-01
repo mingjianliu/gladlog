@@ -281,11 +281,24 @@ describe("MatchStore 懒加载路径", () => {
   it("roundLobbyMap:v2 sidecar 的每轮 → 大厅、轮序号、本轮开始与胜负;v1 不映射(GH #255 M4)", () => {
     const s = setup(); // v1 sidecar
     expect(s.roundLobbyMap().size).toBe(0);
+    // the batch's owner (batchOwnership.ts) is told which lobbies these are
+    expect([id, "r2"].map((x) => s.roundsOf(x))).toEqual([null, ["r2"]]);
+    expect([id, "r2"].map((x) => s.isListed(x))).toEqual([true, false]);
     const idxPath = join(dir, id, "rounds.idx.json");
     const v1 = JSON.parse(readFileSync(idxPath, "utf-8")) as Record<
       string,
       unknown
     >;
+    writeFileSync(idxPath, JSON.stringify({ ...v1, v: 2, heads }));
+    expect(setup2().roundsOf(id)).toEqual([id, "r2", "r3"]);
+    // not whole: a round short, or one without its id
+    for (const part of [
+      heads.slice(0, 1),
+      [...heads.slice(0, 2), { ...heads[2], id: null }],
+    ]) {
+      writeFileSync(idxPath, JSON.stringify({ ...v1, v: 2, heads: part }));
+      expect(setup2().roundsOf(id)).toBeNull();
+    }
     writeFileSync(idxPath, JSON.stringify({ ...v1, v: 2, heads }));
     const map = setup2().roundLobbyMap();
     expect(map.get(id)).toEqual({
@@ -309,6 +322,7 @@ describe("MatchStore 懒加载路径", () => {
     // a malformed v2 (heads not an array) maps nothing and does not throw
     writeFileSync(idxPath, JSON.stringify({ ...v1, v: 2, heads: {} }));
     expect(setup2().roundLobbyMap().size).toBe(0);
+    expect(setup2().roundsOf(id)).toBeNull();
   });
 
   it("自愈改写了 shuffle 的 match.json → 等在途的构建结束后重建 v2 sidecar,第 2 轮起照样找得到大厅(B284 #3)", async () => {

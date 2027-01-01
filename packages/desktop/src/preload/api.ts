@@ -17,7 +17,13 @@ import type { Language } from "../shared/i18n/index";
 import type { ManagedObsPrefs } from "../shared/managedObsPrefs";
 import type { OpenTraceIo, OpenTraceRecord } from "../shared/openTrace";
 import type { LazyDocPayload } from "../shared/parseLazyDoc";
-import type { AnalysisInput, BatchRun, FileStatus } from "../shared/protocol";
+import type {
+  AnalysisInput,
+  BatchCompare,
+  BatchRun,
+  CompareOutcome,
+  FileStatus,
+} from "../shared/protocol";
 import type {
   SpecRadarConfig,
   SpecTimingQuery,
@@ -176,21 +182,45 @@ export interface GladlogApi {
     install(): Promise<void>;
     onState(cb: (s: UpdateState) => void): () => void;
   };
+  /** What the batch owns (main/batchOwnership.ts): from `begin` on, nothing
+   * starts by itself for its matches but what the batch asks for. */
+  batch: {
+    /** Ids of the match list; a shuffle's rounds go with it. Resolves to the
+     * batch's number: everything it asks for names it, and main listens to
+     * that of the batch in progress only, from the page that began it. null:
+     * one is still in progress, or this is not the app's window. */
+    begin(items: string[]): Promise<number | null>;
+    /** The analysis units of an item it has read. */
+    own(id: number, units: string[], item: string): Promise<void>;
+    settle(id: number, units: string[]): Promise<void>;
+    /** cancelled: what it still owned waits for a click. */
+    end(id: number, cancelled: boolean): Promise<void>;
+    onChanged(cb: () => void): () => void;
+  };
   compare: {
-    run(input: {
-      matchId: string;
-      healerMetrics: Record<string, number | null>;
-      spec: string;
-      talents: number[];
-      /** #37: hero-tree group (heroBuildGroupOf, renderer-side). */
-      heroGroup?: string;
-      bracket: string;
-      archetype: string;
-      wowBuild: string;
-      /** 「对比自动补跑」触发(非用户点按钮);只影响 running 状态的解释文案 */
-      autoTriggered?: boolean;
-    }): Promise<void>;
-    cancel(): Promise<void>;
+    /** Resolves when it is over. A failure is told by the outcome and
+     * `onError`; `refused` only for `batch` and `autoTriggered`. */
+    run(
+      input: {
+        matchId: string;
+        healerMetrics: Record<string, number | null>;
+        enemyComp?: string;
+        spec: string;
+        talents: number[];
+        /** #37: hero-tree group (heroBuildGroupOf, renderer-side). */
+        heroGroup?: string;
+        bracket: string;
+        archetype: string;
+        wowBuild: string;
+        /** 「对比自动补跑」触发(非用户点按钮):running 状态的解释文案;已有
+         * 一次在跑或已有结果时不起 */
+        autoTriggered?: boolean;
+        /** Of the analysis it belongs to, for one nobody pressed a button
+         * for: refused when it is no longer the current language. */
+        contentLang?: Language;
+      },
+      batch?: BatchCompare,
+    ): Promise<CompareOutcome>;
     getCached(matchId: string): Promise<unknown | null>;
     /** Pullable comparison state (see CompareState in main/compare.ts): pull
      *  this on mount to recover a `done` that was dropped while unmounted, and
@@ -198,13 +228,15 @@ export interface GladlogApi {
     getState(
       matchId: string,
     ): Promise<
-      | { phase: "idle" }
+      | { phase: "idle"; hold?: "batch" | "stopped" }
       | { phase: "running"; startedAt: number; autoTriggered: boolean }
       | { phase: "done"; result: unknown }
       | { phase: "error"; message: string; resetAt?: number }
     >;
     /** The run is alive. Carries no text: nothing unchecked leaves main. */
     onDelta(cb: (d: { matchId: string }) => void): () => void;
+    /** It was cancelled: no done and no error will come. */
+    onCancelled(cb: (d: { matchId: string }) => void): () => void;
     /** contentLang: the language the run pinned (spec §6.13); the panel
      * drops a completion that is not in its current language. */
     onDone(
@@ -233,9 +265,9 @@ export interface GladlogApi {
      * model this app offers; for `batch`, the batch's own round, also when
      * the match is being deepened or has a result). */
     run(input: AnalysisInput, batch?: BatchRun): Promise<boolean>;
-    /** No argument = cancel everything; with matchId = invalidate only that
-     * match's in-flight run/deepen; with `batch`, only one the batch started. */
-    cancel(matchId?: string, batch?: boolean): Promise<void>;
+    /** For the batch: waits until nobody works on the match, within limits;
+     * false = somebody still does. */
+    idle(matchId: string, batch: number): Promise<boolean>;
     /** A single atomic query used on remount: cache + running flag + summaries
      * of all slots. Asking in two separate calls would miss the run that
      * finished right in between. */
@@ -333,7 +365,8 @@ export interface GladlogApi {
          * when it is missing or differs from the current language (spec §6.13). */
         contentLang: Language;
       },
-      batch?: boolean,
+      /** The batch that asks. */
+      batch?: number,
     ): Promise<void>;
     /** Window analysis (#16): the pack is built deterministically in the
      * renderer; single request-response, no emit.

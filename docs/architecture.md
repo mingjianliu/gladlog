@@ -137,6 +137,7 @@ Messages back to main are the `WorkerToMain` union in `src/shared/protocol.ts`: 
 | `analysis.ts`                      | AI review: `run`, `deepen`, `analyzeWindow`, `cancel`, `getState`, `getCached`, `getFlags`/`setFlag`, `aggregate`, `notebook`, `listAnalyzed`   | `analysis-v2.<lang>.json`, `windowAnalysis.<lang>.json`, flags, per match |
 | `learning.ts`                      | Cross-match coaching loop: ledger → deterministic pattern scan → AI distillation → rules                                                        | `<userData>/learning/rules.json` (+ ledger, below)                        |
 | `learningLedger.ts`                | Append-only NDJSON, one line per analysis run; read is last-run-wins per match; compacts past 1.2× redundancy                                   | `<userData>/learning/ledger.ndjson`                                       |
+| `batchOwnership.ts` | Who may start a paid call nobody clicked for: the running batch owns its matches; after a cancel nothing starts there by itself | – |
 | `compare.ts`                       | Comparison against the reference corpus; `N_FLOOR = 30`; emits streaming deltas                                                                 | `compare.json` per match                                                  |
 | `recorder.ts`                      | Drives OBS over websocket on `segmentOpen`/`segmentClose`; 40-minute safety stop; serialised through one promise chain                          | none directly (delegates to `recordingsStore`)                            |
 | `recordingsStore.ts`               | Index of recorded videos and their match association (`TOLERANCE_MS = 60_000` overlap rule); prunes to `recordingKeepCount`                     | `<userData>/recordings/` NDJSON index + the video files                   |
@@ -191,8 +192,8 @@ Five backends, enumerated once in `src/shared/aiModels.ts` (`AI_BACKENDS`, `AI_M
 App.tsx                    four top-level views: Matches / Stats / Settings / Developer
 bridge.ts                  window.__gladlogFixture ?? window.gladlog  (one line; the whole test seam)
 fixtureBridge.ts           a fake GladlogApi over a checked-in match, for browser-only development
-batch/batchAnalysis.ts     serial batch-analysis driver (queue, cancel, skip-if-cached)
-batch/autoAnalyze.ts       auto-analyse newly recorded matches; only fires on live===true payloads
+batch/batchAnalysis.ts     batch-analysis driver, three units at once (queue, cancel, skip-if-cached); per unit: analysis, deep dive, comparison
+batch/autoAnalyze.ts       auto-analyse newly recorded matches through the batch driver; only fires on live===true payloads
 components/                list rows, filters, settings, stats dashboard, dev panel, batch bar
 report/derive/             pure functions, doc → view model
 report/components/         the report's React components

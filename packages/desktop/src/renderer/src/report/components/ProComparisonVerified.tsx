@@ -1,14 +1,3 @@
-import {
-  combatUpToRoundOver,
-  computeDpsMetrics,
-  computeHealerMetrics,
-  enemyCompArchetype,
-  enemyCompSignature,
-  heroBuildGroupOf,
-  isHealerSpec,
-  specToString,
-} from "@gladlog/analysis";
-import datagenManifest from "@gladlog/analysis/src/data/datagen-manifest.json";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import {
@@ -26,10 +15,9 @@ import { aiErrorText } from "../../i18n/aiErrorText";
 import { useT } from "../../i18n/LangProvider";
 import { SPEC_NAMES_ZH } from "../data/specNames";
 import { cliWaitHint, fmtElapsed } from "../derive/aiRunStatus";
-import { resolveOwner } from "../derive/analysisInput";
 import { cohortDims } from "../derive/cohortDims";
+import { buildCompareInput } from "../derive/compareInput";
 import { makeRichText } from "../derive/inlineRich";
-import { toLegacySafe } from "../derive/legacySource";
 import { backendModelLabel } from "../derive/slotLabel";
 import type { ReportSource } from "../derive/types";
 import { AnalysisDataNotice } from "./AnalysisDataNotice";
@@ -112,7 +100,12 @@ export function ProComparisonVerified({
     model: string;
   } | null>(null);
   const elapsedS = useElapsedSince(state === "running" ? startedAt : null);
-  /** Bumped to re-run the mount check (a completion of another language). */
+  /** The match the backfill below has run for. */
+  const autoRanFor = useRef<string | null>(null);
+  /** Why main starts nothing by itself here, as the mount check found it. */
+  const [hold, setHold] = useState<"batch" | "stopped" | null>(null);
+  /** Bumped to re-run the mount check (a completion of another language, a
+   * cancel, a refused run). */
   const [resync, setResync] = useState(0);
   /** The current language for the event listeners, which subscribe once per
    * match. */
@@ -166,6 +159,7 @@ export function ProComparisonVerified({
     setState("idle");
     setError("");
     setEmptyChecked(false);
+    setHold(null);
     setStartedAt(null);
     setAutoRan(false);
     void (async () => {
@@ -204,6 +198,7 @@ export function ProComparisonVerified({
         // checks (rather than gating on state alone) is what stops the
         // auto-run from racing ahead of a cached result that is still
         // resolving.
+        setHold(st?.hold ?? null);
         setEmptyChecked(true);
       }
     })();
@@ -244,10 +239,15 @@ export function ProComparisonVerified({
       setError(aiErrorText(d, langRef.current));
       setStartedAt(null);
     });
+    // The batch was cancelled: back to what is on disk.
+    const offCancelled = bridge().compare.onCancelled?.((d) => {
+      if (d.matchId === matchId) setResync((n) => n + 1);
+    });
     return () => {
       offDelta();
       offDone();
       offError();
+      offCancelled?.();
     };
   }, [matchId]);
 
@@ -260,55 +260,10 @@ export function ProComparisonVerified({
   const dataState = useAnalysisDataState();
   const dataReady = dataState === "ready";
   const dataEpoch = useAnalysisDataEpoch();
-  const input = useMemo(() => {
-    if (!dataReady) return null;
-    try {
-      // toLegacySafe, not bare toLegacyMatch (desktop-dev rule): a doc with a
-      // stripped event array throws inside the conversion, this useMemo's
-      // catch turns that into input=null, and the comparison silently becomes
-      // impossible for that match. Production docs are complete today
-      // (measured 100/100 on the library), so this is hardening plus making
-      // the trimmed test fixture usable — not a behavior change.
-      const legacy = toLegacySafe(source);
-      const players = Object.values(legacy.units).filter((u) => u.info);
-      // owner = the player who recorded the log — the SAME predicate as the
-      // AI panel (`resolveOwner`: playerId matched against a Friendly unit,
-      // falling back to the friendly healer). Used to be an inline copy of
-      // that chain (#10 residual, consolidated 2026-09-02); a DPS recorder
-      // uses the DPS metric set (pro-comparison P1).
-      const owner = resolveOwner(legacy);
-      if (!owner) return null;
-      const enemies = players.filter((u) => u.reaction !== owner.reaction);
-      // Pipeline T507 (user ruling R137): the comparison's per-minute
-      // numbers are taken over the analysed span — the round up to its first
-      // untraded death or a leave, the round the prompt reads (branch review
-      // 85-tk-L3-T490-2 #3: 3 control casts read 1.46 / min over the logged
-      // 123.6 s and 1.85 over the analysed 97.4 s; the healer's value
-      // differed in 194 | 64 rounds of 605 | 1215)
-      const analysed = combatUpToRoundOver(legacy);
-      const metrics = isHealerSpec(owner.spec)
-        ? computeHealerMetrics(analysed, owner.name)
-        : computeDpsMetrics(analysed, owner.name);
-      const talents = (owner.info?.talents ?? [])
-        .map((t: { id1: number }) => t.id1)
-        .filter(Boolean);
-      // #37 缺口二: same predicate as the corpus builder.
-      const heroGroup = heroBuildGroupOf(owner.info?.talents);
-      return {
-        matchId,
-        healerMetrics: metrics as unknown as Record<string, number | null>,
-        enemyComp: enemyCompSignature(enemies.map((e) => specToString(e.spec))),
-        spec: specToString(owner.spec),
-        talents,
-        heroGroup,
-        bracket: legacy.startInfo?.bracket ?? "unknown",
-        archetype: enemyCompArchetype(enemies),
-        wowBuild: (datagenManifest as { build?: string }).build ?? "0.0.0.0",
-      };
-    } catch {
-      return null;
-    }
-  }, [source, matchId, dataReady]);
+  const input = useMemo(
+    () => dataReady ? buildCompareInput(source, matchId) : null,
+    [source, matchId, dataReady],
+  );
 
   // Inline icons (#15): the spellNames table loads in the background and may
   // not be ready at first evaluation → englishNameIndex() is null and rich
@@ -320,9 +275,10 @@ export function ProComparisonVerified({
     [source, lang, dataEpoch],
   );
 
-  const handleCompare = async (opts?: { auto?: boolean }) => {
+  /** `auto`: the backfill's, for an analysis in this language. */
+  const handleCompare = async (auto?: { contentLang: Language }) => {
     // Silent no-op fix (2026-08-02): when input is null (no owner resolved, or
-    // the metric computation threw — see the useMemo's catch above) this used to
+    // the metric computation threw — see buildCompareInput) this used to
     // just return, setting neither an error nor a state. The panel stayed blank
     // and neither the user nor a developer got any clue. Now it says so.
     if (!input) {
@@ -339,10 +295,13 @@ export function ProComparisonVerified({
     // catching it means an unhandled rejection plus a panel stuck on "running".
     try {
       // autoTriggered 随 run 落进 main 的 running 状态,重挂载后 getState 带回
-      await bridge().compare.run({
+      const outcome = await bridge().compare.run({
         ...input,
-        autoTriggered: opts?.auto === true,
+        autoTriggered: auto !== undefined,
+        ...auto,
       });
+      // Things have changed since the mount check: show how they are now.
+      if (outcome === "refused") setResync((n) => n + 1);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       setState("error");
@@ -364,10 +323,11 @@ export function ProComparisonVerified({
 
   // Auto-run backfill (prod triage 2026-08-04): the runSignal nonce above was
   // the comparison's ONLY trigger in the whole product — hideActions removes
-  // this panel's own button, and the batch / auto-analyze pipelines in main
-  // never touch compare at all. So a match analyzed by any path other than the
-  // merged button ends up with an analysis and no comparison, and no visible
-  // way to ever get one ("分析生成了但没有同水平对比"). Disproven alternates,
+  // this panel's own button, and the batch / auto-analyze driver never touched
+  // compare (it does since 2026-12-31; what is left for this backfill are
+  // older matches and comparisons that were cancelled or lost). So a match
+  // analyzed by any path other than the merged button ended up with an
+  // analysis and no comparison, and no visible way to ever get one ("分析生成了但没有同水平对比"). Disproven alternates,
   // measured on the real library: cohort coverage is not the cause (250/250
   // recent matches resolve a cell), nor is the bracket input (toLegacyMatch
   // synthesizes startInfo.bracket from the doc).
@@ -377,16 +337,16 @@ export function ProComparisonVerified({
   // model spend tied to "this match was analyzed" — opening the AI tab on a
   // never-analyzed match still runs nothing, exactly as before. One shot per
   // match id: an error outcome stays on screen rather than retry-looping.
-  const autoRanFor = useRef<string | null>(null);
   useEffect(() => {
     if (!emptyChecked || state !== "idle" || result !== null || !input) return;
+    if (!dataReady || hold) return;
     if (autoRanFor.current === matchId) return;
     let cancelled = false;
     void (async () => {
       let hasAnalysis = false;
       try {
         const a = (await bridge().analysis.getState(matchId)) as {
-          cached: { contentLang?: string } | null;
+          cached: { contentLang?: Language } | null;
         } | null;
         // getState's `cached` is the analysis panel's own "an analysis exists"
         // judgment (active slot content, single source on the main side) --
@@ -402,13 +362,28 @@ export function ProComparisonVerified({
       if (autoRanFor.current === matchId) return;
       autoRanFor.current = matchId;
       setAutoRan(true); // running 文案要解释「为什么自己跑起来了」
-      void handleCompare({ auto: true });
+      void handleCompare({ contentLang: lang });
     })();
     return () => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [emptyChecked, state, result, input, matchId, lang]);
+  }, [emptyChecked, state, result, input, dataReady, hold, matchId, lang]);
+
+  // The batch lets go of matches one by one: ask again whether it still has
+  // this one. Only while it does, so that nothing on screen is disturbed.
+  useEffect(() => {
+    if (hold !== "batch") return;
+    return bridge().batch?.onChanged(() => {
+      void bridge()
+        .compare.getState?.(matchId)
+        .then((st) => {
+          if (st.phase !== "idle" || st.hold !== "batch")
+            setResync((n) => n + 1);
+        })
+        .catch(() => {});
+    });
+  }, [hold, matchId]);
 
   const dropped = compareDroppedReason(result?.droppedReason);
 
@@ -523,7 +498,7 @@ export function ProComparisonVerified({
                 ]
                   .filter(Boolean)
                   .join(" · ")
-              : t("report.pro.empty")}
+              : t(hold === "batch" ? "report.pro.inBatch" : "report.pro.empty")}
           </p>
         </div>
       )}
@@ -553,7 +528,7 @@ export function ProComparisonVerified({
         <div className="rpt-ai-actions">
           <button
             onClick={() => void handleCompare()}
-            disabled={!input || state === "running"}
+            disabled={!input || !dataReady || state === "running"}
           >
             {dataState === "loading" ? t("report.ai.preparing") : buttonText}
           </button>

@@ -304,10 +304,12 @@ import * as archivePlan from "../../corpus-tools/src/archivePlan";
 import * as driveSync from "../../corpus-tools/src/driveSync";
 import * as ownLogArchive from "../../corpus-tools/src/ownLogArchive";
 import * as pvpLogFetch from "../../corpus-tools/src/pvpLogFetch";
+import * as batchOwnership from "../../desktop/src/main/batchOwnership";
 import * as obsConfigWriter from "../../desktop/src/main/obsConfigWriter";
 import * as dashboard from "../../desktop/src/renderer/src/components/dashboard";
 import * as analysisInput from "../../desktop/src/renderer/src/report/derive/analysisInput";
 import * as reportCasts from "../../desktop/src/renderer/src/report/derive/casts";
+import * as compareInput from "../../desktop/src/renderer/src/report/derive/compareInput";
 import * as deathReasons from "../../desktop/src/renderer/src/report/derive/deathReasons";
 import * as deathRecapDerive from "../../desktop/src/renderer/src/report/derive/deathRecap";
 import * as dispelSummary from "../../desktop/src/renderer/src/report/derive/dispelSummary";
@@ -319,6 +321,7 @@ import * as reportMistakes from "../../desktop/src/renderer/src/report/derive/mi
 import * as phraseText from "../../desktop/src/renderer/src/report/derive/phraseText";
 import * as teamSide from "../../desktop/src/renderer/src/report/derive/teamSide";
 import * as reportTimeRange from "../../desktop/src/renderer/src/report/derive/timeRange";
+import * as deepDiveDue from "../../desktop/src/shared/deepDiveDue";
 import * as zhLatinRuns from "../../desktop/src/shared/i18n/zhLatinRuns";
 import * as matchOutcomeMod from "../../desktop/src/shared/matchOutcome";
 // desktop's package.json also restricts deep imports via `exports`, so this
@@ -8422,6 +8425,21 @@ const INDEX_B: PredicateRow[] = [
     file: `${D}/derive/analysisInput.ts`,
     symbol: "resolveRecorder",
     mod: analysisInput,
+  },
+  {
+    file: `${D}/derive/compareInput.ts`,
+    symbol: "buildCompareInput",
+    mod: compareInput,
+  },
+  {
+    file: "packages/desktop/src/shared/deepDiveDue.ts",
+    symbol: "deepDiveDue",
+    mod: deepDiveDue,
+  },
+  {
+    file: "packages/desktop/src/main/batchOwnership.ts",
+    symbol: "createBatchOwnership",
+    mod: batchOwnership,
   },
   {
     file: `${D}/derive/mistakes.ts`,

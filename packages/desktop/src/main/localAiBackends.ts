@@ -21,7 +21,13 @@ import {
   classifyAiError,
   CliExitError,
 } from "./aiErrors";
-import { __resetAiQuit, aiQuitting, beginAiQuit } from "./aiQuit";
+import {
+  __resetAiQuit,
+  aiQuitting,
+  beginAiQuit,
+  mayAsk,
+  sendRequest,
+} from "./aiQuit";
 import {
   cliSpawnEnv,
   type CliVersionProbe,
@@ -378,7 +384,7 @@ export const defaultRun: Runner = (file, args, stdin, opts) =>
     // Already aborted at call time: do not spawn, reject immediately — common
     // when the follow-up chat UI is switched/unmounted in quick succession,
     // and we should not leave a child in flight whose result nobody observes.
-    if (opts?.signal?.aborted || aiQuitting()) {
+    if (opts?.signal?.aborted || !mayAsk()) {
       reject(new Error("aborted"));
       return;
     }
@@ -393,6 +399,10 @@ export const defaultRun: Runner = (file, args, stdin, opts) =>
     // cliSpawnEnv: a Dock-launched app's PATH lacks /opt/homebrew/bin, and
     // these CLIs are `#!/usr/bin/env node` scripts — without the augmented
     // PATH the child dies 127 before reading stdin (see cliDetect.ts).
+    if (!sendRequest()) {
+      reject(new Error("aborted"));
+      return;
+    }
     const child = isWinBatch
       ? spawn("cmd.exe", ["/c", file, ...args], {
           stdio: ["pipe", "pipe", "pipe"],

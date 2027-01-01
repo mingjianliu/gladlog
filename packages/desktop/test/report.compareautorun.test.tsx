@@ -139,6 +139,68 @@ describe("同水平对比自动补跑", () => {
     expect(run).not.toHaveBeenCalled();
   });
 
+  it("自动补跑被主进程拒绝(批量抢先做好了)→ 重新取状态,显示那一份,不停在「对比中」", async () => {
+    const { run } = stubBridge({ analysisCached: { findings: [] } });
+    const { compare } = (
+      window as unknown as {
+        __gladlogFixture: { compare: { getState: ReturnType<typeof vi.fn> } };
+      }
+    ).__gladlogFixture;
+    run.mockImplementation(async () => {
+      compare.getState.mockResolvedValue({
+        phase: "done",
+        result: cachedResult,
+      });
+      return "refused";
+    });
+    render(<ProComparisonVerified source={m} matchId="m-ref" hideActions />);
+    expect(await screen.findByText(/cached report text/)).toBeTruthy();
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it("主进程说这一场归批量、或取消过 → 不来要;归批量的写明,批量放开后再看一次", async () => {
+    for (const hold of ["batch", "stopped"]) {
+      const { run } = stubBridge({
+        analysisCached: { findings: [] },
+        compareState: { phase: "idle", hold },
+      });
+      const { compare, ...rest } = (
+        window as unknown as {
+          __gladlogFixture: {
+            compare: { getState: ReturnType<typeof vi.fn> };
+          };
+        }
+      ).__gladlogFixture;
+      let changed = () => {};
+      (window as unknown as { __gladlogFixture: unknown }).__gladlogFixture = {
+        ...rest,
+        compare,
+        batch: {
+          onChanged: (cb: () => void) => ((changed = cb), () => {}),
+        },
+      };
+      const { unmount } = render(
+        <ProComparisonVerified source={m} matchId="m-hold" hideActions />,
+      );
+      await new Promise((r) => setTimeout(r, 30));
+      expect(run).not.toHaveBeenCalled();
+      const inBatch = () => screen.queryByText(/批量处理中/) !== null;
+      expect(inBatch()).toBe(hold === "batch");
+      if (hold === "batch") {
+        changed(); // another match's turn
+        await new Promise((r) => setTimeout(r, 30));
+        expect(inBatch()).toBe(true);
+        compare.getState.mockResolvedValue({
+          phase: "done",
+          result: cachedResult,
+        });
+        changed();
+        expect(await screen.findByText(/cached report text/)).toBeTruthy();
+      }
+      unmount();
+    }
+  });
+
   it("桩缺 analysis 面(测试台/fixture)→ 静默不跑,不抛", async () => {
     const { run } = stubBridge({});
     delete (

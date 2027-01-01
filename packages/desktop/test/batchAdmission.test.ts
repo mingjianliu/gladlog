@@ -17,6 +17,7 @@ vi.mock("../src/renderer/src/report/derive/analysisInput", () => ({
 }));
 
 import { createAnalysisService } from "../src/main/analysis";
+import { createBatchOwnership } from "../src/main/batchOwnership";
 import {
   cancelBatch,
   getBatchStatus,
@@ -77,7 +78,9 @@ function setup(o: { aiSelfReview?: boolean } = {}) {
   const signals: Array<AbortSignal | undefined> = [];
   const done = new Set<(d: SentPayload) => void>();
   const cancelled: string[] = [];
+  const ownership = createBatchOwnership();
   const s = createAnalysisService({
+    ownership,
     getSettings: () => {
       if (broken.settings) throw new Error("settings");
       return { anthropicApiKey: "k", wowDirectory: null, ...o };
@@ -105,9 +108,17 @@ function setup(o: { aiSelfReview?: boolean } = {}) {
     matches: {
       get: async () => ({ kind: "match", data: { units: {} } }),
     },
+    batch: {
+      begin: async (items: string[]) => ownership.begin(items),
+      own: async (_id: number, units: string[], item: string) =>
+        ownership.own(units, item),
+      settle: async (_id: number, units: string[]) => ownership.settle(units),
+      end: async (_id: number, cancelled: boolean) => ownership.end(cancelled),
+    },
     analysis: {
       run: s.run,
       cancel: (...a: Parameters<typeof s.cancel>) => s.cancel(...a),
+      idle: (id: string) => s.idle(id),
       getState: (id: string) => getState(id),
       getCached: (id: string) => s.getCached(id),
       deepen,
@@ -120,6 +131,7 @@ function setup(o: { aiSelfReview?: boolean } = {}) {
   const title = async () => (await s.getCached("m1"))?.findings[0]?.title;
   return {
     s,
+    ownership,
     calls,
     signals,
     closed,
@@ -173,7 +185,7 @@ describe("批量正在准备一场", () => {
     expect(counts()).toEqual({ ok: 0, skipped: 1, failed: 0, done: 1 });
   });
 
-  it("手动那一轮已经做完:默认跳过;选了重新分析才再跑", async () => {
+  it("手动那一轮已经做完:两种模式都不再跑,批量开始之后才做的不算旧结果", async () => {
     for (const skipAnalyzed of [true, false]) {
       const h = setup();
       prep.wait = new Promise((r) => (release = r));
@@ -185,20 +197,18 @@ describe("批量正在准备一场", () => {
       await mine;
       release();
       await tick();
-      h.calls[1]?.(reply("批量"));
       await b;
-      expect(await h.title()).toBe(skipAnalyzed ? "手动" : "批量");
+      expect(h.calls).toHaveLength(1);
+      expect(await h.title()).toBe("手动");
     }
   });
 
-  it("手动那一轮在深挖:重新分析也让开,不作废深挖", async () => {
+  it("手动那一轮在深挖:重新分析也等它,不作废深挖", async () => {
     const h = setup();
     const mine = h.s.run(input());
     await tick();
     h.calls[0]!(reply("手动"));
     await mine;
-    const b = batch({ skipAnalyzed: false });
-    await tick();
     const dive = h.s.deepen({
       matchId: "m1",
       findings: (await h.s.getCached("m1"))!.findings,
@@ -208,12 +218,16 @@ describe("批量正在准备一场", () => {
     });
     await vi.waitFor(() => expect(h.calls).toHaveLength(2)); // it is running
     release();
+    const b = batch({ skipAnalyzed: false });
     await tick();
-    const started = h.calls.length;
-    h.calls.slice(1).forEach((c) => c("[]"));
-    await Promise.all([b, dive]);
-    expect(started).toBe(2); // the first round and its deep dive
-    expect(counts()).toMatchObject({ skipped: 1 });
+    expect(h.calls).toHaveLength(2);
+    expect(h.signals[1]!.aborted).toBe(false);
+    h.calls[1]!("[]");
+    await dive;
+    await vi.waitFor(() => expect(h.calls).toHaveLength(3)); // then its own
+    h.calls[2]!(reply("批量"));
+    await b;
+    expect(counts()).toMatchObject({ ok: 1 });
   });
 });
 
@@ -422,7 +436,10 @@ describe("取消在后端还没回答时就落定", () => {
       await tick();
       h.calls[0]!(reply("一"));
       await first;
-      const dive = h.s.deepen(await diveInput(h), byBatch);
+      const dive = h.s.deepen(
+        await diveInput(h),
+        byBatch ? h.ownership.begin(["m1"]) : undefined,
+      );
       await vi.waitFor(() => expect(h.calls).toHaveLength(2));
       await h.s.cancel("m1", true);
       expect(h.signals[1]!.aborted).toBe(byBatch);

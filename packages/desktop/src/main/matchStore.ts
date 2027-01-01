@@ -1464,6 +1464,23 @@ export class MatchStore {
     return { built };
   }
 
+  /** The analysis units of a match: a shuffle's rounds, or itself. One read of
+   * the index; null: a shuffle it lacks, or has only part of. */
+  roundsOf(id: string): string[] | null {
+    if (this.index.get(id)?.kind !== "shuffle") return [id];
+    const idx = this.loadValidRoundsIdx(id);
+    const ids = Array.isArray(idx?.heads) ? idx.heads.map((h) => h.id) : [];
+    return ids.length > 0 &&
+      ids.length === idx?.rounds.length &&
+      ids.every((round): round is string => !!round)
+      ? ids
+      : null;
+  }
+  /** An id of the match list (a round's own id, but round 1's, is not). */
+  isListed(id: string): boolean {
+    return this.index.has(id);
+  }
+
   /**
    * Round id → its lobby, its index in the lobby and its own start time and
    * outcome, for every shuffle whose sidecar records round heads (v2). A

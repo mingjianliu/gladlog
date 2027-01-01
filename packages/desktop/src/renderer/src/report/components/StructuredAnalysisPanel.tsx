@@ -31,6 +31,7 @@ import {
   type AnalysisStep,
   withStep,
 } from "../../../../shared/analysisStage";
+import { deepDiveDue } from "../../../../shared/deepDiveDue";
 import type { Language, MessageKey } from "../../../../shared/i18n/index";
 import { OTHER_CATEGORY } from "../../../../shared/pageFinding";
 import { bridge } from "../../bridge";
@@ -745,8 +746,7 @@ export function StructuredAnalysisPanel({
     // deep-dive the previous result and clear the error). The effect re-runs
     // when the round's done lands.
     if (state !== "done") return;
-    if (!result.hadNarration || result.deepened) return;
-    if (result.findings.length === 0) return;
+    if (!deepDiveDue(result)) return;
     try {
       // Pack-building logic is single-source with the batch driver (analysisInput.ts).
       const packs = buildDeepenPacks(

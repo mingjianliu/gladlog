@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+
 /**
  * The app is on its way out: one flag for every AI backend, local CLI or API.
  * Nothing that is paid for starts once it is set. A call that ends well in the
@@ -15,9 +17,58 @@ export const beginAiQuit = (): void => quit.abort();
 export const aiQuitting = (): boolean => quit.signal.aborted;
 /** For a client that repeats a request by itself (the Anthropic SDK). */
 export const aiQuitSignal = (): AbortSignal => quit.signal;
+
+/** What a piece of work may pay for. Every request needs one: work without a
+ * permit is refused, so a path nobody thought of pays for nothing (reviews
+ * t6r3, t6r4). */
+export interface Permit {
+  /** May it send a request now? Asked before each, however long after its
+   * start: a module loads, the SDK repeats a request, an answer is repaired. */
+  may(): boolean;
+  /** A request goes out now. */
+  sent?(): void;
+}
+const permits = new AsyncLocalStorage<Permit>();
+export const withPermit = <T>(permit: Permit, work: () => T): T =>
+  permits.run(permit, work);
+
+/** Who may ask for as long as the app runs: what the user has clicked, and what
+ * that sets off. Everything else holds a permit somebody can take back. */
+export const FREE_TO_ASK = [
+  "analysis",
+  "comparison",
+  "window analysis",
+  "coach chat",
+  "learning again",
+] as const;
+const free: Permit = { may: () => true };
+export const freeToAsk = (_who: (typeof FREE_TO_ASK)[number]): Permit => free;
+/** The same for a whole function: every call of it is a click. */
+export const byClick = <A extends unknown[], T>(
+  who: (typeof FREE_TO_ASK)[number],
+  work: (...a: A) => T,
+) => {
+  const permit = freeToAsk(who);
+  return (...a: A): T => withPermit(permit, () => work(...a));
+};
+
+/** Test-only: clients under test are called by nobody in particular. */
+let strangers = false;
+export const __letStrangersAsk = (on: boolean): void => void (strangers = on);
+
+/** May this work send a request to a model now? */
+export const mayAsk = (): boolean =>
+  !aiQuitting() && (permits.getStore()?.may() ?? strangers);
+/** The last thing every client does before it sends one: asks, and has it put
+ * on the account. */
+export const sendRequest = (): boolean => {
+  if (!mayAsk()) return false;
+  permits.getStore()?.sent?.();
+  return true;
+};
 /** Throws what a cancelled call throws. */
-export const refuseWhenQuitting = (): void => {
-  if (aiQuitting()) throw new Error("aborted");
+export const refuseRequest = (): void => {
+  if (!mayAsk()) throw new Error("aborted");
 };
 
 /** Test-only. */

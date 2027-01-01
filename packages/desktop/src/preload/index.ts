@@ -150,14 +150,25 @@ const api: GladlogApi = {
     install: () => ipcRenderer.invoke("gladlog:update:install"),
     onState: sub("gladlog:update:state"),
   },
+  batch: {
+    begin: (items) => ipcRenderer.invoke("gladlog:batch:begin", items),
+    own: (id, units, item) =>
+      ipcRenderer.invoke("gladlog:batch:own", id, units, item),
+    settle: (id, units) =>
+      ipcRenderer.invoke("gladlog:batch:settle", id, units),
+    end: (id, cancelled) =>
+      ipcRenderer.invoke("gladlog:batch:end", id, cancelled),
+    onChanged: sub<void>("gladlog:batch:changed"),
+  },
   compare: {
-    run: (input) => ipcRenderer.invoke("gladlog:compare:run", input),
-    cancel: () => ipcRenderer.invoke("gladlog:compare:cancel"),
+    run: (input, batch) =>
+      ipcRenderer.invoke("gladlog:compare:run", input, batch),
     getCached: (matchId) =>
       ipcRenderer.invoke("gladlog:compare:getCached", matchId),
     getState: (matchId) =>
       ipcRenderer.invoke("gladlog:compare:getState", matchId),
     onDelta: sub<{ matchId: string }>("gladlog:compare:delta"),
+    onCancelled: sub<{ matchId: string }>("gladlog:compare:cancelled"),
     onDone: sub<{ matchId: string; result: unknown; contentLang?: Language }>(
       "gladlog:compare:done",
     ),
@@ -172,8 +183,8 @@ const api: GladlogApi = {
   analysis: {
     run: (input, batch) =>
       ipcRenderer.invoke("gladlog:analysis:run", input, batch),
-    cancel: (matchId, batch) =>
-      ipcRenderer.invoke("gladlog:analysis:cancel", matchId, batch),
+    idle: (matchId, batch) =>
+      ipcRenderer.invoke("gladlog:analysis:idle", matchId, batch),
     getState: (matchId) =>
       ipcRenderer.invoke("gladlog:analysis:getState", matchId),
     getCached: (matchId, slotKey) =>
