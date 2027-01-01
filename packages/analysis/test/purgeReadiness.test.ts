@@ -116,6 +116,12 @@ describe("F-P7 fixtures (codex r2)", () => {
       " | purge on cooldown for the whole buff (ready 0:16) — not actionable",
     );
   });
+  it("a return nobody dates: on cooldown, and no time made up for it", () => {
+    const w = windowOf(hunter(6), bopOn(15, 25));
+    expect(
+      formatMissedPurgeExemption({ ...w, purgeReadyAtSeconds: Infinity }),
+    ).toBe(" | purge on cooldown at application");
+  });
   it("(c) the same cast, BoP 15–25 s → back at 0:16 with 9 s of the buff left", () => {
     const w = windowOf(hunter(6), bopOn(15, 25));
     expect(formatMissedPurgeExemption(w)).toBe(

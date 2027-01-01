@@ -4235,7 +4235,11 @@ export function formatMissedPurgeExemption(
   );
   // F-P7 (codex r2 09-30): say WHEN the purge came back — "on cooldown at
   // application" alone hides 9 s of a buff that was purgeable after.
-  if (w.purgeReadyAtSeconds !== undefined) {
+  // …and where nobody can (`stackReadiness.ts` `backAtMs`), that it was down
+  // is all there is to say
+  if (w.purgeReadyAtSeconds === Infinity)
+    out += " | purge on cooldown at application";
+  else if (w.purgeReadyAtSeconds !== undefined) {
     const left = w.timeSeconds + w.durationSeconds - w.purgeReadyAtSeconds;
     out += why.onCooldownThroughout
       ? ` | purge on cooldown for the whole buff (ready ${fmtTime(cdWholeSecond(w.purgeReadyAtSeconds))}) — not actionable`

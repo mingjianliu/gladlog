@@ -175,7 +175,8 @@ export function scopedMissedPurgeInstances(
               })
             : "",
           reach: noReachNote(w, lang),
-          cd: why.onCooldownThroughout
+          // (a return nobody dates is not "for the whole of it")
+          cd: why.onCooldownThroughout && w.purgeReadyAtSeconds !== Infinity
             ? translate(lang, "report.dispel.toolOnCdThroughout")
             : "",
           notActionable: notActionable
