@@ -18,17 +18,29 @@
  * finisher mostly needed its seconds to be ready at all. So the line is
  * drawn at 2 ms.
  *
- * The seconds move only when the button was already back at the finisher's
- * own instant. They had nothing to act on there, so a reading taken before
- * the press is the same with and without the move.
+ * The seconds go to the press only when the button was already back at the
+ * finisher's own instant. They had nothing to act on there, so a reading
+ * taken before the press is the same with and without the move. A button
+ * that needed them to be pressed keeps them on the cooldown before. Either
+ * way they count once.
+ *
+ * The rule is for another button's finisher logged before the press. One
+ * logged at or after the press's own row - mostly the button itself being the
+ * finisher, 2052 presses in those 59 logs - keeps the ledger's older reading:
+ * the press takes the seconds, and the cooldown before, read over the whole
+ * round, is back at the press at the latest. That return is hindsight, not
+ * evidence that the model was right (16 of the 2052 were pressed earlier than
+ * modelled).
+ *
+ * Buttons with charges are left alone: no log read so far has a finisher
+ * 0-2 ms before a Grappling Hook.
  */
 export const SAME_INSTANT_CREDIT_MS = 2;
 
 /** The marked give-backs of `triggers` that belong to the press at
- * `pressSeconds`: logged before it by at most `SAME_INSTANT_CREDIT_MS`, with
- * the pool already back at that moment (`wasReadyAt`). Times are seconds of
- * one real clock. A give-back in the press's own millisecond is not listed:
- * the readers count it on that press already. */
+ * `pressSeconds`: logged before it by at most `SAME_INSTANT_CREDIT_MS` with
+ * the cooldown already back at that moment (`wasReadyAt`). Times are seconds
+ * of one real clock. */
 export function creditsForPress<
   G extends { atSeconds: number; landsOnPressAfter?: true },
 >(
@@ -40,38 +52,23 @@ export function creditsForPress<
     if (!g.landsOnPressAfter) return false;
     const gapMs = Math.round((pressSeconds - g.atSeconds) * 1000);
     return (
-      gapMs > 0 && gapMs <= SAME_INSTANT_CREDIT_MS && wasReadyAt(g.atSeconds)
+      gapMs >= 0 && gapMs <= SAME_INSTANT_CREDIT_MS && wasReadyAt(g.atSeconds)
     );
   });
 }
 
-/** The same rule for a pool of charges: a marked give-back that found the
- * pool full is moved onto the press right after it, whose recharge it acts
- * on (`afterSpend`). One that found a charge recharging stays where it is.
- * `isFullAt` reads the pool with the give-backs already placed before it. No
- * log read so far has such a pair on a charge pool (Grappling Hook): unit
- * tests only. */
-export function creditsOnChargePool<
-  G extends {
-    atSeconds: number;
-    landsOnPressAfter?: true;
-    afterSpend?: true;
-  },
->(
-  triggers: readonly G[],
-  pressSeconds: readonly number[],
-  isFullAt: (atSeconds: number, before: readonly G[]) => boolean,
-): G[] {
-  const placed: G[] = [];
-  for (const g of triggers) {
-    const press = pressSeconds.find(
-      (p) => creditsForPress([g], p, () => true).length > 0,
-    );
-    placed.push(
-      press !== undefined && isFullAt(g.atSeconds, placed)
-        ? { ...g, atSeconds: press, afterSpend: true as const }
-        : g,
-    );
-  }
-  return placed;
+type Row = { spellId?: string | null; lineIndex?: number };
+
+/** Whether the cast that earned a give-back was logged at or after the first
+ * of `pressRows`, a button's own rows of that millisecond. Without line
+ * numbers only the button itself is known not to come before its press. */
+export function spentFromPressOn(
+  spent: Row,
+  pressRows: readonly Row[],
+): boolean {
+  if (!pressRows.length) return false;
+  const lines = pressRows.map((r) => r.lineIndex);
+  if (spent.lineIndex === undefined || lines.some((l) => l === undefined))
+    return pressRows.some((r) => r.spellId === spent.spellId);
+  return spent.lineIndex >= Math.min(...(lines as number[]));
 }

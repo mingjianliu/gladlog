@@ -17,7 +17,7 @@ import {
   pressReadyAgainAtSeconds,
   unitCooldownEntry,
 } from "../src/utils/cooldowns";
-import { creditsForPress } from "../src/utils/sameInstantCredit";
+import { creditsForPress, spentFromPressOn } from "../src/utils/sameInstantCredit";
 import {
   makeAuraEvent,
   makeSpellCastEvent,
@@ -108,7 +108,7 @@ describe("single charge: Sprint, 60 s, 0.8 s a point", () => {
       ]),
     ).toBeCloseTo(90, 6);
   });
-  it("in its own millisecond: counted once, as before", () => {
+  it("in its own millisecond, no cooldown before: the press takes it", () => {
     expect(
       back(SPRINT, 30_000, [
         [DISPATCH, 30_000, 7],
@@ -164,6 +164,59 @@ describe("single charge: Sprint, 60 s, 0.8 s a point", () => {
     ).toBeCloseTo(90 - 7.28, 6);
   });
 
+  describe("in the press's own millisecond a give-back counts once", () => {
+    // codex review of 3d9261839, finding 1: back at 61 s, 53 s after the
+    // Dispatch at 36 s; the one at 45 s makes the press of that millisecond
+    // possible, so the new cooldown runs its full 60 s
+    const SUPERCHARGED = {
+      talents: [
+        IMPROVED_SPRINT,
+        { id1: 90639, id2: 112525, count: 2 },
+        { id1: 90638, id2: 112523, count: 1 },
+      ],
+    };
+    const cast: Cast[] = [
+      [SPRINT, 1_000],
+      [ADRENALINE_RUSH, 31_000],
+      [DISPATCH, 36_000, 7],
+      [DISPATCH, 45_000, 7],
+      [SPRINT, 45_000],
+    ];
+    it("the cooldown before needed it: it stays there", () => {
+      expect(back(SPRINT, 1_000, cast, SUPERCHARGED)).toBeCloseTo(45, 6);
+      expect(back(SPRINT, 45_000, cast, SUPERCHARGED)).toBeCloseTo(105, 6);
+    });
+    it("the cooldown before was back: the press takes it", () => {
+      const casts: Cast[] = [
+        [SPRINT, 0],
+        [DISPATCH, 70_000, 7],
+        [SPRINT, 70_000],
+      ];
+      expect(back(SPRINT, 0, casts)).toBeCloseTo(60, 6);
+      expect(back(SPRINT, 70_000, casts)).toBeCloseTo(124.4, 6);
+    });
+    // not this rule's: both read as on 5b134d53e, where the cooldown before
+    // is back at the press at the latest
+    it("the finisher's row comes after the press: the older reading", () => {
+      const casts: Cast[] = [
+        [SPRINT, 0],
+        [SPRINT, 57_000],
+        [DISPATCH, 57_000, 7],
+      ];
+      expect(back(SPRINT, 0, casts)).toBeCloseTo(57, 6);
+      expect(back(SPRINT, 57_000, casts)).toBeCloseTo(111.4, 6);
+    });
+    it("the button is the finisher: the older reading", () => {
+      const casts: Cast[] = [
+        [BTE, 0, 7],
+        [BTE, 37_000, 7],
+      ];
+      // modelled at 45 - 5.6 = 39.4 s, pressed at 37 s
+      expect(back(BTE, 0, casts, { talents: [] })).toBeCloseTo(37, 6);
+      expect(back(BTE, 37_000, casts, { talents: [] })).toBeCloseTo(76.4, 6);
+    });
+  });
+
   // Green on the ledger before this rule too: asked 1 ms before the press
   // (the finisher's row is in, the press is not), "is it back" has the same
   // answer, and the rows that follow do not change it.
@@ -203,55 +256,50 @@ it("a finisher that is the button itself counts once on its own cooldown", () =>
   expect(back(BTE, 30_000, [[BTE, 30_000, 7]])).toBeCloseTo(69.4, 6);
 });
 
-describe("two charges: Grappling Hook, 45 s a charge", () => {
-  const o = { talents: [THRILL_SEEKING] };
-  const at = (casts: Cast[], s: number) =>
-    cdChargesReadyAt(ledger(HOOK, casts, o), s);
-  it("has two charges here", () => {
-    expect(ledger(HOOK, [[HOOK, 10_000]], o).charges).toBe(2);
-  });
-  it("the pool was full: the credit acts on the recharge the press starts", () => {
-    const casts: Cast[] = [
+// Out of scope on purpose: no log read so far has a finisher 0-2 ms before a
+// Grappling Hook, so a pool of charges keeps the ledger's old reading.
+it("two charges (Grappling Hook): a finisher 1 ms before a press on a full pool is lost, as before", () => {
+  const e = ledger(
+    HOOK,
+    [
       [DISPATCH, 29_999, 7],
       [HOOK, 30_000],
-    ];
-    // 75 s without the credit, 69.4 s with it
-    expect(at(casts, 68)).toBe(1);
-    expect(at(casts, 70)).toBe(2);
-  });
-  it("3 ms before, pool full: lost, as before", () => {
-    const casts: Cast[] = [
-      [DISPATCH, 29_997, 7],
-      [HOOK, 30_000],
-    ];
-    expect(at(casts, 74)).toBe(1);
-    expect(at(casts, 76)).toBe(2);
-  });
-  it("a charge was recharging: the credit stays on it, once", () => {
-    const casts: Cast[] = [
-      [HOOK, 0],
-      [DISPATCH, 29_999, 7],
-      [HOOK, 30_000],
-    ];
-    // first charge back at 39.4 s, the second 45 s later
-    expect(at(casts, 38)).toBe(0);
-    expect(at(casts, 40)).toBe(1);
-    expect(at(casts, 83)).toBe(1);
-    expect(at(casts, 85)).toBe(2);
-  });
+    ],
+    { talents: [THRILL_SEEKING] },
+  );
+  expect(e.charges).toBe(2);
+  expect(cdChargesReadyAt(e, 74)).toBe(1);
+  expect(cdChargesReadyAt(e, 76)).toBe(2);
 });
 
 describe("the rule itself", () => {
   const g = { atSeconds: 9.999, seconds: 5, landsOnPressAfter: true as const };
-  it("needs the mark, a press after it within 2 ms, and a pool that was back", () => {
-    expect(creditsForPress([g], 10, () => true)).toEqual([g]);
-    expect(creditsForPress([g], 10.001, () => true)).toEqual([g]);
-    expect(creditsForPress([g], 10.002, () => true)).toEqual([]);
-    expect(creditsForPress([g], 9.999, () => true)).toEqual([]);
-    expect(creditsForPress([g], 9.998, () => true)).toEqual([]);
-    expect(creditsForPress([g], 10, () => false)).toEqual([]);
+  const ready = () => true;
+  const not = () => false;
+  it("needs the mark, a press 0-2 ms after it, and a cooldown that was back", () => {
+    expect(creditsForPress([g], 9.999, ready)).toEqual([g]);
+    expect(creditsForPress([g], 10, ready)).toEqual([g]);
+    expect(creditsForPress([g], 10.001, ready)).toEqual([g]);
+    expect(creditsForPress([g], 10.002, ready)).toEqual([]);
+    expect(creditsForPress([g], 9.998, ready)).toEqual([]);
+    expect(creditsForPress([g], 9.999, not)).toEqual([]);
+    expect(creditsForPress([g], 10, not)).toEqual([]);
     expect(
-      creditsForPress([{ atSeconds: 9.999, seconds: 5 }], 10, () => true),
+      creditsForPress([{ atSeconds: 9.999, seconds: 5 }], 10, ready),
     ).toEqual([]);
+  });
+  it("row order in one millisecond", () => {
+    const press = [{ spellId: SPRINT, lineIndex: 7 }];
+    const spent = (lineIndex?: number, spellId = DISPATCH) => ({
+      spellId,
+      lineIndex,
+    });
+    expect(spentFromPressOn(spent(6), press)).toBe(false);
+    expect(spentFromPressOn(spent(8), press)).toBe(true);
+    expect(spentFromPressOn(spent(7, SPRINT), press)).toBe(true);
+    expect(spentFromPressOn(spent(8), [])).toBe(false);
+    // no line numbers: only the button itself is known not to come before
+    expect(spentFromPressOn(spent(), press)).toBe(false);
+    expect(spentFromPressOn(spent(undefined, SPRINT), press)).toBe(true);
   });
 });

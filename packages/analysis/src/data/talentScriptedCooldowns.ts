@@ -521,7 +521,7 @@ export interface IPowerSpendTrigger {
     set: string;
     durationMs: number;
   };
-  /** the give-back acts on a button pressed up to
+  /** the give-back may act on a button pressed up to
    * `SAME_INSTANT_CREDIT_MS` after the spending cast's row
    * (utils/sameInstantCredit.ts has the evidence) */
   landsOnPressAfter?: true;
@@ -3232,8 +3232,8 @@ export interface IEventTrigger {
    * of them, read without that press, is read without this too
    * (`cooldownViewBefore`) */
   earnedByCastIds?: readonly string[];
-  /** `IPowerSpendTrigger.landsOnPressAfter` */
-  landsOnPressAfter?: true;
+  /** `IPowerSpendTrigger.landsOnPressAfter`: the spending cast's own row */
+  landsOnPressAfter?: { spellId: string; lineIndex?: number };
 }
 
 /**
@@ -4274,7 +4274,14 @@ export function powerSpendTriggers(
       out.push({
         atMs: e.logLine.timestamp,
         seconds: (cost / units) * mult,
-        ...(p.landsOnPressAfter ? { landsOnPressAfter: true as const } : {}),
+        ...(p.landsOnPressAfter
+          ? {
+              landsOnPressAfter: {
+                spellId: id,
+                lineIndex: e.logLine.lineIndex,
+              },
+            }
+          : {}),
       });
   }
   return out;
