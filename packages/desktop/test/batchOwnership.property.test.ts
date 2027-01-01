@@ -1,3 +1,4 @@
+import { METRIC_REVISIONS } from "@gladlog/analysis/src/compare/metricRevisions";
 import { AsyncLocalStorage } from "async_hooks";
 import { createHash } from "crypto";
 import { EventEmitter } from "events";
@@ -140,6 +141,7 @@ const packs = [
   },
 ];
 const corpus = {
+  metricRevisions: METRIC_REVISIONS,
   wowPatchVersion: "12.1.0.68629",
   builtAt: "now",
   sourceFloor: 2300,

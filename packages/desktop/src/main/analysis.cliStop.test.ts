@@ -14,10 +14,10 @@ import { COMPARE_PROMPT_VERSION } from "@gladlog/analysis/src/compare/buildExemp
 import { METRIC_REVISIONS } from "@gladlog/analysis/src/compare/metricRevisions";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { __letStrangersAsk } from "./aiQuit";
 import type { SentPayload } from "../../test/support/sentPayload";
 import { stopAllAiActivity } from "./ai";
 import { listAiDebug } from "./aiDebugLog";
+import { __letStrangersAsk } from "./aiQuit";
 import { createAnalysisService } from "./analysis";
 import { createBatchOwnership } from "./batchOwnership";
 import { createCoachChatService } from "./coachChat";
@@ -1730,6 +1730,7 @@ describe("答好了、留下了工作进程:每一种会存结果的功能", () 
         ...deps(dir),
         loadCorpus: () =>
           ({
+            metricRevisions: METRIC_REVISIONS,
             wowPatchVersion: "12.1.0.68629",
             buildGroups: {},
             cells: [cell],

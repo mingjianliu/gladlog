@@ -1,4 +1,5 @@
 import type { ReferenceCorpus } from "@gladlog/analysis";
+import { METRIC_REVISIONS } from "@gladlog/analysis/src/compare/metricRevisions";
 import { existsSync, mkdtempSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -24,6 +25,7 @@ const cell = {
 /** A finer cell, which only a request with the hero group finds. */
 const oracle = { ...cell, buildGroup: "Oracle" };
 const corpus: ReferenceCorpus = {
+  metricRevisions: METRIC_REVISIONS,
   wowPatchVersion: "12.1.0.68629",
   builtAt: "now",
   sourceFloor: 2300,

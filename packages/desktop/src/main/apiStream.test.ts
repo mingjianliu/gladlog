@@ -1,4 +1,5 @@
 import type { ReferenceCorpus } from "@gladlog/analysis";
+import { METRIC_REVISIONS } from "@gladlog/analysis/src/compare/metricRevisions";
 import { existsSync, mkdtempSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -215,6 +216,7 @@ describe("对比服务接真的流", () => {
       getSettings: () => ({ anthropicApiKey: "k", wowDirectory: null }),
       loadCorpus: () =>
         ({
+          metricRevisions: METRIC_REVISIONS,
           wowPatchVersion: "12.1.0.68629",
           builtAt: "now",
           sourceFloor: 2300,

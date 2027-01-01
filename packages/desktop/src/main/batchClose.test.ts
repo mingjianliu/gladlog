@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { METRIC_REVISIONS } from "@gladlog/analysis/src/compare/metricRevisions";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // 批量在跑时关窗。窗口没了,应用就在退出(window-all-closed):本地 CLI 已经答完、
@@ -114,6 +115,7 @@ const compareInput = {
   wowBuild: "12.1.0.68629",
 };
 const corpus = {
+  metricRevisions: METRIC_REVISIONS,
   wowPatchVersion: "12.1.0.68629",
   buildGroups: {},
   cells: [
