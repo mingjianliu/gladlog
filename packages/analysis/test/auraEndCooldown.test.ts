@@ -5,6 +5,7 @@ import {
   auraHeldCooldownSeconds,
   cooldownBeginOf,
 } from "../src/utils/auraEndCooldown";
+import { extractStasisEvents } from "../src/utils/combatStates";
 import {
   cdAvailableAt,
   cdSecondsUntilReady,
@@ -163,4 +164,33 @@ describe("the ledger reads a buff-held cooldown from the buff's end", () => {
     ]);
     expect(e.maxChargesDetected).toBe(1);
   });
+});
+
+describe("one reading of when Stasis stopped storing (predicate-index: dropAuraRebroadcasts)", () => {
+  it.each([0, 1, 2, 5, 6])(
+    "the buff back %i ms after its REMOVED: the store window and the cooldown end together",
+    (gapMs) => {
+      const unit = makeUnit("p1", {
+        spec: CombatUnitSpec.Evoker_Preservation,
+        spellCastEvents: [
+          makeSpellCastEvent(STASIS, at(10), "p1", "Me", "p1"),
+          makeSpellCastEvent("364343", at(12), "p1", "Me", "p1"),
+        ],
+        auraEvents: [
+          aura(LogEvent.SPELL_AURA_APPLIED, STASIS, 10),
+          aura(LogEvent.SPELL_AURA_REMOVED_DOSE, STASIS, 12),
+          aura(LogEvent.SPELL_AURA_REMOVED, STASIS, 15),
+          aura(LogEvent.SPELL_AURA_APPLIED, STASIS, 15 + gapMs / 1000),
+          aura(LogEvent.SPELL_AURA_REMOVED, STASIS, 22),
+        ],
+      });
+      const combat = { startTime: T0, endTime: at(300), units: { p1: unit } };
+      const stored = extractStasisEvents(unit, combat as never)[0]!;
+      const begin = cooldownBeginOf(unit, STASIS, at(10), at(300));
+      expect(begin).toEqual({
+        kind: "ended",
+        atMs: at(stored.storedSeconds),
+      });
+    },
+  );
 });

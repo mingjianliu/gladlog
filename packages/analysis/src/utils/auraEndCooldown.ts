@@ -1,5 +1,7 @@
 import { type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 
+import { dropAuraRebroadcasts } from "./auraRebroadcast";
+
 /**
  * Buttons whose cooldown starts when their own buff leaves the caster, not
  * at the press. DB2 12.1.7.71319, SpellMisc.Attributes_0 bit 0x02000000
@@ -27,9 +29,6 @@ export const COOLDOWN_FROM_AURA_END: ReadonlyMap<string, string> = new Map([
 
 /** The buff's APPLIED row is written beside the press. */
 const APPLIED_BESIDE_PRESS_MS = 100;
-/** Stasis re-stocks its buff while it stores: REMOVED and APPLIED in one
- * millisecond (293 times in the 214 logs). Such a REMOVED is no end. */
-const RESTOCK_MS = 5;
 
 type AuraHolder = Pick<ICombatUnit, "id" | "auraEvents">;
 
@@ -45,6 +44,10 @@ export type CooldownBegin =
 /**
  * When the cooldown of a press at `pressMs` began, as the rows up to
  * `untilMs` show it; undefined for a spell the table does not rule.
+ * Stasis's buff is re-broadcast while it stores (REMOVED then APPLIED, 276
+ * times in one millisecond and 17 times 1 ms apart in the 214 logs, never
+ * 2-50 ms): `dropAuraRebroadcasts` says which REMOVED is no end, as it does
+ * for the store window (`extractStasisEvents`).
  * Rows are picked by their own time, never by their place at the end of the
  * list, so a round read whole and one cut at `untilMs` answer alike.
  */
@@ -57,32 +60,24 @@ export function cooldownBeginOf(
 ): CooldownBegin | undefined {
   const auraId = COOLDOWN_FROM_AURA_END.get(spellId);
   if (!auraId) return undefined;
-  const rows = unit.auraEvents.filter(
-    (a) =>
-      a.spellId === auraId &&
-      a.destUnitId === unit.id &&
-      a.srcUnitId === unit.id &&
-      a.logLine.timestamp >= pressMs - APPLIED_BESIDE_PRESS_MS &&
-      a.logLine.timestamp <= untilMs,
+  const rows = dropAuraRebroadcasts(
+    unit.auraEvents.filter(
+      (a) =>
+        a.spellId === auraId &&
+        a.destUnitId === unit.id &&
+        a.srcUnitId === unit.id &&
+        a.logLine.timestamp >= pressMs - APPLIED_BESIDE_PRESS_MS &&
+        a.logLine.timestamp <= untilMs,
+    ),
   );
-  const applied = (a: (typeof rows)[number]) =>
-    a.logLine.event === LogEvent.SPELL_AURA_APPLIED;
   const up = rows.findIndex(
     (a) =>
-      applied(a) &&
+      a.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
       Math.abs(a.logLine.timestamp - pressMs) <= APPLIED_BESIDE_PRESS_MS,
   );
   if (up < 0) return { kind: "unknown" };
   const end = rows.find(
-    (a, i) =>
-      i > up &&
-      a.logLine.event === LogEvent.SPELL_AURA_REMOVED &&
-      !rows.some(
-        (b, j) =>
-          j > i &&
-          applied(b) &&
-          b.logLine.timestamp - a.logLine.timestamp <= RESTOCK_MS,
-      ),
+    (a, i) => i > up && a.logLine.event === LogEvent.SPELL_AURA_REMOVED,
   );
   if (end && end.logLine.timestamp <= nextPressMs)
     return { kind: "ended", atMs: Math.max(pressMs, end.logLine.timestamp) };
