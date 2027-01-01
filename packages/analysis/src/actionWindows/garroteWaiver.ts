@@ -2,7 +2,7 @@ import { type ICombatUnit, type ISpellEvent, LogEvent } from "@gladlog/parser-co
 
 import { cooldownWaivers } from "../data/replayRechargeRules";
 import { recordedPassiveRank } from "../utils/talentOwnership";
-import { recentRemoval } from "./grantTiming";
+import { recentRemoval, withinGrantWindow } from "./grantTiming";
 
 const rule = cooldownWaivers.find(r => r.spellId === "703")!;
 export const garroteWaiver = {
@@ -32,7 +32,9 @@ export function possibleGarroteWaiver(unit: ICombatUnit, past: ISpellEvent, ms: 
   const stealth = rows.filter(a => a.spellId === garroteWaiver.stealth).at(-1);
   if (recentRemoval(past.timestamp, stealth)) return stealth;
   if (stealth?.logLine.event === LogEvent.SPELL_AURA_APPLIED) return stealth;
+  // 900 late removals in 2,296 rank-adjusted pairs, at most 247 ms.
   const edge = rows.filter(a => a.spellId === rule.source).at(-1);
   if (recentRemoval(past.timestamp, edge)) return edge;
-  if (edge?.logLine.event === LogEvent.SPELL_AURA_APPLIED && past.timestamp - edge.timestamp < duration) return edge;
+  if (edge?.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
+      withinGrantWindow(past.timestamp - edge.timestamp, duration, 247)) return edge;
 }

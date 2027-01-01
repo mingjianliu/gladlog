@@ -142,7 +142,7 @@ it("追溯潜行期强化锁喉，重复施加不叠层，同毫秒按行截断"
   expect(read()).toBeUndefined();
 });
 
-it("浩劫复仇回避只在本人规避行动的三秒授权内撤回否定", () => {
+it("浩劫复仇回避为本人规避行动保留移除延迟", () => {
   const first = makeSpellCastEvent("198793", start + 5000, actor, "self", actor);
   const gain = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "444929", start + 5000, actor, actor, "BUFF");
   const off = makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, "444929", start + 6144, actor, actor, "BUFF");
@@ -159,7 +159,67 @@ it("浩劫复仇回避只在本人规避行动的三秒授权内撤回否定", (
   expect(read(6244)?.state).toBe("unknown");
   expect(read(6245)).toBeUndefined();
   expect(read(6143, false)).toBeUndefined();
-  expect(read(8000, true, false)).toBeUndefined();
+  expect(read(8016, true, false)?.state).toBe("unknown");
+  expect(read(8017, true, false)).toBeUndefined();
   gain.srcUnitId = "other";
   expect(read(6143)).toBeUndefined();
+});
+
+it.each([
+  [160058, 166258, 173534],
+  [160983, 169923, 176282],
+  [67995, 69404, 75753],
+])("虚空步移除前仍保留授权，前次消耗 %i", (spent, gained, query) => {
+  const mark = (event: LogEvent, at: number) =>
+    makeAuraEvent(event, "1223157", start + at, actor, actor, "BUFF");
+  const cast = (at: number) => makeSpellCastEvent("198793", start + at, actor, "self", actor);
+  const chained = spent === 67995;
+  const unit = makeUnit(actor, {
+    spec: CombatUnitSpec.DemonHunter_Devourer, class: CombatUnitClass.DemonHunter,
+    info: { talents: [{ id1: 108136, id2: 133531, count: 1 }] },
+    spellCastEvents: chained ? [cast(65346), cast(spent)] : [cast(spent)],
+    auraEvents: [
+      ...(chained ? [mark(LogEvent.SPELL_AURA_APPLIED, 67804), mark(LogEvent.SPELL_AURA_REMOVED, 68011)] : []),
+      mark(LogEvent.SPELL_AURA_APPLIED, gained),
+    ],
+  });
+  const read = (at: number) =>
+    temporaryCharge(unit, "198793", unit.spellCastEvents.at(-1), start + at, start)?.state;
+  for (const at of [query, gained + 5999, gained + 6000, gained + 6001, gained + 7277]) {
+    expect(read(at)).toBe("unknown");
+  }
+  expect(read(gained + 7278)).toBe(chained ? "restricted" : undefined);
+  unit.auraEvents.push(mark(LogEvent.SPELL_AURA_REMOVED, query + 1) as typeof unit.auraEvents[number]);
+  expect(read(query + 1)).toBe("unknown");
+  const combat = { startTime: start, endTime: start + 200000, units: { [actor]: unit },
+    rawLines: [], startInfo: {} } as unknown as AtomicArenaCombat;
+  const clock = () => start;
+  const cooldown = buildActionCooldown(combat, unit, clock);
+  const forced = Object.assign((...args: Parameters<typeof cooldown>) => ({
+    ...cooldown(...args), state: "restricted" as const,
+  }), cooldown);
+  const presses = [...unit.spellCastEvents, cast(query + 1) as ISpellEvent];
+  const { conflicts } = verifyActualPresses(combat, new Map([[actor, {
+    unit, presses, cooldown: forced, clock,
+  }]]), new Set());
+  expect(conflicts.at(-1)).toMatchObject({ ms: start + query, context: "temporary-charge" });
+  expect(read(query + 102)).toBe(chained ? "restricted" : undefined);
+});
+
+it.each([
+  cases[0],
+  cases[1],
+])("免耗只在实测延迟上界内保留歧义 %s", (id, aura, spec, cls, id1, id2) => {
+  const read = (age: number) => {
+    const gain = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, aura, start + 1000, actor, actor, "BUFF");
+    const past = makeSpellCastEvent(id, start + 1000 + age, actor, "self", actor);
+    const unit = makeUnit(actor, {
+      spec, class: cls, info: { talents: [{ id1, id2, count: 1 }] },
+      spellCastEvents: [past], auraEvents: [gain],
+    });
+    return temporaryCharge(unit, id, unit.spellCastEvents[0], past.timestamp + 2000);
+  };
+  const limit = id === "703" ? 6247 : 30545;
+  expect(read(limit)?.state).toBe("unknown");
+  expect(read(limit + 1)).toBeUndefined();
 });

@@ -5,7 +5,7 @@ import { deathblow, possibleDeathblow } from "./deathblow";
 import { empyrealBlaze, remainingBlaze } from "./empyrealBlaze";
 import { evasiveAction, possibleEvasiveAction } from "./evasiveAction";
 import { garroteWaiver, possibleGarroteWaiver } from "./garroteWaiver";
-import { grantWait, recentRemoval } from "./grantTiming";
+import { grantWait, recentRemoval, withinGrantWindow } from "./grantTiming";
 import { shotInTheDark } from "./shotInTheDark";
 import { voidstep } from "./voidstep";
 
@@ -16,7 +16,7 @@ const grants = [
   deathblow,
   empyrealBlaze,
   garroteWaiver,
-];
+] as const;
 export const temporaryChargeIds = () => [...new Set([
   ...grants.flatMap(g => [g.button, g.aura]), empyrealBlaze.trigger, garroteWaiver.stealth,
 ])];
@@ -41,12 +41,14 @@ export function temporaryCharge(
     a.spellId === grant.aura && a.auraType === "BUFF" && a.timestamp < ms && a.logLine.timestamp < ms)
     .sort((a, b) => a.timestamp - b.timestamp || (a.logLine.lineIndex ?? 0) - (b.logLine.lineIndex ?? 0));
   const duration = SPELL_EFFECTS_GENERATED[grant.aura]?.durationSeconds;
+  const removalLagMs = "removalLagMs" in grant ? grant.removalLagMs : 0;
   function possible(at: number, line?: number) {
     const last = rows.filter(a => a.timestamp < at || (a.timestamp === at &&
       (line == null || a.logLine.lineIndex == null || a.logLine.lineIndex < line))).at(-1);
     if ((grant === shotInTheDark || grant === voidstep) && recentRemoval(at, last)) return last;
     if (!last || last.logLine.event === LogEvent.SPELL_AURA_REMOVED ||
-        (duration && at - last.timestamp >= duration * 1000)) return;
+        (duration &&
+          !withinGrantWindow(at - last.timestamp, duration * 1000, removalLagMs))) return;
     return last;
   }
   const evidence = grant === evasiveAction ? possibleEvasiveAction(rows, ms, duration) :

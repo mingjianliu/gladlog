@@ -41,3 +41,9 @@ export function grantWait(
     refs: ["L" + paid.logLine.lineIndex, "paid:" + paid.timestamp, "continuous-since:" + since],
   };
 }
+
+// Latest paired removal lag in the 687-log 71319 sample. This only
+// withholds denials. Never extend positive stock or reset a timer.
+export function withinGrantWindow(ageMs: number, durationMs: number, removalLagMs: number) {
+  return ageMs <= durationMs + removalLagMs;
+}
