@@ -39,6 +39,7 @@ import {
 } from "../../utils/kickAudit";
 import { petCommands } from "../../utils/petCommands";
 import { fmtTime } from "../../utils/renderGrid";
+import { returnToSay } from "../../utils/stackReadiness";
 import { interruptImmuneWindows } from "../../utils/talentBehaviors";
 import { resolveSummonOwner, summonKindOf } from "../timelineHelpers";
 import type { TimelineCtx } from "./ctx";
@@ -331,19 +332,28 @@ export function emitKickEntries(
       // a holder of an on-interrupt talent (Coldthirst, Light of the Sun)
       // gets a press that interrupted its target back sooner
       // (`interruptBackAtMs` — the readiness predicate's own number)
-      const backAtSeconds =
+      const ledgerBackMs =
         staticKickCd !== undefined && enemyKicker && action.spellId
-          ? (interruptBackAtMs(
+          ? interruptBackAtMs(
               enemyKicker,
               action.spellId,
               action.logLine.timestamp,
               staticKickCd,
               // the shared cooldown model (GH #159 family 3, pipeline T366)
               ctx.params.combat,
-            ) -
-              matchStartMs) /
-            1000
+            )
           : undefined;
+      const backMs =
+        ledgerBackMs !== undefined && enemyKicker && action.spellId
+          ? returnToSay(
+              ledgerBackMs,
+              enemyKicker,
+              kickCastSpellId(action.spellId),
+              action.logLine.timestamp,
+            )
+          : null;
+      const backAtSeconds =
+        backMs === null ? undefined : (backMs - matchStartMs) / 1000;
       // T111 / R47: a haste-scaled kick (Protection's Avenger's Shield) is
       // back sooner than its unhasted base by an amount the log does not state
       const backSuffix =

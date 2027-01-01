@@ -42,7 +42,7 @@ analysis/src/analysis/candidates/cooldownTiming.ts#cdHoardedEvents	cooldown	cdRe
 analysis/src/analysis/candidates/cooldownTiming.ts#cdHoardedEvents	fallback	STANDING	5	menu	the card's buttons go through `applyUnknownPolicy`
 analysis/src/analysis/candidates/cooldownTiming.ts#evaluateSyncWindow	cooldown	cdReadiness	1	menu	the card's buttons go through `applyUnknownPolicy`
 analysis/src/analysis/candidates/cooldownTiming.ts#evaluateSyncWindow	fallback	STANDING	1	menu	the card's buttons go through `applyUnknownPolicy`
-analysis/src/analysis/candidates/cooldownTiming.ts#rawReturnAfter	cooldown	cooldownEntryExactAt	1	open	the ledger's return date on a sync window's card
+analysis/src/analysis/candidates/cooldownTiming.ts#rawReturnAfter	cooldown	cooldownEntryExactAt	1	ledger	its number is printed where the stack has the button down too (`returnToSay`, `downUndated`)
 analysis/src/analysis/candidates/cooldownTiming.ts#readyDefensiveCds	cooldown	cdReadiness	1	menu	the card's buttons go through `applyUnknownPolicy`
 analysis/src/analysis/candidates/cooldownTiming.ts#syncBlockedIntervals	control	pressBlockedIntervalsForSpells	1	menu	the card's buttons go through `applyUnknownPolicy`
 analysis/src/analysis/candidates/death.ts#externalCoversBeforeDeath	cooldown	externalNotReadySpans	1	menu	the card's buttons go through `applyUnknownPolicy`
@@ -59,7 +59,7 @@ analysis/src/analysis/candidates/kickPriority.ts#kickPriorityDecisionPoints	cool
 analysis/src/analysis/candidates/kickPriority.ts#kickPriorityDecisionPoints	fallback	STANDING	1	menu	the card's buttons go through `applyUnknownPolicy`
 analysis/src/analysis/candidates/kickPriority.ts#kickPriorityDecisionPoints	reach	canReachTargetAt	2	open	in reach of the enemy or the ally: geometry of its own, the reach stack is not asked
 analysis/src/analysis/candidates/kickPriority.ts#sayKey	fallback	STANDING	1	menu	the card's buttons go through `applyUnknownPolicy`
-analysis/src/analysis/candidates/massDispel.ts#allStrategicsSpent	cooldown	chargesAvailableAt	1	open	seconds to an answer that is back: whom a strategic cooldown covers
+analysis/src/analysis/candidates/massDispel.ts#allStrategicsSpent	cooldown	chargesAvailableAt	1	ledger	`today`, beside the stack's answer
 analysis/src/analysis/candidates/massDispel.ts#allStrategicsSpent	fallback	STANDING	1	menu	the card's buttons go through `applyUnknownPolicy`
 analysis/src/analysis/candidates/massDispel.ts#mdCycloneWindowEvents	fallback	STANDING	1	menu	the card's buttons go through `applyUnknownPolicy`
 analysis/src/analysis/candidates/shared.ts#filterIntentGuardEvidence	control	gcdLockedUntilS	1	ledger	`today`, beside the stack's answer
@@ -100,16 +100,18 @@ analysis/src/context/resourceSnapshot.ts#buildPlayerLoadout	cooldown	readyAfterR
 analysis/src/context/resourceSnapshot.ts#buildPlayerLoadout	cooldown	sum	4	fact	the presses themselves, or how a control did end
 analysis/src/context/resourceSnapshot.ts#buildResourceSnapshotOnce	cooldown	computeReadyNames	1	stack	
 analysis/src/context/resourceSnapshot.ts#buildResourceSnapshotOnce	trinket	.trinketUseTimes	1	fact	the presses themselves, or how a control did end
-analysis/src/context/resourceSnapshot.ts#chargeSuffixes	cooldown	cdChargesReadyAt	1	open	seconds left of a button known to be down: the ledger's number beside the stack's state
-analysis/src/context/resourceSnapshot.ts#chargeSuffixes	cooldown	chargesReadyCount	1	open	seconds left of a button known to be down: the ledger's number beside the stack's state
-analysis/src/context/resourceSnapshot.ts#chargesReadyCount	cooldown	cdChargesReadyAt	1	open	seconds left of a button known to be down: the ledger's number beside the stack's state
-analysis/src/context/resourceSnapshot.ts#isUntold	cooldown	resReadinessOf	1	stack	
+analysis/src/context/resourceSnapshot.ts#chargeSuffixes	cooldown	cdChargesReadyAt	1	ledger	its number is printed where the stack has the button down too (`returnToSay`, `downUndated`)
+analysis/src/context/resourceSnapshot.ts#chargeSuffixes	cooldown	chargesReadyCount	1	ledger	its number is printed where the stack has the button down too (`returnToSay`, `downUndated`)
+analysis/src/context/resourceSnapshot.ts#chargeSuffixes	cooldown	resReadinessOf	1	stack	
+analysis/src/context/resourceSnapshot.ts#chargesReadyCount	cooldown	cdChargesReadyAt	1	ledger	its number is printed where the stack has the button down too (`returnToSay`, `downUndated`)
+analysis/src/context/resourceSnapshot.ts#isUntold	cooldown	resReadinessOf	2	stack	
 analysis/src/context/resourceSnapshot.ts#positionalOutOfReachNames	reach	positionalWallReach	1	open	in reach of the enemy or the ally: geometry of its own, the reach stack is not asked
-analysis/src/context/resourceSnapshot.ts#remainingText	cooldown	cdLatestRemainingSeconds	1	open	seconds left of a button known to be down: the ledger's number beside the stack's state
-analysis/src/context/resourceSnapshot.ts#remainingText	cooldown	cdMaybeAvailableAt	1	open	seconds left of a button known to be down: the ledger's number beside the stack's state
-analysis/src/context/resourceSnapshot.ts#remainingText	cooldown	cdRealisedSecondsUntilReady	1	open	seconds left of a button known to be down: the ledger's number beside the stack's state
-analysis/src/context/resourceSnapshot.ts#remainingText	cooldown	cdSecondsUntilReady	1	open	seconds left of a button known to be down: the ledger's number beside the stack's state
-analysis/src/context/resourceSnapshot.ts#resEntryState	cooldown	cdMaybeAvailableAt	1	open	a button never pressed is ready after five seconds without a question
+analysis/src/context/resourceSnapshot.ts#remainingText	cooldown	cdLatestRemainingSeconds	1	ledger	its number is printed where the stack has the button down too (`returnToSay`, `downUndated`)
+analysis/src/context/resourceSnapshot.ts#remainingText	cooldown	cdMaybeAvailableAt	1	ledger	its number is printed where the stack has the button down too (`returnToSay`, `downUndated`)
+analysis/src/context/resourceSnapshot.ts#remainingText	cooldown	cdRealisedSecondsUntilReady	1	ledger	its number is printed where the stack has the button down too (`returnToSay`, `downUndated`)
+analysis/src/context/resourceSnapshot.ts#remainingText	cooldown	cdSecondsUntilReady	1	ledger	its number is printed where the stack has the button down too (`returnToSay`, `downUndated`)
+analysis/src/context/resourceSnapshot.ts#remainingText	cooldown	resReadinessOf	1	stack	
+analysis/src/context/resourceSnapshot.ts#resEntryState	cooldown	cdMaybeAvailableAt	1	ledger	its number is printed where the stack has the button down too (`returnToSay`, `downUndated`)
 analysis/src/context/resourceSnapshot.ts#resEntryState	cooldown	resStateOf	1	stack	an unknown is asked for first (`untold`) and left out
 analysis/src/context/resourceSnapshot.ts#resReadinessOf	cooldown	cdReadiness	1	stack	
 analysis/src/context/resourceSnapshot.ts#resStateOf	cooldown	resReadinessOf	1	stack	
@@ -126,7 +128,7 @@ analysis/src/context/timelineHelpers.ts#buildKillSequenceBlock	reach	positionalW
 analysis/src/context/timelineSections/ccOnEnemy.ts#emitCcOnEnemyEntries	trinket	.trinketState	2	fact	the presses themselves, or how a control did end
 analysis/src/context/timelineSections/ccOnEnemy.ts#emitCcOnEnemyEntries	trinket	.trinketUseTimes	5	fact	the presses themselves, or how a control did end
 analysis/src/context/timelineSections/healerCastGapFiller.ts#emitHealerCastGapFillerEntries	trinket	.trinketUseTimes	1	fact	the presses themselves, or how a control did end
-analysis/src/context/timelineSections/kick.ts#emitKickEntries	cooldown	interruptBackAtMs	1	open	"back m:ss" printed for a press
+analysis/src/context/timelineSections/kick.ts#emitKickEntries	cooldown	interruptBackAtMs	1	ledger	its number is printed where the stack has the button down too (`returnToSay`, `downUndated`)
 analysis/src/context/timelineSections/ownerCd.ts#emitOwnerCdEntries	control	spellPressBlockedAt	2	stack	
 analysis/src/context/timelineSections/ownerCd.ts#emitOwnerCdEntries	cooldown	computeEnemyInterruptAvailability	1	stack	an unknown is asked for first (`untold`) and left out
 analysis/src/context/timelineSections/ownerCd.ts#emitOwnerCdEntries	cooldown	isInterruptUsable	1	stack	an unknown is asked for first (`untold`) and left out
@@ -138,7 +140,7 @@ analysis/src/context/timelineSections/stateInputs.ts#prepareStateInputs	trinket	
 analysis/src/context/timelineSections/trinketCcOnTeam.ts#ccBreakAttribution	trinket	.trinketState	2	fact	the presses themselves, or how a control did end
 analysis/src/context/timelineSections/trinketCcOnTeam.ts#emitTrinketCcOnTeamEntries	trinket	.trinketState	7	stack	through `pvpTrinketStateAt`, whose unknown is `uncertain`
 analysis/src/context/timelineSections/trinketCcOnTeam.ts#emitTrinketCcOnTeamEntries	trinket	.trinketUseTimes	3	fact	the presses themselves, or how a control did end
-analysis/src/context/timelineSections/trinketCcOnTeam.ts#emitTrinketCcOnTeamEntries	trinket	lastTrinketPressBefore	1	open	the trinket at a control: on cooldown with seconds left, unused, "missed trinket window"
+analysis/src/context/timelineSections/trinketCcOnTeam.ts#emitTrinketCcOnTeamEntries	trinket	lastTrinketPressBefore	1	fact	the last press the log has
 analysis/src/utils/cannotCastIntervals.ts#actWindowFor	control	blockedForEverySpell	1	ledger	`today`, beside the stack's answer
 analysis/src/utils/cannotCastIntervals.ts#actWindowFor	control	namedCannotCastIntervals	1	stack	
 analysis/src/utils/cannotCastIntervals.ts#actWindowFor	fallback	STANDING	1	stack	the default of a `say` the caller passes
@@ -274,7 +276,8 @@ analysis/src/utils/deathOutcomeAnalysis.ts#lastPressBehindAvailability	cooldown	
 analysis/src/utils/deathOutcomeAnalysis.ts#lastPressBehindAvailability	fallback	STANDING	1	stack	the default of a `say` the caller passes
 analysis/src/utils/deathOutcomeAnalysis.ts#offCooldownForLastSeconds	cooldown	isAvailableAt	1	stack	asks through `isAvailableAt`
 analysis/src/utils/deathOutcomeAnalysis.ts#positionalWallReaches	reach	positionalWallReach	1	open	in reach of the enemy or the ally: geometry of its own, the reach stack is not asked
-analysis/src/utils/deathOutcomeAnalysis.ts#readyWhileFreeBeforeDeath	cooldown	.readyWindows	1	open	cheaper alternative: back long enough before the death
+analysis/src/utils/deathOutcomeAnalysis.ts#readyWhileFreeBeforeDeath	cooldown	.readyWindows	1	ledger	`today`, beside the stack's answer
+analysis/src/utils/deathOutcomeAnalysis.ts#readyWhileFreeBeforeDeath	cooldown	cdReadiness	1	stack	
 analysis/src/utils/deathOutcomeAnalysis.ts#wasSpellLockedOutThroughWindow	control	wasLockedOutThroughWindow	1	relay	its callers are rows
 analysis/src/utils/deathOutcomeAnalysis.ts#wasSpellLockedOutThroughWindow	cooldown	cdReadiness	1	stack	
 analysis/src/utils/deathOutcomeAnalysis.ts#wasSpellLockedOutThroughWindow	fallback	STANDING	1	stack	the default of a `say` the caller passes
@@ -314,12 +317,12 @@ analysis/src/utils/dispelAnalysis.ts#removalIdsInHandOver	fallback	STANDING	1	st
 analysis/src/utils/dispelAnalysis.ts#reverseMagicReadyForWindow	cooldown	castPricedRemovalOnCooldown	1	stack	
 analysis/src/utils/dispelAnalysis.ts#reverseMagicReadyForWindow	reach	anyDispellerReachable	1	open	in reach of the enemy or the ally: geometry of its own, the reach stack is not asked
 analysis/src/utils/dispelAnalysis.ts#targetSelfBlocked	control	dispellersBlockedMsInWindow	2	stack	
-analysis/src/utils/enemyCDs.ts#reconstructEnemyCDTimelineUncached	cooldown	pressReadyAgainAtSeconds	2	open	"back m:ss" of an enemy cooldown, and the burst windows cut with it
-analysis/src/utils/enemyCDs.ts#reconstructEnemyCDTimelineUncached	cooldown	sum	2	open	"back m:ss" of an enemy cooldown, and the burst windows cut with it
+analysis/src/utils/enemyCDs.ts#reconstructEnemyCDTimelineUncached	cooldown	pressReadyAgainAtSeconds	2	fact	nobody reads the number, only whether there is one
+analysis/src/utils/enemyCDs.ts#reconstructEnemyCDTimelineUncached	cooldown	sum	2	fact	nobody reads the number, only whether there is one
 analysis/src/utils/enemyInterrupts.ts#computeEnemyInterruptAvailability	control	castBlockingAuraAt	1	ledger	`today`, beside the stack's answer
 analysis/src/utils/enemyInterrupts.ts#computeEnemyInterruptAvailability	cooldown	interruptCooldownRemainingMs	1	stack	
 analysis/src/utils/enemyInterrupts.ts#computeEnemyInterruptAvailability	fallback	STANDING	1	stack	an unknown is asked for first (`untold`) and left out
-analysis/src/utils/enemyInterrupts.ts#interruptBackAtMs	cooldown	interruptModelAt	1	open	"back m:ss" printed for a press
+analysis/src/utils/enemyInterrupts.ts#interruptBackAtMs	cooldown	interruptModelAt	1	ledger	its number is printed where the stack has the button down too (`returnToSay`, `downUndated`)
 analysis/src/utils/enemyInterrupts.ts#interruptCooldownRemainingMs	cooldown	backAtMs	1	stack	
 analysis/src/utils/enemyInterrupts.ts#interruptCooldownRemainingMs	fallback	STANDING	1	stack	the default of a `say` the caller passes
 analysis/src/utils/enemyInterrupts.ts#interruptCooldownRemainingMsFromCasts	cooldown	chargeStateAt	1	ledger	`today`, beside the stack's answer
@@ -333,18 +336,22 @@ analysis/src/utils/enemyInterrupts.ts#interruptReadySinceMsFromCasts	cooldown	in
 analysis/src/utils/enemyInterrupts.ts#interruptUntold	cooldown	pressReadiness	1	stack	
 analysis/src/utils/enemyInterrupts.ts#singleChargeReadyMs	cooldown	sum	1	ledger	`today`, beside the stack's answer
 analysis/src/utils/gapClosers.ts#buttonReadiness	cooldown	unitCooldownReadiness	1	stack	
-analysis/src/utils/gapClosers.ts#buttonReadyAt	fallback	STANDING	1	open	asks the stack, an unknown is the ledger's word: the gap closer in hand
+analysis/src/utils/gapClosers.ts#buttonReadyAt	fallback	STANDING	1	stack	an unknown is claimed on the card (`gapClosersAway`)
 analysis/src/utils/gapClosers.ts#gapCloserButtonAt	cooldown	buttonReadyAt	1	stack	
-analysis/src/utils/healerExposureAnalysis.ts#analyzeHealerExposureAtBurst	control	stealthControlUsableAt	1	open	which enemy controls are a threat at the burst
-analysis/src/utils/healerExposureAnalysis.ts#analyzeHealerExposureAtBurst	cooldown	enemyCcOnCooldownAt	1	open	which enemy controls are a threat at the burst
-analysis/src/utils/healerExposureAnalysis.ts#analyzeHealerExposureAtBurst	cooldown	placingPressReadyAt	1	open	which enemy controls are a threat at the burst
+analysis/src/utils/healerExposureAnalysis.ts#analyzeHealerExposureAtBurst	control	stealthControlUsableAt	1	ledger	`today`, beside the stack's answer
+analysis/src/utils/healerExposureAnalysis.ts#analyzeHealerExposureAtBurst	cooldown	enemyCcOnCooldownAt	1	ledger	`today`, beside the stack's answer
+analysis/src/utils/healerExposureAnalysis.ts#analyzeHealerExposureAtBurst	cooldown	placingPressReadyAt	1	ledger	`today`, beside the stack's answer
 analysis/src/utils/healerExposureAnalysis.ts#analyzeHealerExposureAtBurst	trinket	.trinketState	1	stack	through `pvpTrinketStateAt`, whose unknown is `uncertain`
 analysis/src/utils/healerExposureAnalysis.ts#analyzeHealerExposureAtBurst	trinket	getTrinketStateAtSeconds	1	stack	through `pvpTrinketStateAt`, whose unknown is `uncertain`
+analysis/src/utils/healerExposureAnalysis.ts#enemyCcOnCooldownAt	cooldown	pressReadiness	1	stack	
+analysis/src/utils/healerExposureAnalysis.ts#enemyCcOnCooldownAt	fallback	STANDING	1	stack	
 analysis/src/utils/healerExposureAnalysis.ts#formatHealerExposureEntries	trinket	.trinketState	7	stack	through `pvpTrinketStateAt`, whose unknown is `uncertain`
 analysis/src/utils/healerExposureAnalysis.ts#getTrinketStateAtSeconds	trinket	pvpTrinketStateAt	1	stack	through `pvpTrinketStateAt`, whose unknown is `uncertain`
-analysis/src/utils/healerExposureAnalysis.ts#inHandSince	cooldown	chargeAvailabilityTransitions	1	open	which enemy controls are a threat at the burst
-analysis/src/utils/healerExposureAnalysis.ts#isEnemyInCC	control	hardCcAuraAt	1	open	which enemy controls are a threat at the burst
-analysis/src/utils/healerExposureAnalysis.ts#placingPressReadyAt	cooldown	unitCooldownAvailableAt	1	open	which enemy controls are a threat at the burst
+analysis/src/utils/healerExposureAnalysis.ts#inHandSince	cooldown	chargeAvailabilityTransitions	1	ledger	`today`, beside the stack's answer
+analysis/src/utils/healerExposureAnalysis.ts#isEnemyInCC	control	hardCcAuraAt	1	ledger	`today`, beside the stack's answer
+analysis/src/utils/healerExposureAnalysis.ts#placingPressReadyAt	cooldown	pressReadiness	1	stack	
+analysis/src/utils/healerExposureAnalysis.ts#placingPressReadyAt	cooldown	unitCooldownAvailableAt	1	ledger	`today`, beside the stack's answer
+analysis/src/utils/healerExposureAnalysis.ts#placingPressReadyAt	fallback	STANDING	1	stack	
 analysis/src/utils/healerOffenseAnalysis.ts#buildHealerOffenseSummary	control	buildCannotCastIntervals	1	open	the owner's blocked seconds: no spell is named, so the control stack is not asked
 analysis/src/utils/healerOffenseAnalysis.ts#ccBackForPressInSecond	cooldown	cdBackForPressInSecond	1	fact	the press itself is the proof that it was back
 analysis/src/utils/healerOffenseAnalysis.ts#ccBackForPressInSecond	cooldown	isCCReadyAt	1	stack	asked through `ccReadinessAt`; none of them on cooldown is said where one is untold
@@ -403,14 +410,14 @@ analysis/src/utils/losAnalysis.ts#losSweepInSight	reach	losBlockedOnEitherReadin
 analysis/src/utils/mitigationTiming.ts#analyzeMitigationTiming	cooldown	availabilityWindow	1	model	offered to studies, no reader in the product
 analysis/src/utils/noHealCast.ts#noHealStretchesBeforeFirstDeath	control	cannotCastIntervalsForSpells	1	stack	
 analysis/src/utils/noHealCast.ts#noHealStretchesBeforeFirstDeath	reach	pairInReachAt	1	open	in reach of the enemy or the ally: geometry of its own, the reach stack is not asked
-analysis/src/utils/offListPress.ts#extractHitNobodyControlPresses	cooldown	pressReadyAgainAtSeconds	1	open	"back m:ss" printed for a press
-analysis/src/utils/offListPress.ts#extractOffListPresses	cooldown	pressReadyAgainAtSeconds	2	open	"back m:ss" printed for a press
-analysis/src/utils/offensiveWindows.ts#computeOffensiveWindowsUncached	cooldown	.availableWindows	1	open	offensive overlap: the friendly cooldown available in a window
+analysis/src/utils/offListPress.ts#pressBackSeconds	cooldown	pressReadyAgainAtSeconds	1	ledger	its number is printed where the stack has the button down too (`returnToSay`, `downUndated`)
+analysis/src/utils/offensiveWindows.ts#computeOffensiveWindowsUncached	cooldown	.availableWindows	1	ledger	`today`, beside the stack's answer
+analysis/src/utils/offensiveWindows.ts#computeOffensiveWindowsUncached	cooldown	cdReadiness	2	stack	
 analysis/src/utils/offensiveWindows.ts#computeOffensiveWindowsUncached	cooldown	chargeAvailabilityTransitions	1	ledger	`today`, beside the stack's answer
 analysis/src/utils/offensiveWindows.ts#computeOffensiveWindowsUncached	cooldown	entryAvailabilityTransitions	1	ledger	`today`, beside the stack's answer
-analysis/src/utils/offensiveWindows.ts#computeOffensiveWindowsUncached	cooldown	kwAuraReadUnpressedInHand	1	open	an unpressed wall counts as in hand
+analysis/src/utils/offensiveWindows.ts#computeOffensiveWindowsUncached	cooldown	kwAuraReadUnpressedInHand	1	stack	
 analysis/src/utils/offensiveWindows.ts#computeOffensiveWindowsUncached	cooldown	standingFlips	2	stack	
-analysis/src/utils/offensiveWindows.ts#computeOffensiveWindowsUncached	cooldown	unpressedKitDefensiveInHand	2	open	an unpressed wall counts as in hand; the second use only names what will be asked
+analysis/src/utils/offensiveWindows.ts#computeOffensiveWindowsUncached	cooldown	unpressedKitDefensiveInHand	2	stack	
 analysis/src/utils/packRecovery.ts#packRecovery	cooldown	chargeStateAt	1	model	what the ledger and the stack are both built on
 analysis/src/utils/packRecovery.ts#packRecovery	cooldown	sum	1	model	what the ledger and the stack are both built on
 analysis/src/utils/positionAnalysis.ts#availability	cooldown	cdReadiness	1	ledger	`today`, beside the stack's answer
@@ -436,9 +443,12 @@ analysis/src/utils/rootReachability.ts#computeRootReachability	control	castBlock
 analysis/src/utils/rootReachability.ts#computeRootReachability	reach	canReachTargetAt	3	open	in reach of the enemy or the ally: geometry of its own, the reach stack is not asked
 analysis/src/utils/stackReadiness.ts#backAtMs	cooldown	pressReadiness	1	stack	both worlds where an unknown is dropped (`toldOf` / `killWindowsTold`)
 analysis/src/utils/stackReadiness.ts#backAtMs	fallback	STANDING	1	stack	both worlds where an unknown is dropped (`toldOf` / `killWindowsTold`)
+analysis/src/utils/stackReadiness.ts#returnToSay	cooldown	backAtMs	1	stack	
 analysis/src/utils/stackReadiness.ts#sayingHeld	fallback	STANDING	1	stack	both worlds where an unknown is dropped (`toldOf` / `killWindowsTold`)
 analysis/src/utils/stackReadiness.ts#toldAmong	fallback	STANDING	1	stack	both worlds where an unknown is dropped (`toldOf` / `killWindowsTold`)
 analysis/src/utils/stackReadiness.ts#toldOf	fallback	STANDING	1	stack	both worlds where an unknown is dropped (`toldOf` / `killWindowsTold`)
+analysis/src/utils/stealthControl.ts#meansInHandAt	cooldown	pressReadiness	1	stack	
+analysis/src/utils/stealthControl.ts#stealthControlUsableAt	fallback	STANDING	1	stack	
 analysis/src/utils/summonReachability.ts#summonReach	control	cannotCastIntervalsForSpells	1	open	in reach of the enemy or the ally: geometry of its own, the reach stack is not asked
 analysis/src/utils/summonReachability.ts#summonReach	reach	canReachTargetAt	1	open	in reach of the enemy or the ally: geometry of its own, the reach stack is not asked
 desktop/src/renderer/src/report/derive/keyMoments.ts#deriveKeyMomentsUncached	trinket	.trinketState	2	fact	the presses themselves, or how a control did end

@@ -88,9 +88,9 @@ import {
   INTERP_MAX_GAP_MS,
   LOS_SWEEP_SLACK_S,
 } from "./positionSampling";
-import { fmtTime } from "./renderGrid";
+import { fmtTime,toRenderSecond } from "./renderGrid";
 import { ccThreatRadiusYards, placingPressesOf } from "./spellRange";
-import { dropsUnknown } from "./stackReadiness";
+import { controlReading, dropsUnknown,pressReadiness, type Say, stackOn, STANDING, toldOf } from "./stackReadiness";
 import { KW_UNTARGETABLE_AURA_IDS, untargetableEndS } from "./stealthActionEnd";
 import {
   firstHostileInteractionMs,
@@ -770,12 +770,21 @@ export function placingPressReadyAt(
   combat: AtomicArenaCombat,
   pressId: string,
   atSeconds: number,
+  say: Say = STANDING,
 ): boolean {
-  return (
-    unitCooldownAvailableAt(enemy, combat, pressId, atSeconds, {
-      before: true,
-      atRenderSecond: true,
-    }) === true
+  const today = unitCooldownAvailableAt(enemy, combat, pressId, atSeconds, {
+    before: true,
+    atRenderSecond: true,
+  });
+  // (no such button on this enemy)
+  if (today === undefined || today === null) return false;
+  return say.ready(
+    pressReadiness(
+      today,
+      enemy,
+      pressId,
+      combat.startTime + toRenderSecond(atSeconds) * 1000,
+    ),
   );
 }
 
@@ -958,7 +967,8 @@ export function analyzeHealerExposureAtBurst(
       // such casters close in); the flat bound stays as the outer limit.
       const distance = distanceBetween(healerPos, enemyPos);
       if (distance > CC_MAX_CAST_RANGE_YARDS) continue;
-      if (isEnemyInCC(enemy, windowMs, ourSideIds)) continue;
+      const enemyInCC = isEnemyInCC(enemy, windowMs, ourSideIds);
+      if (!stackOn() && enemyInCC) continue;
 
       // Store the RAW position when one exists — the losBreak suggestion below
       // does pillar geometry and real samples beat interpolated points there.
@@ -993,23 +1003,61 @@ export function analyzeHealerExposureAtBurst(
         // per-bolt seconds on Capacitor Totem), the gate below does not —
         // its press rows are then the ledger's, its landings with no press
         // row still its own (codex 85-tk-L8-T356-1 #1)
-        const pressReady = combat
-          ? (press: string) =>
-              placingPressReadyAt(enemy, combat, press, window.fromSeconds)
-          : undefined;
-        const placedReady =
-          !!pressReady && placingPressesOf(spellId).some(pressReady);
-        if (
-          enemyCcOnCooldownAt(
-            enemy,
-            spellId,
-            matchStartMs,
-            window.fromSeconds,
-            allUnits ?? [healer],
-            placedReady,
-          )
-        )
-          continue;
+        const threatens = (say: Say): boolean => {
+          const pressReady = combat
+            ? (press: string) =>
+                placingPressReadyAt(
+                  enemy,
+                  combat,
+                  press,
+                  window.fromSeconds,
+                  say,
+                )
+            : undefined;
+          const placedReady =
+            !!pressReady && placingPressesOf(spellId).some(pressReady);
+          return (
+            !enemyCcOnCooldownAt(
+              enemy,
+              spellId,
+              matchStartMs,
+              window.fromSeconds,
+              allUnits ?? [healer],
+              placedReady,
+              say,
+            ) &&
+            (!stackOn() ||
+              say.ready(
+                controlReading(
+                  !enemyInCC,
+                  enemy,
+                  controlButtonOf(enemy, spellId).cooldownId ?? spellId,
+                  windowMs,
+                ),
+              )) &&
+            // a stealth-only control (Rake's stun) only with stealth up or a
+            // means to it in hand (user ruling 2026-10-26)
+            stealthControlUsableAt(
+              enemy,
+              spellId,
+              windowMs,
+              allUnits ?? [],
+              say,
+            ) &&
+            // every ready control that reaches, not one per DR family: a
+            // ready Shockwave kept a ready Storm Bolt off every list and out
+            // of the kit (fact8 D25, 969a6b07: cast 8×, 0 listed). A second
+            // control of a family carries the same DR, so the exposure label
+            // cannot move.
+            // a placed control (Capacitor Totem) reaches as far as its press
+            // could put it while that press is in hand (T356)
+            distance <=
+              ccThreatRadiusYards(enemy, spellId, pressReady, reachMoment)
+          );
+        };
+        // one the log does not settle is neither a threat nor `Safe`
+        const threat = toldOf(threatens);
+        if (threat === false) continue;
         // a control that cannot be aimed at the healer then (T305)
         if (!controlLandsOnHealer(targetability, spellId, enemy)) continue;
         // a control that lands only on creature types the healer is not
@@ -1020,21 +1068,6 @@ export function analyzeHealerExposureAtBurst(
         if (
           OUT_OF_COMBAT_ONLY_CONTROL_IDS.has(spellId) &&
           windowMs >= inCombatFromMs
-        )
-          continue;
-        // a stealth-only control (Rake's stun) only with stealth up or a
-        // means to it in hand (user ruling 2026-10-26)
-        if (!stealthControlUsableAt(enemy, spellId, windowMs, allUnits ?? []))
-          continue;
-        // every ready control that reaches, not one per DR family: a ready
-        // Shockwave kept a ready Storm Bolt off every list and out of the kit
-        // (fact8 D25, 969a6b07: cast 8×, 0 listed). A second control of a
-        // family carries the same DR, so the exposure label cannot move.
-        // a placed control (Capacitor Totem) reaches as far as its press
-        // could put it while that press is in hand (T356)
-        if (
-          distance >
-          ccThreatRadiusYards(enemy, spellId, pressReady, reachMoment)
         )
           continue;
         // Q2 at the window's instant — a control landing on that very ms is
@@ -1054,7 +1087,7 @@ export function analyzeHealerExposureAtBurst(
         }
         // asked after the cover: an aura that stops the control stops it on
         // either reading of the sightline (codex 85-tk-L13-T635-2)
-        if (disputed) {
+        if (disputed || threat === undefined) {
           disputedThreat = true;
           continue;
         }
@@ -1890,35 +1923,12 @@ function auraLandingsFrom(
     .sort((a, b) => a - b);
 }
 
-/**
- * fact2 (2026-10-20): whether the enemy's control `ccSpellId` (the landed
- * aura id, or the spec template's) is certainly on cooldown at the window's
- * opening instant — the threat list named Mighty Bash 4 s after a press with
- * a 60 s cooldown, and Sigil of Misery 33 s into its 120 s. The press is the
- * enemy's own SPELL_CAST_SUCCESS of that id or of a cast whose effect the
- * aura is by the cast's own DB2 name (`effectAuraViaName`: Sigil of Misery
- * 207684 → 207685, Ring of Frost 113724 → 82691);
- * the cooldown and charges are the enemy's talent-resolved ones
- * (`unitCooldownOf`) and the charge timeline is the shared one
- * (`inHandSince`). A press from the opening on still counts as a threat (it
- * is the control being thrown); one earlier in that second is spent (fact7
- * D23: Paralysis 0.9 s before Volley); without talents the base
- * cooldown could overstate the wait, so nothing is dropped then. A summon's
- * control pressed by the summon is never on the owner's cast list → kept.
- */
-export function enemyCcOnCooldownAt(
+/** The button behind a control: the casts this enemy pressed that are it, and
+ * the id whose cooldown it runs on (none: the control has no cooldown). */
+function controlButtonOf(
   enemy: ICombatUnit,
   ccSpellId: string,
-  matchStartMs: number,
-  /** the window's opening instant, seconds since the match began */
-  atSeconds: number,
-  /** the units the control can have landed on */
-  landingUnits: Iterable<ICombatUnit>,
-  /** the cooldown ledger has the button in hand (`placingPressReadyAt`,
-   * T356): its press rows are read there, with their cooldown reductions;
-   * only landings no press row explains still count here */
-  castsReadByLedger = false,
-): boolean {
+): { castIds: ReadonlySet<string>; cooldownId: string | undefined } {
   // the casts this enemy pressed that ARE this control's button: its own
   // id, a cast whose effect it is by DB2 name (Ring of Frost 113724 →
   // 82691, which lands on under 90 % of its casts, so the own-effect share
@@ -1949,6 +1959,80 @@ export function enemyCcOnCooldownAt(
         buttonAliasOf(enemy, e.spellId, e.logLine.timestamp, buttons))
     )
       castIds.add(e.spellId);
+  // the button's cooldown: a pressed id's first, else the control's own —
+  // the first that has one (Maim's stun aura 203123 has a row with no
+  // cooldown; its button 22570 carries the 30 s), else a cast whose effect
+  // the aura is (no press row of it at all in the round)
+  const cooldownId = [
+    ...castIds,
+    ...buttons,
+    ccSpellId,
+    ...castsOfEffectAura(ccSpellId),
+  ].find((id) => (unitCooldownOf(enemy, id)?.cooldownSeconds ?? 0) > 0);
+  return { castIds, cooldownId };
+}
+
+/**
+ * fact2 (2026-10-20): whether the enemy's control `ccSpellId` (the landed
+ * aura id, or the spec template's) is certainly on cooldown at the window's
+ * opening instant — the threat list named Mighty Bash 4 s after a press with
+ * a 60 s cooldown, and Sigil of Misery 33 s into its 120 s. The press is the
+ * enemy's own SPELL_CAST_SUCCESS of that id or of a cast whose effect the
+ * aura is by the cast's own DB2 name (`effectAuraViaName`: Sigil of Misery
+ * 207684 → 207685, Ring of Frost 113724 → 82691);
+ * the cooldown and charges are the enemy's talent-resolved ones
+ * (`unitCooldownOf`) and the charge timeline is the shared one
+ * (`inHandSince`). A press from the opening on still counts as a threat (it
+ * is the control being thrown); one earlier in that second is spent (fact7
+ * D23: Paralysis 0.9 s before Volley); without talents the base
+ * cooldown could overstate the wait, so nothing is dropped then. A summon's
+ * control pressed by the summon is never on the owner's cast list → kept.
+ */
+export function enemyCcOnCooldownAt(
+  enemy: ICombatUnit,
+  ccSpellId: string,
+  matchStartMs: number,
+  /** the window's opening instant, seconds since the match began */
+  atSeconds: number,
+  /** the units the control can have landed on */
+  landingUnits: Iterable<ICombatUnit>,
+  /** the cooldown ledger has the button in hand (`placingPressReadyAt`,
+   * T356): its press rows are read there, with their cooldown reductions;
+   * only landings no press row explains still count here */
+  castsReadByLedger = false,
+  say: Say = STANDING,
+): boolean {
+  const today = controlCoolingByPresses(
+    enemy,
+    ccSpellId,
+    matchStartMs,
+    atSeconds,
+    landingUnits,
+    castsReadByLedger,
+  );
+  const { cooldownId } = controlButtonOf(enemy, ccSpellId);
+  // (without a cooldown there is nothing to ask)
+  if (cooldownId === undefined) return today;
+  return !say.ready(
+    pressReadiness(
+      !today,
+      enemy,
+      cooldownId,
+      matchStartMs + atSeconds * 1000,
+    ),
+  );
+}
+
+/** The same by the presses and landings the log shows. */
+function controlCoolingByPresses(
+  enemy: ICombatUnit,
+  ccSpellId: string,
+  matchStartMs: number,
+  atSeconds: number,
+  landingUnits: Iterable<ICombatUnit>,
+  castsReadByLedger: boolean,
+): boolean {
+  const { castIds, cooldownId: cdId } = controlButtonOf(enemy, ccSpellId);
   const castPresses = [...castIds].flatMap((id) =>
     avoidanceCastSeconds(enemy, id, matchStartMs, atSeconds),
   );
@@ -1978,16 +2062,6 @@ export function enemyCcOnCooldownAt(
     .filter((t) => t < atSeconds)
     .sort((a, b) => a - b);
   if (presses.length === 0) return false;
-  // the button's cooldown: a pressed id's first, else the control's own —
-  // the first that has one (Maim's stun aura 203123 has a row with no
-  // cooldown; its button 22570 carries the 30 s), else a cast whose effect
-  // the aura is (no press row of it at all in the round)
-  const cdId = [
-    ...castIds,
-    ...buttons,
-    ccSpellId,
-    ...castsOfEffectAura(ccSpellId),
-  ].find((id) => (unitCooldownOf(enemy, id)?.cooldownSeconds ?? 0) > 0);
   const cd = cdId === undefined ? undefined : unitCooldownOf(enemy, cdId);
   if (!cd || !cd.talentsKnown || !(cd.cooldownSeconds > 0)) return false;
   // a cooldown the game shortens on the fly (Holy Words by Smite) is

@@ -70,7 +70,7 @@ import { fmtTime, toRenderSecond } from "../utils/renderGrid";
 import { affordableAt, type ManaFallback } from "../utils/resourceAt";
 import type { RosterSides } from "../utils/rosterSide";
 import { playableEndMs } from "../utils/roundEnd";
-import { dropsUnknown, PROVEN, type Readiness, readTogether, STANDING, untold } from "../utils/stackReadiness";
+import { dropsUnknown, holderOf, PROVEN, type Readiness, readTogether, STANDING, untold } from "../utils/stackReadiness";
 import { getPvpToolkit } from "../utils/talentBehaviors";
 import { unitLogInstant } from "../utils/talents";
 import { DEATH_CASCADE_MS, isDeadAt } from "../utils/unitDeath";
@@ -693,6 +693,11 @@ function remainingText(
   holder: ICombatUnit | undefined,
   combat?: AtomicArenaCombat,
 ): string {
+  const r = resReadinessOf(cd, timeSeconds);
+  // (down by the stack alone: its date)
+  const start = holderOf(cd)?.combat.startTime;
+  if (r?.said === "down" && r.today && r.readyMs && start !== undefined)
+    return `${Math.max(1, Math.ceil((r.readyMs - start) / 1000 - timeSeconds))}s`;
   const latest = cdLatestRemainingSeconds(cd, timeSeconds);
   if (cdMaybeAvailableAt(cd, timeSeconds)) return `≤${latest}s`;
   // T111 / R47: a cooldown the holder's spec scales by haste (DB2 aura 416)
@@ -839,7 +844,16 @@ const isUntold = (
 ) =>
   !e.holderDead &&
   (untold(resReadinessOf(e.cd, timeSeconds)) ||
+    downUndated(resReadinessOf(e.cd, timeSeconds)) ||
     untoldUnpressed(e.cd, timeSeconds));
+
+/** Shown to be down where the ledger had it back, and by nothing that says
+ * when it returns: `cd:` has no seconds to print for it. */
+const downUndated = (r: Readiness | undefined) =>
+  dropsUnknown() &&
+  r?.said === "down" &&
+  r.today &&
+  r.readyMs === undefined;
 
 /** A button never pressed that is not shown to be in hand: "ready" was said of
  * it for want of a press. One the stack shows to be gone has no return to
@@ -1138,6 +1152,10 @@ function chargeSuffixes(
       cd.earliestCooldownSeconds === undefined
         ? certain
         : cdChargesReadyAt(cd, timeSeconds, cd.earliestCooldownSeconds);
+    // the ledger's count beside a state the stack does not share says nothing
+    const r = resReadinessOf(cd, timeSeconds);
+    if (r && r.said !== "unknown" && (r.said === "ready") !== r.today)
+      continue;
     out.set(
       displayName,
       most > certain

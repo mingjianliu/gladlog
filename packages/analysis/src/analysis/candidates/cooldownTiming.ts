@@ -104,9 +104,9 @@ import {
   SOLO_SHUFFLE_BRACKET,
 } from "../../utils/roundEnd";
 import { isOffensiveCdFor, isOffensiveLedgerCd } from "../../utils/spellDanger";
-import {
-  aliveReading,
+import {   aliveReading,
   PROVEN,
+returnToSay,
   type Say,
   stackOn,
   STANDING,
@@ -1150,9 +1150,18 @@ export function syncReadyTimingFacts(
 function rawReturnAfter(cd: SyncWindowCd, probeS: number): number | null {
   if (cd.rateWindows?.length) return null;
   const read = cooldownEntryExactAt(cd, probeS);
-  return read && Number.isFinite(read.remainingS) && read.remainingS > 0
-    ? probeS + read.remainingS
-    : null;
+  if (!read || !Number.isFinite(read.remainingS) || read.remainingS <= 0)
+    return null;
+  const backS = probeS + read.remainingS;
+  if (!cd.owner || cd.matchStartMs === undefined) return backS;
+  const ms = (s: number) => cd.matchStartMs! + s * 1000;
+  const said = returnToSay(
+    ms(backS),
+    cd.owner,
+    cd.spellId,
+    Math.round(ms(probeS)),
+  );
+  return said === ms(backS) ? backS : null;
 }
 
 export const SYNC_WINDOW_MIN_T_S = 30;

@@ -100,6 +100,7 @@ import {
   OFFENSIVE_PRESS_FACT_IDS,
   SPELL_EFFECT_OVERRIDES,
 } from "./spellDanger";
+import { returnToSay } from "./stackReadiness";
 import { nonPlayerUnitKill } from "./summonLife";
 import { equippedBadgeCount, GLADIATOR_BADGE_SPELL_ID } from "./trinketType";
 import { deathTeardownWindowsMs, removedInDeathTeardown } from "./unitDeath";
@@ -417,6 +418,26 @@ export interface IOffListPress {
    * that put its aura on nobody, logged no miss and did no damage
    * (`areaControlPressHitNobody`): the line ends `(hit nobody)` */
   hitNobody?: true;
+}
+
+/** When the press at `t` came back, as its line prints it: nothing where the
+ * log does not show whether the button was down after it. */
+function pressBackSeconds(
+  unit: ICombatUnit,
+  combat: Pick<AtomicArenaCombat, "startTime">,
+  entry: IMajorCooldownInfo,
+  t: number,
+): number | null {
+  const back = pressReadyAgainAtSeconds(upToPress(entry, t), t);
+  if (back === null) return null;
+  const ms = (s: number) => combat.startTime + s * 1000;
+  const said = returnToSay(ms(back), unit, entry.spellId, Math.round(ms(t)));
+  // (the ledger's own number where it is the one said)
+  return said === null
+    ? null
+    : said === ms(back)
+      ? back
+      : (said - combat.startTime) / 1000;
 }
 
 /** The entry as it stood at the press: its later presses out. The ready
@@ -2248,7 +2269,7 @@ export function extractOffListPresses(
           entry.unhastedCooldownSeconds ??
           entry.cooldownSeconds,
         charges: entry.charges ?? 1,
-        readyAgainAtSeconds: pressReadyAgainAtSeconds(upToPress(entry, t), t),
+        readyAgainAtSeconds: pressBackSeconds(unit, combat, entry, t),
         ...(isRacialControlPress(c.spellId)
           ? {
               controlEntry: entry,
@@ -2342,10 +2363,7 @@ export function extractOffListPresses(
             entry.unhastedCooldownSeconds ??
             entry.cooldownSeconds,
           charges: entry.charges ?? 1,
-          readyAgainAtSeconds: pressReadyAgainAtSeconds(
-            upToPress(entry, k.timeSeconds),
-            k.timeSeconds,
-          ),
+          readyAgainAtSeconds: pressBackSeconds(unit, combat, entry, k.timeSeconds),
         });
       }
     }
@@ -2552,7 +2570,7 @@ export function extractHitNobodyControlPresses(
           : 0,
         charges: entry?.charges ?? 1,
         readyAgainAtSeconds: entry
-          ? pressReadyAgainAtSeconds(upToPress(entry, t), t)
+          ? pressBackSeconds(unit, combat, entry, t)
           : null,
         ...(entry ? {} : { cooldownUnpriced: true as const }),
         hitNobody: true,

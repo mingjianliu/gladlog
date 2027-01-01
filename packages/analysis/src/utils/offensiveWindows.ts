@@ -33,6 +33,7 @@ import { combatMemo, roundFingerprint, unitTokens } from "./combatMemo";
 import { extractSpiritOfRedemptionIntervals } from "./combatStates";
 import {
   cdHelpsRecipient,
+  cdReadiness,
   chargeAvailabilityTransitions,
   entryAvailabilityTransitions,
   extractMajorCooldowns,
@@ -68,7 +69,7 @@ import {
 } from "./kwAuraReadPresses";
 import { fmtTime, renderedWindowSeconds, toRenderSecond } from "./renderGrid";
 import { roundEndMs } from "./roundEnd";
-import { dropsUnknown, readTogether, stackOn } from "./stackReadiness";
+import { dropsUnknown, readTogether, sayingHeld, stackOn,untold } from "./stackReadiness";
 // GH #31 ② (2026-09-02): the hand list is replaced by the shared official-face
 // predicate; the curated remainder lives as its registered fallback floor.
 import { summonOwnerById } from "./summonOwner";
@@ -263,6 +264,8 @@ export interface IOffensiveWindow {
   // CAPITALIZE_RATIO used to live.
   /** Per-player offensive CD state during this window */
   friendlyOffensives: IFriendlyOffensiveState[];
+  /** whether another was in hand is not known (`untold`) */
+  friendlyUntold?: true;
   /**
    * Team damage bursts inside the span (kill attempts). Empty = the enemy sat
    * defenseless and was never meaningfully punished.
@@ -1529,6 +1532,8 @@ export function computeOffensiveWindowsUncached(
       // ── 4. Friendly offensive CD state w/ CC context ─────────────────────────
 
       const friendlyOffensives: IFriendlyOffensiveState[] = [];
+      /** one more was perhaps in hand: "none" is not said */
+      let friendlyUntold = false;
 
       for (const { unit: f, cds } of friendlyOffensiveCDs) {
         for (const cd of cds) {
@@ -1540,11 +1545,18 @@ export function computeOffensiveWindowsUncached(
               0,
           );
           if (!availableOverlap) continue;
-
           // Was it cast during the window?
           const wasCast = cd.casts.some(
             (c) => c.timeSeconds >= vw.from && c.timeSeconds <= vw.to,
           );
+
+          // (with the action stack on: one not pressed in it was shown to be in hand as it opens, or
+          // from when the ledger has it back)
+          const fromS = Math.max(availableOverlap.fromSeconds, vw.from);
+          if (stackOn() && !wasCast && !sayingHeld().ready(cdReadiness(cd, fromS))) {
+            friendlyUntold ||= untold(cdReadiness(cd, fromS));
+            continue;
+          }
 
           // How much of the window was the player CC'd?
           // the player's own [CC ON TEAM] instances (T371, GH #132 item
@@ -1577,6 +1589,7 @@ export function computeOffensiveWindowsUncached(
         friendlyDamageInWindow: windowDmg,
         friendlyAbsorbedInWindow: windowAbsorbed,
         friendlyOffensives,
+        ...(friendlyUntold && { friendlyUntold: true as const }),
         bursts: computeBurstSubWindows(windowDmgEvents, vw.from, vw.to),
         ...(stackOn() && {
           defensesDown: [...trackedSpellIds].map((spellId) => ({
@@ -1630,9 +1643,10 @@ export function formatOffensiveWindowsForContext(
     lines.push(`    Damage dealt: ${dmgM}M`);
 
     if (w.friendlyOffensives.length === 0) {
-      lines.push(
-        "    Friendly offensive CDs: none tracked as available during this window.",
-      );
+      if (!w.friendlyUntold)
+        lines.push(
+          "    Friendly offensive CDs: none tracked as available during this window.",
+        );
     } else {
       for (const fo of w.friendlyOffensives) {
         if (!fo.wasIdled) {

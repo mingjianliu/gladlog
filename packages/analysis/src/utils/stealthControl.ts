@@ -28,6 +28,7 @@ import {
   holderFirstOwnActionAfterMs,
   stealthImmunityHitMs,
 } from "./enemyDefensives";
+import { pressReadiness, type Say, STANDING } from "./stackReadiness";
 
 /** Rake's press and its stun aura. Registered in curatedIdRegistry. */
 export const STEALTH_ONLY_CONTROL_IDS: ReadonlySet<string> = new Set([
@@ -315,6 +316,7 @@ function meansInHandAt(
   unit: ICombatUnit,
   spellId: string,
   ms: number,
+  say: Say,
 ): boolean {
   // its presses: the cast rows, and its own aura going up — the log can lose
   // the cast row (codex 20-F18-09 #1, 94e93f63 r4: an Incarnation up 9.7–
@@ -343,9 +345,15 @@ function meansInHandAt(
       !!playerTalentIdSets(unit).talentedSpellIds?.has(spellId));
   if (!owned) return false;
   const last = pressMs.filter((t) => t <= ms).sort((a, b) => b - a)[0];
-  if (last === undefined) return true;
   const cd = effectiveCooldownSeconds(spellId) ?? 0;
-  return last + cd * 1000 <= ms;
+  return say.ready(
+    pressReadiness(
+      last === undefined || last + cd * 1000 <= ms,
+      unit,
+      spellId,
+      ms,
+    ),
+  );
 }
 
 /** Can `unit` put out `spellId` at `ms`, as far as stealth goes? Always true
@@ -357,11 +365,12 @@ export function stealthControlUsableAt(
   /** the round's units: who aimed a spell at a stealthed unit whose REMOVED
    * the log lost (`unseenEndBrokenByHit`); without them only swings count */
   units: Iterable<ICombatUnit> = [],
+  say: Say = STANDING,
 ): boolean {
   if (!STEALTH_ONLY_CONTROL_IDS.has(spellId)) return true;
   return (
     !!stealthAuraUpAt(unit, ms, [...units]) ||
-    meansInHandAt(unit, INCARNATION_ASHAMANE, ms) ||
-    meansInHandAt(unit, SHADOWMELD, ms)
+    meansInHandAt(unit, INCARNATION_ASHAMANE, ms, say) ||
+    meansInHandAt(unit, SHADOWMELD, ms, say)
   );
 }

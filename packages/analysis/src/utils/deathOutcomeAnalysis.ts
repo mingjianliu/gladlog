@@ -66,6 +66,7 @@ import { dropsUnknown,
   type Say,
   sayingHeld,
   type StackAsk,
+  stackOn,
   stackReads,
   STANDING,
   toldOf,
@@ -1561,6 +1562,17 @@ function readyWhileFreeBeforeDeath(
     );
   if (!w) return true;
   const readyS = p.atSeconds - w.fromSeconds;
+  const cd = p.victimCds.find((c) => c.spellId === spellId)!;
+  if (
+    stackOn() &&
+    !sayingHeld().ready(
+      cdReadiness(
+        cd,
+        Math.max(w.fromSeconds, p.atSeconds - LETHAL_WINDOW_SECONDS),
+      ),
+    )
+  )
+    return false;
   if (readyS >= LETHAL_WINDOW_SECONDS) return true;
   if (readyS < MIN_FREE_GAP_SECONDS) return false;
   const free = deathWindowFreedom(

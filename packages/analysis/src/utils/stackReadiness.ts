@@ -543,6 +543,21 @@ export function backAtMs(
   return Infinity;
 }
 
+/** When a button came back, for a line that prints it ("back 1:20"): the
+ * ledger's date where the button is down at `atMs`, `atMs` at the latest where
+ * it is in hand, and nothing where neither is shown. */
+export function returnToSay(
+  ledgerBackMs: number,
+  unit: object,
+  spellId: string,
+  atMs: number,
+): number | null {
+  const back = toldOf((say) =>
+    backAtMs(ledgerBackMs, unit, spellId, atMs, undefined, say, "logged"),
+  );
+  return back === undefined || back === Infinity ? null : back;
+}
+
 /** Was the unit alive to press at `atMs`: the reader's own answer beside the
  * stack's (a sample at zero health proves neither). */
 export function aliveReading(

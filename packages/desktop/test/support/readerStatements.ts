@@ -315,6 +315,17 @@ export function readingOf(
         continue;
       }
       if (under && legend && norm("legend")) continue;
+      // the kit's line is a list of enemies, each with a list of controls
+      const kit = /^(ENEMY CC KIT \(.*?\)): (.+)$/.exec(line);
+      if (kit) {
+        say(section, kit[1]!);
+        for (const e of kit[2]!.split("; ")) {
+          const at = e.indexOf("): ") + 1;
+          for (const c of e.slice(at + 2).split(/, (?=[A-Z])/))
+            say(`${kit[1]!} › ${e.slice(0, at)}`, c);
+        }
+        continue;
+      }
       text(section, line, / \| |; | · | — /);
     }
   };
