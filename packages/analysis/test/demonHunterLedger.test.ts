@@ -83,10 +83,9 @@ function ledger(
     actionOut: auras,
   });
   const combat = {
-    ...(makeCombat([unit]) as unknown as AtomicArenaCombat),
-    startTime: start,
-    endTime: start + endS * 1000,
-  } as AtomicArenaCombat;
+    ...makeCombat(start, start + endS * 1000),
+    units: { [id]: unit },
+  } as unknown as AtomicArenaCombat;
   return (spell: string) => unitCooldownEntry(unit, combat, spell)!;
 }
 /** first tenth of a second from `from` on at which a charge is in hand */
