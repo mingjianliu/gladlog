@@ -60,6 +60,7 @@ export function replayReductions(
             floor,
             spec,
             holds,
+            rank,
           );
           // A cast's own sample is pre-spend. If the next sample shows
           // exactly the entire stated cost leaving the same pool, credit
@@ -119,7 +120,7 @@ export function replayReductions(
             )
               continue;
             const one = { spellCastEvents: [e] };
-            const min = powerSpendTriggers(one, floor, spec, holds)[0];
+            const min = powerSpendTriggers(one, floor, spec, holds, rank)[0];
             const full = powerSpendTriggers(
               one,
               { ...power, costReductions: [] },

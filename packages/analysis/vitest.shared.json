@@ -218,6 +218,7 @@
     "test/forbearance.test.ts",
     "test/formReshiftCast.test.ts",
     "test/friendlyCheatDeath.test.ts",
+    "test/furyAngerManagement.test.ts",
     "test/gapClosers.test.ts",
     "test/gh106PressPredicate.test.ts",
     "test/groundControlGoOff.test.ts",

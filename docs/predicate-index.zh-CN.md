@@ -41,6 +41,7 @@
 | 自动交付的致死打击是否扣次？ | `utils/automaticStrike.ts` 的 `automaticStrikeOrigin` 供公共冷却与充能共用。核对本人天赋、剑刃风暴施放、有效光环及明确的零怒消耗。100 毫秒内再次实付也要保留。实时去重只看付款行时已知的证据。历史复盘继续使用整回合证据。`readyMs` 仅为显示截止点，不能证明实际就绪。 | `test/replayRecharge.test.ts`、`eval/test/actionGcd.test.ts` |
 | 兽群战术能否撤回倒刺射击的冷却否决？ | `utils/packRecovery.ts` 用原充能历史重放两档减秒。只有两档均归零时，`utils/replayCooldown.ts` 才将冷却中改为未知。 | `roundState/actionCooldown.ts` 为 `refusalChecks.ts` 读取同一份记录。见 `packRecovery.test.ts` 和 `replayRecharge.test.ts`。 |
 | 回放如何计算免费终结技减免？ | `replayRecharge.ts` 将套装上身、零能量终结技和移除绑定到先前已见的连击点上限。将这些已知行交给账本的 `powerSpendTriggers` 计算有效消费，包含终结技固有加点。估算排除未核实的倍率，不扣实际点数，也不据此判定就绪。见 `replayFreeSpend.test.ts`。 |
+| 狂怒战的怒气掌控如何计算暴怒消耗？ | `data/talentScriptedCooldowns.ts` 和 `utils/replayReductions.ts` 将日志记录的等级传给 `powerSpendTriggers`。鲁莽期间，`RAMPAGING_BERSERKER_DISCOUNT` 在一级、二级分别减免 15、30 怒气。回放先按减免后的消耗计算，确认全额支付后才补差额。见 `furyAngerManagement.test.ts`。 |
 | 同毫秒的法师碎片何时分别为宝珠减时？ | `utils/splinterRecharge.ts` 将法术冰霜之训用于 443722 和 443763。不同目标需要独立的单目标原行。同一目标需伤害原行相邻、日志生命上限相同且生命下降量准确吻合。 | `replaySpecRecovery.test.ts` 核对全吸收、不能拆分的重行、溅射、重述和原始截止行。 |
 | 瞬发是否免扣次？ | `utils/surgeRecharge.ts` 区分可见的熔岩奔腾瞬发与读条外有周期证据的一层返还。 | `replayRecharge.ts` 保留扣次并共用单层返还上限。`replayCooldown.ts` 可撤回受阻，不能据返还授予就绪。 |
 | 蓄力是否释放 | 冷却账本和回放共用 `castCommitSpans.ts` 的 `empowerSpans` 配对起手与结束。 | 回放要求原始行序中有唯一匹配的成功行和明确可见的蓄力中断，只撤回估算扣次。 |

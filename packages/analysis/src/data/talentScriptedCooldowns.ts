@@ -54,6 +54,7 @@ import {
   setBonusHeld,
   wearsSetBonus,
 } from "./classSetBonuses";
+import { RAMPAGING_BERSERKER_DISCOUNT } from "./furyAngerManagement";
 import { isWeaponClassAttackRow } from "./spellDamageClass";
 import { SUPPRESS_TARGET_PROCS_SPELL_IDS } from "./spellDamageClassGenerated";
 import { spellEffectData } from "./spellEffectData";
@@ -528,7 +529,7 @@ export interface IPowerSpendTrigger {
   costReductions?: ReadonlyArray<{
     castIds: readonly string[];
     pct?: number;
-    flat?: number;
+    flatByRank?: { specId: string; amounts: readonly [number, ...number[]] };
     whileAuraId?: string;
     talentId?: string;
   }>;
@@ -1155,9 +1156,8 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
   // arena (at 20, 190 of 194 Fury recast pairs break; at 10, none). The log
   // states Rage ×10 and the cost before the caster's reductions; the game
   // gives back what was spent (Battlelord's Mortal Strike −33 %,
-  // Efficiency's Slam −25 %, Rampaging Berserker's Rampage −15 Rage during
-  // Recklessness): with the stated cost no Fury pair comes within 2.8 s of
-  // ready, with the spent cost the tightest is 0.81 s, 0 violations.
+  // Efficiency's Slam −25 %, Rampaging Berserker's Rampage −15 Rage per
+  // rank during Recklessness).
   // Colossus Smash holders 76.5 % of recasts under the 45 s model,
   // non-holders 0 of 24; Arms replay 191 pairs, 0 violations, 32 within
   // 1 s. Arms / Fury: Ignore Pain is no attack.
@@ -1171,12 +1171,7 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
       costReductions: [
         { castIds: ["12294"], pct: 33, whileAuraId: "386631" },
         { castIds: ["1464"], pct: 25, talentId: "1261047" },
-        {
-          castIds: ["184367"],
-          flat: 150,
-          whileAuraId: "1719",
-          talentId: "1269309",
-        },
+        RAMPAGING_BERSERKER_DISCOUNT,
       ],
     },
     seconds: 0,
@@ -4255,7 +4250,13 @@ export function powerSpendTriggers(
       )
         continue;
       if (red.pct !== undefined) cost *= 1 - red.pct / 100;
-      if (red.flat !== undefined) cost -= red.flat;
+      if (red.flatByRank) {
+        const { specId, amounts } = red.flatByRank;
+        const rank = holderSpec === specId && red.talentId
+          ? rankOf?.(red.talentId) ?? 1
+          : 1;
+        cost -= amounts[rank - 1] ?? amounts[0];
+      }
     }
     for (const x of p.extraSpends ?? [])
       if (x.castIds.includes(id)) cost += x.extra;
