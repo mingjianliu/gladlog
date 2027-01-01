@@ -1,5 +1,4 @@
 import { recordProductionFailure } from "@gladlog/analysis/src/utils/productionDiagnostics";
-import { byClick } from "./aiQuit";
 import { randomUUID } from "crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "fs";
 import { join } from "path";
@@ -28,6 +27,7 @@ import {
   buildCoachSystemPrompt,
 } from "./ai";
 import { API_MAX_TOKENS } from "./aiBudgets";
+import { byClick } from "./aiQuit";
 import { type AnalysisResult, selfReviewMatches } from "./analysis";
 import {
   chatEventMenu,
