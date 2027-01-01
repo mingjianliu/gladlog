@@ -37,8 +37,6 @@ const checked = (lines: readonly string[], q: Omit<Question, "unitId">) => {
   return prefixMismatch(whole, streams!, { ...q, unitId: HERO }, cut);
 };
 
-describe("真切的一侧由原始行重新解析", () => {
-});
 
 /** The stage-2 review's second round (2026-12-31). */
 describe("尺子自己:第 2 轮复审", () => {
