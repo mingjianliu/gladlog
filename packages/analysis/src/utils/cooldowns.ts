@@ -9418,7 +9418,7 @@ function buildCooldownEntry(
     }
   }
   if (
-    unit.spec === CombatUnitSpec.DemonHunter_Devourer &&
+    unit.class === CombatUnitClass.DemonHunter &&
     unitHasteScaledCooldown(unit, spell.spellId)
   ) {
     const hasted = demonHunterHasteWindows(
