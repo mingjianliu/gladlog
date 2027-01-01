@@ -661,7 +661,7 @@ describe("对敌开场证明", () => {
       pressReadiness(true, combat.units[HERO]!, KICK, combat.startTime + s * 1000),
     );
   it("开关单独:关着未知,开着由 foe-opening 回答;拥有依据不全时仍未知", () => {
-    use("A", { unknown: "drop" });
+    use("A", { unknown: "drop", foeOpening: false });
     expect(kickAt(round(rogue), 3)).toBe(false);
     expect(stackCounts.unknown.get("cooldown|unseen")).toBe(1);
     use("A", { unknown: "drop", foeOpening: true });
@@ -1091,7 +1091,7 @@ describe("绑定与缓存(复核 P2-1、P2-2)", () => {
 
   it("同一个条目切换对敌开场证明:答案跟着变", () => {
     const combat = round(rogue);
-    use("A", { unknown: "drop" });
+    use("A", { unknown: "drop", foeOpening: false });
     prepareAnalysedRound(combat as never, full());
     const kick = entryOf(combat, KICK);
     expect(proven(kick, 3)).toBe(false);
