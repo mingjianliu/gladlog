@@ -1972,6 +1972,20 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
     seconds: Number.POSITIVE_INFINITY,
     note: "Void Metamorphosis ends - Void Ray has no cooldown outside it",
   },
+  // Mass Acceleration 1256295: "reset the cooldown of Reap upon activating
+  // Void Metamorphosis". Umbral Blade holders' 2,614 presses, more than
+  // 0.5 s before the modelled return: 54 without the row, 13 with it; refusals
+  // while modelled ready 4 of 11 either way. One charge and both fit alike (36 entries found
+  // no charge in hand, every later press fits both), DB2 gives no count
+  // (effect 1263732 is the 3 stacks of Voidfall): the smaller is credited.
+  "1256295": {
+    targets: ["1226019"],
+    triggerCastIds: [],
+    triggerSelfAuraAppliedIds: ["1217607"],
+    seconds: Number.POSITIVE_INFINITY,
+    oneCharge: true,
+    note: "Mass Acceleration - entering Void Metamorphosis: one Reap charge back",
+  },
   // Voidrush (Devourer, 1272422; pipeline T241): "Collapsing Star reduces
   // the cooldown of Voidblade by 10 sec" — DB2 12.1.5.70391 SpellEffect of
   // 1272422 effect 0, a dummy, 10000, PvpMultiplier 1. The 285 files dated

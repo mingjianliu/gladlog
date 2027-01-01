@@ -145,6 +145,16 @@ describe("吞噬:收割的充能", () => {
     // 8 s of work at 1.2 from the first press on
     expect(at([...base, T.umbralBlade])).toBeCloseTo(16.2, 5);
   });
+  it("群体加速:进虚空变形返一层", () => {
+    const rows: Row[] = [...spent, ["on", "1217607", 14]];
+    const charges = (talents: object[]) =>
+      cdChargesReadyAt(
+        ledger(Spec.DemonHunter_Devourer, talents, rows)("1226019"),
+        15,
+      );
+    expect(charges(base)).toBe(0);
+    expect(charges([...base, T.massAcceleration])).toBe(1);
+  });
 });
 
 describe("吞噬:不吃急速的充能", () => {
