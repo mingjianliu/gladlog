@@ -2,6 +2,7 @@ import { ensureAnalysisData } from "@gladlog/analysis";
 import * as globalClock from "@gladlog/analysis/src/actionWindows/actionGcd";
 import * as hostileAnchor from "@gladlog/analysis/src/actionWindows/actionHostile";
 import { evaluateActionWindows } from "@gladlog/analysis/src/actionWindows/alternatives";
+import { setActionStack } from "@gladlog/analysis/src/actionWindows/enable";
 import { projectActions } from "@gladlog/analysis/src/actionWindows/inspect";
 import {
   CombatUnitClass,
@@ -346,15 +347,22 @@ it.each([
     auraEvents: [up, off], spellCastEvents: [makeSpellCastEvent("11426", ms(-28000), victim, "Mage", victim), blink],
   };
   const legacy = { ...c.legacy, startTime: ms(-30000), units: { ...c.legacy.units, [victim]: mage } };
-  const window = analyzeAlternatives({ ...c, legacy, start: legacy.startTime }).windows[0]!;
-  const barrier = window.options.find((o) => o.actorId === victim && o.spellId === "11426");
+  const barrier = () => analyzeAlternatives({ ...c, legacy, start: legacy.startTime }).windows[0]!
+    .options.find((o) => o.actorId === victim && o.spellId === "11426");
+  // with the stack off the review reads a late removal as it did before it
+  if (at > 2500) expect(barrier()).toMatchObject({ status: "conditional" });
   const lines = [up, off, blink].map((r) => "L" + r.logLine.lineIndex);
-  expect(barrier).toMatchObject({
-    status: "unknown", snapshotMs: ms(at),
-    constraints: expect.arrayContaining([expect.objectContaining({
-      key: "gcd", code: "gcd-control-release", required: true, refs: expect.arrayContaining(lines),
-    })]),
-  });
+  const back = setActionStack("D");
+  try {
+    expect(barrier()).toMatchObject({
+      status: "unknown", snapshotMs: ms(at),
+      constraints: expect.arrayContaining([expect.objectContaining({
+        key: "gcd", code: "gcd-control-release", required: true, refs: expect.arrayContaining(lines),
+      })]),
+    });
+  } finally {
+    back();
+  }
 });
 
 it("rechecks an unpressed Medallion while a new ally sample and the trap overlap", () => {

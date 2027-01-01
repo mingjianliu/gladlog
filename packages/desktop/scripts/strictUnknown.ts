@@ -24,6 +24,7 @@ import {
   stackProvider,
 } from "@gladlog/analysis/src/utils/stackReadiness";
 import { readLogLines } from "@gladlog/parser/src/logFile";
+import { readManifest } from "@gladlog/parser/src/logManifest";
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "fs";
 import { basename } from "path";
 
@@ -47,7 +48,7 @@ const arm = (opt("--arm") ?? "D") as ActionStackArm;
 const halves = Number(opt("--halves") ?? 0);
 const out = opt("--out");
 const manifest = opt("--manifest");
-if (manifest) args.push(...readFileSync(manifest, "utf8").split("\n").filter(Boolean));
+if (manifest) args.push(...readManifest(manifest));
 const [part, parts] = (opt("--part") ?? "0/1").split("/").map(Number) as [number, number];
 
 // 共用的读数函数:它们替别人问

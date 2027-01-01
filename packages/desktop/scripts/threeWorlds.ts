@@ -30,6 +30,7 @@ import {
 } from "@gladlog/analysis/src/utils/stackReadiness";
 import { readWholeLists } from "@gladlog/analysis/src/utils/wholeLists";
 import { readLogLines } from "@gladlog/parser/src/logFile";
+import { readManifest } from "@gladlog/parser/src/logManifest";
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "fs";
 import { basename } from "path";
 
@@ -74,7 +75,7 @@ const flag = (name: string) => {
 const today = flag("--today");
 const bySite = flag("--by-site");
 const mixes = Number(opt("--mixed") ?? 0);
-if (manifest) args.push(...readFileSync(manifest, "utf8").split("\n").filter(Boolean));
+if (manifest) args.push(...readManifest(manifest));
 const [part, parts] = (opt("--part") ?? "0/1").split("/").map(Number) as [number, number];
 
 const coin = (...of: unknown[]) => {

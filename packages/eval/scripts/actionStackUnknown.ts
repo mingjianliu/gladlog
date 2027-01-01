@@ -12,8 +12,6 @@
  *
  *   npx tsx packages/eval/scripts/actionStackUnknown.ts [--seeds 4] [--round n] [--ask cooldown,control,gcd,reach,life] [--part i/n] [--manifest 清单] <日志> …
  */
-import { readFileSync } from "node:fs";
-
 import { type CandidateEvent, ensureAnalysisData } from "@gladlog/analysis";
 import { setActionStack } from "@gladlog/analysis/src/actionWindows/enable";
 import type { RawStreamsAbsolute } from "@gladlog/analysis/src/utils/rawStreams";
@@ -24,6 +22,7 @@ import {
   type UnknownPolicy,
 } from "@gladlog/analysis/src/utils/stackReadiness";
 import type { GladMatch } from "@gladlog/parser";
+import { readManifest } from "@gladlog/parser/src/logManifest";
 import { CombatUnitReaction } from "@gladlog/parser-compat";
 
 import { gateExit } from "../src/actionStack/captureInventory";
@@ -50,7 +49,7 @@ const [part, parts] = (takeOption(args, "--part") ?? "0/1")
   .map(Number) as [number, number];
 const manifest = takeOption(args, "--manifest");
 if (manifest)
-  args.push(...readFileSync(manifest, "utf8").split("\n").filter(Boolean));
+  args.push(...readManifest(manifest));
 const asks = (takeOption(args, "--ask") ?? "cooldown").split(",");
 
 const hash = (s: string) => {
