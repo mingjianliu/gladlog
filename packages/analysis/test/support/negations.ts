@@ -37,6 +37,8 @@ export const NEGATIONS: Record<string, How> = {
   "analysis/src/utils/killWindowTargetSelection.ts#fmtTier": { guard: "untold(" },
   "analysis/src/utils/positionAnalysis.ts#formatPositionEventsForContext": { guard: "ownerDefensiveAvailable === undefined" },
   "desktop/src/shared/i18n/en/reportReplay.ts#enReportReplay": { guard: "spanUntold: true as const", in: "analysis/src/utils/offensiveWindows.ts" },
+  "analysis/src/context/kitUnusedNote.ts#KIT_UNUSED_LEGEND": { words: true },
+  "analysis/src/context/timelineSections/formatTimeline.ts#timelineLegendLines": { words: true },
   "analysis/src/analysis/channelNote.ts#channelNote": { log: true },
   "analysis/src/analysis/phraseParts.ts#renderPhraseEn": { log: true },
   "analysis/src/context/matchNarrative.ts#buildMatchArcStructured": { log: true },

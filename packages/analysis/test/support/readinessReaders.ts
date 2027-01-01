@@ -46,7 +46,7 @@ export const TRACKED: Record<string, readonly string[]> = {
     isCCReadyAt cdBackForPressInSecond computeReadyNames externalNotReadySpans
     lastPressBehindAvailability availabilityWindow pressReadiness backAtMs
     freeToPressMsBefore unpressedKitDefensiveInHand kwAuraReadUnpressedInHand
-    interruptModelAt healCooldownModel buttonReadyAt selfOffCooldownSinceS`),
+    ordinaryCleanseBackAt interruptModelAt healCooldownModel buttonReadyAt selfOffCooldownSinceS`),
   trinket: words(`
     getTrinketStateAtTime getTrinketStateAtSeconds pvpTrinketReadyAtSecond
     pvpTrinketRemainingSecondsAt pvpTrinketStateAt trinketLockReadyAt
@@ -84,7 +84,7 @@ export const ONLY_SOUNDS_LIKE: Record<string, string> = Object.fromEntries(
     "words, a legend or a section printed from a reading made elsewhere": `
       allyReachTalentNote blockedSecondsText defensiveAvailableAfterPressNote
       defensiveAvailableRefusedNote formatCCTrinketForContext
-      formatForcedTrinketFollowUps formatKitUnusedNote
+      formatForcedTrinketFollowUps formatKitUnusedNote kitUnusedNeedsLegend
       formatRootReachabilityEntries killAttemptAlreadyUpFact lockedSchoolsText
       lowPressureUnusedDefensiveNote missedExternalReachNote
       parseSyncReadyCdEntry printedCannotCastSeconds reachFacts
@@ -105,6 +105,7 @@ export const ONLY_SOUNDS_LIKE: Record<string, string> = Object.fromEntries(
       pvpTrinketUses pvpTrinketUsesUncached unusedKitRows wallInHandKitNames
       readyKitNames`,
     "a module's own loading, a slot of time, a list kept or dropped": `
+      usableFindings
       ccRemainingSeconds cannotCastRuns dispelReachSweepStartMs
       dropCdHoardedBesideExternalUnused externalReachNotReadSpans
       immunityCountsWhenAlreadyUp isAccusableBacklashDispel
