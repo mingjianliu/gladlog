@@ -15,6 +15,11 @@
  * What it does not see: a container put on an object it is handed, one in a
  * closure a function of a round makes (it goes with the round), and a write
  * through another name for the same container.
+ *
+ * Other ways to keep something are not looked for but refused
+ * (`forbiddenStores`): a closure called where it is written, an object of a
+ * class of our own, a factory under another name, one that hands the
+ * container itself out.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
@@ -133,22 +138,28 @@ const makesContainer = (e: ts.Expression | undefined): boolean => {
   );
 };
 
+/** The containers (and `let`s) a body makes at its own level. */
+function ownStores(body: ts.Node, lets = true): Set<string> {
+  const own = new Set<string>();
+  const gather = (n: ts.Node): void => {
+    if (isFunction(n)) return;
+    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name)) {
+      const isLet = (n.parent.flags & ts.NodeFlags.Let) !== 0;
+      if ((lets && isLet) || makesContainer(n.initializer)) own.add(n.name.text);
+    }
+    ts.forEachChild(n, gather);
+  };
+  ts.forEachChild(body, gather);
+  return own;
+}
+
 /** The functions of a module that hand out one which keeps something: they
  * make a container (or a `let`) of their own and an inner function writes it. */
 function factoriesOf(file: ts.SourceFile): Set<string> {
   const out = new Set<string>();
   const look = (name: string, body: ts.Node | undefined) => {
     if (!body) return;
-    const own = new Set<string>();
-    const gather = (n: ts.Node): void => {
-      if (isFunction(n)) return;
-      if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name)) {
-        const isLet = (n.parent.flags & ts.NodeFlags.Let) !== 0;
-        if (isLet || makesContainer(n.initializer)) own.add(n.name.text);
-      }
-      ts.forEachChild(n, gather);
-    };
-    ts.forEachChild(body, gather);
+    const own = ownStores(body);
     const written = writtenInFunctions(body);
     if ([...own].some((n) => written.has(n))) out.add(name);
   };
@@ -215,6 +226,116 @@ export function keptStores(files: readonly string[]): KeptStore[] {
           });
       }
     }
+  }
+  return out;
+}
+
+const PLATFORM = new Set([
+  ...CONTAINERS,
+  ..."RegExp Date Error URL TextEncoder TextDecoder Intl Uint8Array Uint32Array Float64Array".split(" "),
+]);
+
+/** Ways of keeping something between two calls that `keptStores` would not
+ * find: not to be used in these modules, whatever they keep. */
+export function forbiddenStores(
+  files: readonly string[],
+  text?: (path: string) => string,
+): string[] {
+  const parse = (path: string) =>
+    text
+      ? ts.createSourceFile(path, text(path), ts.ScriptTarget.Latest, true)
+      : sourceOf(path);
+  const factories = new Set(
+    files.flatMap((f) => [...factoriesOf(parse(f)), ...handingOut(parse(f))]),
+  );
+  const givesContainer = new Set(files.flatMap((f) => [...handingOut(parse(f))]));
+  const out: string[] = [];
+  for (const path of files) {
+    const file = parse(path);
+    const written = writtenInFunctions(file);
+    const where = (node: ts.Node, why: string) =>
+      out.push(`${relative(SRC, path)}:${lineOf(file, node)} ${why}`);
+    for (const s of file.statements) {
+      if (ts.isImportDeclaration(s) && !s.importClause?.isTypeOnly) {
+        const named = s.importClause?.namedBindings;
+        if (named && ts.isNamedImports(named))
+          for (const e of named.elements)
+            if (e.propertyName && factories.has(e.propertyName.text))
+              where(e, `${e.propertyName.text} under another name`);
+      }
+      if (ts.isClassDeclaration(s))
+        for (const m of s.members)
+          if (
+            ts.isPropertyDeclaration(m) &&
+            m.modifiers?.some((x) => x.kind === ts.SyntaxKind.StaticKeyword) &&
+            makesContainer(m.initializer)
+          )
+            where(m, "a container on a class");
+      if (!ts.isVariableStatement(s)) continue;
+      for (const d of s.declarationList.declarations) {
+        const init = bare(d.initializer);
+        if (!init) continue;
+        if (ts.isNewExpression(init)) {
+          const name = init.expression.getText(file).split(".")[0]!;
+          if (!PLATFORM.has(name)) where(init, `an object of ${name}`);
+        }
+        if (ts.isIdentifier(init) && factories.has(init.text))
+          where(init, `${init.text} under another name`);
+        if (!ts.isCallExpression(init)) continue;
+        const callee = bare(init.expression);
+        if (callee && isFunction(callee) && callee.body) {
+          if (keepsInside(callee.body)) where(init, "a closure that keeps");
+        } else if (
+          callee &&
+          ts.isIdentifier(callee) &&
+          givesContainer.has(callee.text) &&
+          ts.isIdentifier(d.name) &&
+          written.has(d.name.text)
+        )
+          where(init, `a container out of ${callee.text}`);
+      }
+    }
+  }
+  return out;
+}
+
+/** Does this body make something of its own that an inner function writes to? */
+function keepsInside(body: ts.Node): boolean {
+  const own = ownStores(body);
+  const written = writtenInFunctions(body);
+  return [...own].some((n) => written.has(n));
+}
+
+/** The functions of a module whose answer is a container they made. */
+function handingOut(file: ts.SourceFile): Set<string> {
+  const out = new Set<string>();
+  const look = (name: string, fn: ts.FunctionLikeDeclaration) => {
+    const own = fn.body ? ownStores(fn.body, false) : new Set<string>();
+    let gives = false;
+    const isOurs = (e: ts.Expression | undefined) => {
+      const x = bare(e);
+      return (
+        (x && ts.isNewExpression(x) && makesContainer(x)) ||
+        (!!x && ts.isIdentifier(x) && own.has(x.text))
+      );
+    };
+    const visit = (n: ts.Node): void => {
+      if (n !== fn.body && isFunction(n)) return;
+      if (ts.isReturnStatement(n) && isOurs(n.expression)) gives = true;
+      ts.forEachChild(n, visit);
+    };
+    if (fn.body && ts.isBlock(fn.body)) visit(fn.body);
+    else if (fn.body && isOurs(fn.body as ts.Expression)) gives = true;
+    if (gives) out.add(name);
+  };
+  for (const s of file.statements) {
+    if (ts.isFunctionDeclaration(s) && s.name) look(s.name.text, s);
+    if (ts.isVariableStatement(s))
+      for (const d of s.declarationList.declarations) {
+        const init = bare(d.initializer);
+        if (ts.isIdentifier(d.name) && init && isFunction(init))
+          look(d.name.text, init);
+      }
   }
   return out;
 }

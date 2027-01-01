@@ -28,7 +28,7 @@ utils/advancedActions.ts#arenaLeaveCutCache	round	direct
 utils/advancedActions.ts#hpReadingRowsCache	round	direct	
 utils/arenaLeave.ts#LOGGED	round	baseline	
 utils/arenaLeave.ts#CUT	round	baseline	
-utils/arenaLeave.ts#IS_CUT	round	baseline	
+utils/arenaLeave.ts#IS_CUT	round	direct	holds
 utils/arenaLeave.ts#TOKENS	round	baseline	
 utils/arenaLeave.ts#nextToken	switch		
 utils/auraIntervals.ts#spellRowMsCache	round	baseline	
@@ -36,7 +36,7 @@ utils/auraIntervals.ts#removedRowsCache	round	baseline
 utils/auraIntervals.ts#auraIntervalsCache	round	guarded	by the casters container and the numbers of casts, inside
 utils/auraRebroadcast.ts#auraBreakPairingCache	round	direct	
 utils/auraSurelyUp.ts#selfCastersCache	round	baseline	
-utils/buffDuration.ts#reapplicationRowsCache	round	baseline	written to on real logs (a per-hit run, Vampiric Touch), not in the rounds of the test
+utils/buffDuration.ts#reapplicationRowsCache	round	direct	
 utils/cannotCastIntervals.ts#castingLockMemo	round	baseline	
 utils/castCommitSpans.ts#channelledIdsByName	table		
 utils/ccBreakAnalysis.ts#holderAsCaster	round	baseline	
@@ -87,8 +87,8 @@ utils/openingHistory.ts#byLine	round	guarded	the start compared on a hit
 utils/openingHistory.ts#histories	round	stuck	
 utils/petPressedSaves.ts#saveOfPetCastCache	table		
 utils/petPresses.ts#rounds	round	stuck	
-utils/procTriggeredCast.ts#cache	round	baseline	
-utils/rawStreams.ts#FAILURES	round	baseline	
+utils/procTriggeredCast.ts#cache	round	direct	
+utils/rawStreams.ts#FAILURES	round	direct	
 utils/replayCooldown.ts#clockCache	round	direct	
 utils/replayCooldown.ts#openMenus	round	guarded	COMBATANT_INFO, the plain fields and `analysisDataEpoch` as text
 utils/rescueState.ts#stasisWindowsByActor	round	direct	
