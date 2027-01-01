@@ -40,7 +40,9 @@ export const HEALING_BUCKET =
   /^(\d+(?:\.\d+)?)–(\d+(?:\.\d+)?)s: -?\d+(?:\.\d+)?k HPS(?: \(round over\))?$/;
 export const OVERHEAL_FIELD = /^Overheal: (\d+(?:\.\d+)?)%$/;
 export const KARMA_FEED_LABELS = {
-  nobody: "nobody pressed into it",
+  nobody: "nobody pressed into it", // legacy evidence, never rendered
+  untraced: "nothing absorbed traced to a cast",
+  under1k: "under 1k each",
   before: "pressed before that",
   rest: "procs / auto-attacks / pets",
   dots: "DoTs already ticking",

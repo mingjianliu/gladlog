@@ -149,7 +149,6 @@ import {
   CONTROL_NOTE_TAG,
   DAMAGE_ON_TARGET,
   HEALING_BUCKET,
-  KARMA_FEED,
   KARMA_FEED_LABELS,
   KARMA_FEED_LEAD,
   KARMA_PART_SEPARATOR,
@@ -5984,10 +5983,9 @@ export function checkKarmaFedClause(
         if (!sent) return fail("no `sent back`");
         let figures: number[] = [];
         const players: string[] = [];
-        const nobody = head.startsWith(
-          `${KARMA_FEED}: ${KARMA_FEED_LABELS.nobody}`,
-        );
-        if (nobody) {
+        const nobody = head.startsWith(KARMA_NOT_FED_HEAD);
+        const under1k = head.endsWith(` it went up): ${KARMA_FED_UNDER_1K}`);
+        if (nobody || under1k) {
           // no per-player figure
         } else {
           const first = head.match(
@@ -6013,8 +6011,8 @@ export function checkKarmaFedClause(
         }
         if (new Set(players).size !== players.length)
           fail("a player listed twice");
-        if (nobody && players.length > 0)
-          fail("`nobody pressed into it` beside a player's figure");
+        if ((nobody || under1k) && players.length > 0)
+          fail("no player's share is stated, beside a player's figure");
         if (figures.some((n) => n === 0)) fail("a 0k figure");
         if (!total) {
           if (figures.length) fail("figures without `absorbed Nk in all`");
