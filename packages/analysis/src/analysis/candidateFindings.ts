@@ -6,7 +6,7 @@ import {
 } from "@gladlog/parser-compat";
 
 import { mateHitDuringCc } from "../context/observedConsequences";
-import { KICK_CLAUSE_HEADS, MENU_TYPES } from "../context/promptCarrierGrammar";
+import { type ExactMenuRows, KICK_CLAUSE_HEADS, MENU_TYPES } from "../context/promptCarrierGrammar";
 import {
   OTHER_REFUSAL_REASONS,
   refusalWhy,
@@ -2397,7 +2397,7 @@ export function kickEatenEvents(
         ...sameKickerFact(k.sourceName, k.sourceLabel ?? k.sourceName),
       },
     }));
-  return rows;
+  return rows satisfies ExactMenuRows<"kick", typeof rows>;
 }
 
 /**
