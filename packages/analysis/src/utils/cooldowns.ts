@@ -7989,7 +7989,11 @@ export const DEAD_RELEASE_EFFECT_IDS: ReadonlyMap<string, readonly string[]> =
     ["382411", ["359077"]],
   ]);
 /** How long after the release its first hit may be logged (605 files: the
- * latest live one 1.05 s). */
+ * latest live one 1.05 s). 51 Evoker logs, 958 releases with a hit logged
+ * within 6 s: median 0.66 s; 17 not landed at 1.1 s, 10 at 1.5 s. A clipped
+ * read waits the whole window before it calls a release dead (`cutHolds`):
+ * 36 refusals answered right for 1 press answered wrong (a dead release
+ * pressed again 1.1 s later). */
 export const DEAD_RELEASE_WINDOW_MS = 1500;
 
 /** Cleanses whose cooldown starts only when they remove something
