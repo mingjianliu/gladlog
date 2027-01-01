@@ -1,6 +1,7 @@
 import { parseLine } from "@gladlog/parser";
 import { type AtomicArenaCombat, type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 
+import { reviewedBuild } from "../data/mechanismBuilds";
 import { manaCostRowFor } from "../data/spellManaCost";
 import inventory from "../data/talentEffectInventoryGenerated.json";
 import { COMPANION_CAST_ROWS } from "../utils/castPress";

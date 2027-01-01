@@ -52,7 +52,7 @@ export function buildActionResource(
   }
   return (id: string, ms: number, sample: Sample, price: number, current: number) => {
     const { sampleMs, sampleLine } = sample;
-    if (inventory._meta.build !== "12.1.7.71319" || id !== "186263" || String(unit.spec) !== "256" ||
+    if (!reviewedBuild("surgeMana", inventory._meta.build) || id !== "186263" || String(unit.spec) !== "256" ||
         sampleMs == null || sampleLine == null ||
         !Number.isFinite(current) || ms > sampleMs + 300 ||
         ms <= sampleMs + RESYNC_BATCH_SPAN_MS ||
