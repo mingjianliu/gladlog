@@ -99,7 +99,7 @@ const ofEntry = (before: string): string =>
 
 /** A line's parts: the brackets out of it, both cut at `; `, the line at ` | ` too
  * (a line of the prompt at ` — ` as well). The full stop is of the line, not of its last part. */
-function partsOf(line: string, at = / \| |; | ?· /): string[] {
+function partsOf(line: string, at = / \| |; |;(?=LoS)| ?· /): string[] {
   const inside: Array<[says: string, of: string]> = [];
   // a press's bracket is a list of its own: how long, how many, when back
   const press = /\[PRESS\]/.test(line);
