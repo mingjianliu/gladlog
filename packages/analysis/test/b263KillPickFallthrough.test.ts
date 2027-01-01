@@ -15,6 +15,7 @@ import {
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { extractCandidateFindings } from "../src/analysis/candidateFindings";
+import { CANDIDATE_TYPE_FLAGS } from "../src/data/candidateTypeFlags";
 import { ensureAnalysisData } from "../src/data/ensure";
 import { extractKillAttempts } from "../src/utils/killAttempts";
 import {
@@ -161,13 +162,22 @@ describe("B263 — a kill pick under the taken floor passes to the next enemy th
   });
 
   it("the Mass Dispel line the attempt is the pressure of survives", () => {
-    const { combat } = round(20_000);
-    const md = extractCandidateFindings(combat as never, "player-1").filter(
-      (e) => e.type === "md-cyclone-window",
-    );
-    expect(md).toHaveLength(1);
-    expect(md[0]!.t).toBe(43);
-    expect(md[0]!.facts.pressure).toContain("enemy kill attempt on MateB");
+    const mdRows = () =>
+      extractCandidateFindings(round(20_000).combat as never, "player-1").filter(
+        (e) => e.type === "md-cyclone-window",
+      );
+    // paused (user ruling 37, 2027-01-01): nothing is emitted by default
+    expect(mdRows()).toHaveLength(0);
+    const savedFlags = { ...CANDIDATE_TYPE_FLAGS };
+    try {
+      CANDIDATE_TYPE_FLAGS.mdCycloneWindow = true;
+      const md = mdRows();
+      expect(md).toHaveLength(1);
+      expect(md[0]!.t).toBe(43);
+      expect(md[0]!.facts.pressure).toContain("enemy kill attempt on MateB");
+    } finally {
+      Object.assign(CANDIDATE_TYPE_FLAGS, savedFlags);
+    }
   });
 
   it("control: with nothing held, A leads neither ranking nor floor and B is the pick as before", () => {

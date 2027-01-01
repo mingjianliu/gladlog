@@ -1835,7 +1835,8 @@ export function holdsReverseMagic(
  * ruling 34, 2027-01-01, narrowing R185: 「保守起见，我们不应该算」). Mass
  * Dispel is kept for an enemy immunity or a kill it opens; until a value model
  * prices that, its being ready makes nobody able to cleanse in a missed / late
- * window. What it did remove is still printed.
+ * window, nor an available dispeller of a backlash debuff (ruling 37, the same
+ * day). What it did remove is still printed.
  *
  * A hand list, not a cooldown threshold: DB2 gives Grimoire: Imp Lord the
  * same 120 s and Cauterizing Flame 60 s, and the ruling is about Mass Dispel
@@ -1948,7 +1949,7 @@ export function expectedRemovalSpellIdsFor(
 /** Can `unit` cleanse `dispelType` with more than a reserved removal? A spec
  * whose button the table does not list stays able, as `canDefensiveCleanse`
  * reads it. */
-function holdsExpectedCleanse(
+export function holdsExpectedCleanse(
   unit: ICombatUnit,
   dispelType: DispelType,
 ): boolean {

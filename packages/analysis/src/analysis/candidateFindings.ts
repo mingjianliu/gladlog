@@ -4892,6 +4892,8 @@ function teamPlayEvents(
     }
   }
 
+  // PAUSED 2027-01-01 (user ruling 37): the registry row is `retired`, so the
+  // flag below is false until a value model prices a Mass Dispel.
   // md-cyclone-window (GH #25 MD 特例, user-ruled four-gate criterion
   // 2026-08-21): priest owner only. Every input is a shared predicate —
   // cyclone landings via buildAuraIntervals, chain gap via drResetMsAt (the

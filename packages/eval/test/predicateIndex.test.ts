@@ -1389,6 +1389,11 @@ const INDEX_A: PredicateRow[] = [
   },
   {
     file: `${A}/utils/dispelAnalysis.ts`,
+    symbol: "holdsExpectedCleanse",
+    mod: dispelAnalysis,
+  },
+  {
+    file: `${A}/utils/dispelAnalysis.ts`,
     symbol: "cleanseRecoveryOf",
     mod: dispelAnalysis,
   },

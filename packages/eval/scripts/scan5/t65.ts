@@ -28,7 +28,8 @@
  *  - `mdWindowLedger` (GH #159 item 2): an `md-cyclone-window` row. Wrong:
  *    the cooldown ledger has the owner's Mass Dispel down at the window's
  *    start, or has an immunity the row calls `still down` back at the row's
- *    second.
+ *    second. The candidate is paused (user ruling 37, 2027-01-01), so a
+ *    current capture has 0 such rows; the check reads older ones.
  *  - `writeStall` (GH #167 item 25), once per round: Occasion: no log row
  *    for ≥ 1.5 s inside the round, then ≥ 150 rows within 0.5 s. Occasion
  *    (second kind): such a catch-up burst holds a control's REMOVED row.

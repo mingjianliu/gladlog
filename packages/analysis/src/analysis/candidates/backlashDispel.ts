@@ -5,7 +5,10 @@
  *
  * The decision point is a backlash debuff (Unstable Affliction / Vampiric
  * Touch, `DISPEL_PENALTY_SPELLS`) landing on a friendly while a capable
- * friendly dispeller is off cleanse cooldown. Two producers read the points:
+ * friendly dispeller is off cleanse cooldown. A ready Mass Dispel makes nobody
+ * available (user ruling 37, 2027-01-01; `RESERVED_REMOVAL_IDS`, shared with the
+ * missed / late cleanses); a debuff one did remove is still a point. Two
+ * producers read the points:
  *
  *   backlash-dispel         the OWNER dispelled it in the stratum the corpus
  *                           measured as net-negative and clean:
@@ -58,12 +61,13 @@ import {
   DISPEL_PENALTY_SPELLS,
   dispelBacklashAuraId,
   type DispelPriority,
+  expectedRemovalSpellIdsFor,
   getDispelType,
+  holdsExpectedCleanse,
   type IDispelEvent,
   isCastPricedRemoval,
   ordinaryCleanseBackAt,
   reconstructDispelSummary,
-  removalSpellIdsFor,
   reverseMagicIsTheRemoval,
 } from "../../utils/dispelAnalysis";
 import { isDeliberateDispel } from "../../utils/dispelKind";
@@ -296,7 +300,7 @@ export function backlashDispelDecisionPoints(
   const capableFor = (dtype: string) =>
     friendPlayers.filter(
       (f) =>
-        canDefensiveCleanse(f as never, dtype as never) &&
+        holdsExpectedCleanse(f as never, dtype as never) &&
         !reverseMagicIsTheRemoval(f as never, dtype as never, false),
     );
   // F-B2 (triage missed-cleanse): the cleanse-cooldown fact is
@@ -304,14 +308,14 @@ export function backlashDispelDecisionPoints(
   // Cleanse (199330) and Purify's second charge (196439) — not the bare
   // table value; charge-aware through the ledger's `chargeStateAt`.
   // Returns when the dispeller's cleanse is back (≤ atRel = ready now).
-  // Per removal the dispeller holds for the type, and the soonest of them
-  // (codex 85-tk-L13-T631-1 #3, 823dce18 r3: Purify spent 4.1 s before a
-  // Vampiric Touch read "no dispeller available" with Mass Dispel never
-  // pressed that round): the ordinary cleanses by their dispel events, as
-  // before; a cast-priced removal (Mass Dispel, Singe Magic) by its own
-  // press rows, whatever it removed (`castPricedRemovalBackAtMs`).
+  // Per removal the dispeller is expected to spend on the type, and the
+  // soonest of them: the ordinary cleanses by their dispel events; a
+  // cast-priced removal (Singe Magic) by its own press rows, whatever it
+  // removed (`castPricedRemovalBackAtMs`). Mass Dispel is left out (ruling 37,
+  // 2027-01-01, replacing codex 85-tk-L13-T631-1 #3: with Purify spent, a
+  // priest whose Mass Dispel is up is not an available dispeller).
   const readyAt = (f: UnitLike, atRel: number, dtype: string): number => {
-    const held = removalSpellIdsFor(f as never, dtype as never);
+    const held = expectedRemovalSpellIdsFor(f as never, dtype as never);
     const castPriced = held.filter(isCastPricedRemoval);
     const ordinaryHeld = held.length === 0 || castPriced.length < held.length;
     const atMs = combat.startTime + atRel * 1000;
@@ -403,8 +407,17 @@ export function backlashDispelDecisionPoints(
       const applyRel = rel(applyMs);
       const dtype = getDispelType(sid);
       if (!dtype) continue;
+      // whoever holds any removal, Mass Dispel included: what one did take
+      // off stays a decision (below)
+      if (
+        !friendPlayers.some(
+          (f) =>
+            canDefensiveCleanse(f as never, dtype as never) &&
+            !reverseMagicIsTheRemoval(f as never, dtype as never, false),
+        )
+      )
+        continue;
       const capable = capableFor(dtype);
-      if (capable.length === 0) continue;
       const available = capable.filter((f) => offCd(f, applyRel, dtype));
 
       const removals = cleanses.filter(
@@ -417,6 +430,8 @@ export function backlashDispelDecisionPoints(
       const pick = backlashRemovalDecision(removals, applyRel);
       if (pick === "no-decision") continue;
       const dispel = pick;
+      // left on by a team whose only removal is Mass Dispel: no opportunity
+      if (!dispel && capable.length === 0) continue;
       // one dispel cast that took two applications (two casters' copies) is
       // one decision: the earlier application's, the other copy among what
       // it co-removed

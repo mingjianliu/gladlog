@@ -4,6 +4,10 @@
  * the priest owner's MD sat ready and the strategic reasons to hold it were
  * demonstrably absent.
  *
+ * PAUSED since 2027-01-01 (user ruling 37): not assembled until a value model
+ * prices a Mass Dispel. The switch is the `md-cyclone-window` status in
+ * data/candidateTypeRegistry.ts.
+ *
  * Domain red line (user ruling 2026-08-20, verbatim constraint): MD is a
  * STRATEGIC ability — long CD, and the only removal for Ice Block / Divine
  * Shield. Holding it while the enemy's key abilities are unspent is often

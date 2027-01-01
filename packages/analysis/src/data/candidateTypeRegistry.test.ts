@@ -96,7 +96,8 @@ describe("candidateTypeRegistry: the 2026-09-12 derivation is a no-op", () => {
     expect(CANDIDATE_TYPE_FLAGS).toEqual({
       missedSyncWindow: true,
       cdHoarded: true,
-      mdCycloneWindow: true,
+      // paused 2027-01-01 (user ruling 37)
+      mdCycloneWindow: false,
       missedPurge: false,
       backlashDispel: true,
       // + kick-priority (GH #78, 2026-09-12) — the first flag added AFTER the derivation
