@@ -201,6 +201,22 @@ describe("复审 f8d8f1129 找到的四个缺口", () => {
     const got = what(world, world, rows(["A", "gated", 90], ["B", "prime", 20]));
     expect(got.join()).toContain("focusedTarget.name: A beside focusedTarget.hpPct: 90");
   });
+  it("按键行括号里逐项算:只少了转好时刻不报,换了时刻要报", () => {
+    const line = (inside: string): Surface => ({ "coach.prompt.P": `0:10  [PRESS]   4(RShaman): Ancestral Swiftness (${inside})` });
+    const [ready, down] = [line("30s cd, ready again"), line("30s cd, back 0:40")];
+    expect(what(ready, down, line("30s cd"))).toEqual([]);
+    expect(what(ready, down, line("30s cd, back 0:41"))).not.toEqual([]);
+    expect(what(ready, down, line("45s cd"))).not.toEqual([]);
+  });
+  it("击杀窗口的名单逐项比:少一个不报、多一个要报;判定单独算", () => {
+    const line = (list: string, verdict: string): Surface => ({
+      "coach.prompt.P": `KILL WINDOWS\n  [VULNERABLE] 0:57–1:16 on Holy Priest (P): no major defensives${verdict} (team damage 19k total); team offensive CDs ready at 0:57: ${list}.`,
+    });
+    const [ready, down] = [line("A、B", ", never punished"), line("A", ", not punished — not accountable (x)")];
+    expect(what(ready, down, line("A", ""))).toEqual([]);
+    expect(what(ready, down, line("A、B", ""))).not.toEqual([]);
+    expect(what(ready, down, line("A", ", never punished"))).not.toEqual([]);
+  });
   it("换视角:同一份证据、换了录制者,公共冷却各问各的", () => {
     let n = 0;
     const once = answeredOnce({ ...real, gcd: () => ({ state: "ready", code: String(++n) }) });

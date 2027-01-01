@@ -101,6 +101,8 @@ const ofEntry = (before: string): string =>
  * (a line of the prompt at ` — ` as well). The full stop is of the line, not of its last part. */
 function partsOf(line: string, at = / \| |; | · /): string[] {
   const inside: Array<[says: string, of: string]> = [];
+  // a press's bracket is a list of its own: how long, how many, when back
+  const press = /\[PRESS\]/.test(line);
   // (how long a dispeller was locked out is said beside that they were)
   let rest = line.replace(/(locked out|被控\/被锁)(?: for)? (\d[\d.]* ?(?:s|秒))(?: of it)?/g, "$1 (locked $2)");
   for (;;) {
@@ -130,13 +132,14 @@ function partsOf(line: string, at = / \| |; | · /): string[] {
     ...tags,
     ...inside.flatMap(([p, of]) =>
       // (a bracket with a list of its own is of the line)
-      cut(p, /; /).map((x) => `(${x})${of && !x.includes(": ") ? OF_ENTRY + of : ""}`),
+      cut(p, press ? /; |, / : /; /).map((x) => `(${x})${of && !x.includes(": ") ? OF_ENTRY + of : ""}`),
     ),
   ];
 }
-/** `Label: a, b, c` → each entry under the label. */
+/** `Label: a, b, c` → each entry under the label (one that ends in a time of
+ * its own, `ready at 0:57: a、b`, included). */
 function entriesOf(part: string): string[] {
-  const m = /^(\(?[^:]{1,60}): (.+?)(\)?)$/.exec(part);
+  const m = /^(\(?(?:[^:]{1,60}| ?[^:]{1,50}\d:\d\d)): (.+?)(\)?)$/.exec(part);
   const list = m?.[2]!.split(/、|, /);
   return m && list && list.length > 0 && !/^\d/.test(m[2]!)
     ? list.map((x) => `${m[1]}: ${x}`)
@@ -326,7 +329,17 @@ export function readingOf(
         }
         continue;
       }
-      text(section, line, / \| |; | · | — /);
+      // how to read a mark is there while the mark is
+      if (/^\s*`/.test(line) && norm("legend")) continue;
+      // a window is of its span and its target; what is said of it comes after,
+      // and whether it was punished is said on its own
+      const span = line
+        .replace(
+          /^(\s*\[(?:KILL WINDOW|VULNERABLE)\] \d+:\d\d–\d+:\d\d(?: \(\d+s\))? on [^:]*): /,
+          "$1; ",
+        )
+        .replace("no major defensives, ", "no major defensives; ");
+      text(section, span, / \| |; | · | — /);
     }
   };
 
