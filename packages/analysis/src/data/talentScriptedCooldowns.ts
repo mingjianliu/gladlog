@@ -1945,6 +1945,9 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
   // Devour 1217610: "Reduces the cooldown of Reap by 1 sec" (effect 1242727
   // of Void Metamorphosis, 1000 ms).
   "471306:devour": {
+    // the Devour press and the form's aura prove the form by themselves: no
+    // talent list needed
+    ownedBySpecIds: ["1480"],
     talentSpellId: "471306",
     targets: ["1226019"],
     triggerCastIds: ["1217610"],
@@ -1965,6 +1968,7 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
   // only in the form (`demonHunterFormCooldown.ts`). Without this row 18 of
   // 2,756 presses come more than 0.5 s before the modelled return, with it 0.
   "1217607:void-ray": {
+    ownedBySpecIds: ["1480"],
     talentSpellId: "471306",
     targets: ["473728"],
     triggerCastIds: [],

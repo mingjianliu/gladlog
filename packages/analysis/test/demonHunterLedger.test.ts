@@ -42,7 +42,7 @@ const stats = (haste: number) =>
 
 function ledger(
   spec: Spec,
-  talents: object[],
+  talents: object[] | undefined,
   rows: Row[],
   haste?: number,
   endS = 100,
@@ -310,5 +310,16 @@ describe("审查第一轮的反例", () => {
       5,
     );
     expect(read([["off", "1217607", 54]])).toBeCloseTo(54, 5);
+  });
+  it("没有天赋信息时,出形态也重置虚空射线、吞噬也减秒", () => {
+    const at = ledger(Spec.DemonHunter_Devourer, undefined, [
+      ...entered,
+      ["cast", "1245453", 46],
+      ["cast", "1217610", 48],
+      ["cast", "473728", 50],
+      ["off", "1217607", 54],
+    ]);
+    expect(exactBack(at("473728"), 55)).toBeCloseTo(54, 5);
+    expect(exactBack(at("1226019"), 47)).toBeCloseTo(53, 5);
   });
 });
