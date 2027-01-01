@@ -1355,7 +1355,7 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
   });
 
   // Precompute snapshots chronologically, then mutate entries in-place
-  const { resOutOfReachRows } = resolveDeferredSnapshots({
+  const { resOutOfReachRows, resUntoldRows } = resolveDeferredSnapshots({
     entries,
     teammateCDs,
     playerIdMap,
@@ -1382,6 +1382,7 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
     trinketLastUsedCount,
     gripLineCount,
     resOutOfReachRows,
+    resUntoldRows,
     enemyTrinketCount,
     enemyCdRender,
     isHealer,

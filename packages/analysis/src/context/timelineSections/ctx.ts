@@ -223,6 +223,9 @@ export interface TimelineCtx {
   /** [RES] rows under a friendly death whose `rdy:` lost a positional
    * cooldown out of reach of the dying player (B14a); legend needs > 0 */
   resOutOfReachRows: number;
+  /** [RES] rows a button was left off because nothing shows its state
+   * (`untold`); the "absent from both" legend says so when > 0 */
+  resUntoldRows: number;
 
   // ── closure helpers ──
   /** GH #103 A6: who provided the avoidance aura on a `[CC AVOIDED?]` line */

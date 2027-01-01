@@ -132,6 +132,14 @@ const STATE_TICK_LINE_RE = /^\d+:\d{2}\s+\[STATE\]\s/;
  * The readings themselves do not move — this is wording only. The notes'
  * optional `unit:?` token is deliberately NOT implemented.
  */
+/** What an ability on neither list of a `[RES]` row is — with none left off
+ * for its state (`untold`), and with one. */
+export const RES_ABSENT_LEGEND = {
+  told: "    is one this ledger does not track, NOT one that was unavailable. Other sections may still cite it.",
+  untold:
+    "    is one this ledger does not track, or one whose state at that moment is not known — NOT one that was unavailable. Other sections may still cite it.",
+} as const;
+
 /**
  * What `rdy:` does not say (advice repair 02, C9). The ledger answers one
  * question — is the cooldown back — and the legend called that "READY", so a
@@ -208,6 +216,7 @@ export function formatTimeline(
     | "trinketLastUsedCount"
     | "gripLineCount"
     | "resOutOfReachRows"
+    | "resUntoldRows"
     | "enemyTrinketCount"
     | "enemyCdRender"
     | "isHealer"
@@ -256,6 +265,7 @@ export function formatTimeline(
     trinketLastUsedCount,
     gripLineCount,
     resOutOfReachRows,
+    resUntoldRows,
     enemyTrinketCount,
     enemyCdRender,
     isHealer,
@@ -615,7 +625,7 @@ export function formatTimeline(
     // empirical basis for tracking it), and "not listed" was indistinguishable
     // from "not available".
     "  [RES] lists TRACKED major cooldowns (plus your own interrupt and Death Grip) — an ability absent from both `rdy:` and `cd:`",
-    "    is one this ledger does not track, NOT one that was unavailable. Other sections may still cite it.",
+    RES_ABSENT_LEGEND[resUntoldRows > 0 ? "untold" : "told"],
     ...(deathUnusedRendered ? [DEATH_UNUSED_LEGEND] : []),
     ...(ccWastedRendered ? [CC_BROKEN_WASTED_LEGEND] : []),
     ...(ccInWindowRendered ? [ENEMY_CC_IN_WINDOW_LEGEND] : []),

@@ -10,17 +10,18 @@
  * acceptanceCapture context hash.
  */
 import { toRenderSecond } from "../../utils/renderGrid";
+import { listsAreWhole } from "../../utils/wholeLists";
 import {
   computeChargeSuffixes,
   computeOnCDDisplayNames,
   computePetGoneNames,
   computeReadyNames,
+  computeUntoldNames,
   positionalOutOfReachNames,
   RES_OPENER_SKIP_S,
 } from "../resourceSnapshot";
 import type { TimelineCtx } from "./ctx";
 import { type DeferredSnapshot, isDeferredSnapshot } from "./ctx";
-import { listsAreWhole } from "../../utils/wholeLists";
 
 export function resolveDeferredSnapshots(
   ctx: Pick<
@@ -40,7 +41,7 @@ export function resolveDeferredSnapshots(
     | "roundBounds"
     | "_allUnits"
   >,
-): Pick<TimelineCtx, "resOutOfReachRows"> {
+): Pick<TimelineCtx, "resOutOfReachRows" | "resUntoldRows"> {
   const {
     entries,
     teammateCDs,
@@ -89,6 +90,9 @@ export function resolveDeferredSnapshots(
   let prevChargesState: ReadonlyMap<string, string> | null = null;
   // GH #128: the pet-carried entries gone at the last printed row
   let prevPetGoneState: ReadonlySet<string> = new Set();
+  // …and the ones left off it because nothing shows their state
+  let prevUntoldState: ReadonlySet<string> = new Set();
+  let resUntoldRows = 0;
   let lastSnapshotTime = -100;
   // B14b: the last offensive-window row — a request at the same instant is
   // the same row, but the 2 s debounce does not count from it
@@ -160,10 +164,22 @@ export function resolveDeferredSnapshots(
       ),
     );
     const petLeft = [...currentPetGone].some((n) => !prevPetGoneState.has(n));
+    const currentUntold = new Set(
+      computeUntoldNames(
+        stateSeconds,
+        resOwnerCDs,
+        teammateCDsWithLabel,
+        resDeaths,
+      ),
+    );
+    const untoldChanged =
+      currentUntold.size !== prevUntoldState.size ||
+      [...currentUntold].some((n) => !prevUntoldState.has(n));
     const forceFullRefresh =
       listsAreWhole() ||
       forceFull ||
       petLeft ||
+      untoldChanged ||
       timeSeconds - lastFullSnapshotTime >= FULL_SNAPSHOT_REFRESH_SECONDS;
     const prevReadyNames = forceFullRefresh
       ? undefined
@@ -177,18 +193,21 @@ export function resolveDeferredSnapshots(
       charges: ReadonlyMap<string, string> | null;
       full: number;
       petGone: ReadonlySet<string>;
+      untold: ReadonlySet<string>;
     } = {
       ready: prevReadyNamesState,
       onCd: prevOnCDNamesState,
       charges: prevChargesState,
       full: lastFullSnapshotTime,
       petGone: prevPetGoneState,
+      untold: prevUntoldState,
     };
     if (forceFullRefresh) lastFullSnapshotTime = timeSeconds;
     prevReadyNamesState = currentReadyNames;
     prevOnCDNamesState = currentOnCDNames;
     prevChargesState = currentCharges;
     prevPetGoneState = currentPetGone;
+    prevUntoldState = currentUntold;
 
     const deathVictim = req.deathOfUnitId
       ? [owner, ...teammateCDs.map((t) => t.player)].find(
@@ -251,7 +270,8 @@ export function resolveDeferredSnapshots(
       prevOnCDNamesState = stateBefore.onCd;
       prevChargesState = stateBefore.charges;
       prevPetGoneState = stateBefore.petGone;
-    }
+      prevUntoldState = stateBefore.untold;
+    } else if (currentUntold.size) resUntoldRows++;
     // fact2: a first-5-s row that printed lists the never-pressed cooldowns
     // as ready (the builder's second pass) — so does the delta state
     if (snapshotStr !== "" && stateSeconds <= RES_OPENER_SKIP_S)
@@ -276,5 +296,5 @@ export function resolveDeferredSnapshots(
       })
       .filter(Boolean);
   }
-  return { resOutOfReachRows };
+  return { resOutOfReachRows, resUntoldRows };
 }

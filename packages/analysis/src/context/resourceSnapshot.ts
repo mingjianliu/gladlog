@@ -70,7 +70,7 @@ import { fmtTime, toRenderSecond } from "../utils/renderGrid";
 import { affordableAt, type ManaFallback } from "../utils/resourceAt";
 import type { RosterSides } from "../utils/rosterSide";
 import { playableEndMs } from "../utils/roundEnd";
-import { STANDING } from "../utils/stackReadiness";
+import { type Readiness, STANDING, untold } from "../utils/stackReadiness";
 import { getPvpToolkit } from "../utils/talentBehaviors";
 import { unitLogInstant } from "../utils/talents";
 import { DEATH_CASCADE_MS, isDeadAt } from "../utils/unitDeath";
@@ -772,18 +772,26 @@ function resStateOf(
   cd: IMajorCooldownInfo,
   timeSeconds: number,
 ): "ready" | "onCd" | "skip" {
+  const r = resReadinessOf(cd, timeSeconds);
+  if (r === undefined)
+    return timeSeconds > RES_OPENER_SKIP_S ? "ready" : "skip";
+  // a lockout on the holder is its own state (`ownPressLockout`)
+  return STANDING.ready(r) ? "ready" : "onCd";
+}
+
+/** The reading behind it; none for a button never pressed. */
+function resReadinessOf(
+  cd: IMajorCooldownInfo,
+  timeSeconds: number,
+): Readiness | undefined {
   // A shared-pool press (Spellwarding for Blessing of Protection) counts:
   // the cooldown is running even though X itself was never pressed.
   const pressed = lockCastsOf(cd).some((c) =>
     pressSpentBy(c.timeSeconds, timeSeconds),
   );
-  if (!pressed) return timeSeconds > RES_OPENER_SKIP_S ? "ready" : "skip";
-  // a lockout on the holder is its own state (`ownPressLockout`)
-  return STANDING.ready(
-    cdReadiness(cd, timeSeconds, { button: true, printedSecond: true }),
-  )
-    ? "ready"
-    : "onCd";
+  return pressed
+    ? cdReadiness(cd, timeSeconds, { button: true, printedSecond: true })
+    : undefined;
 }
 
 /**
@@ -811,7 +819,8 @@ type ResTeammateCds = {
 /**
  * Every friendly cooldown the [RES] ledger tracks, attributed, with whether
  * its holder is dead at the row — the ONE list `rdy:`, `cd:` and both delta
- * trackers are built from.
+ * trackers are built from. A button whose state at that second is not known
+ * is on none of them (`untold`): it is taken out here and nowhere else.
  *
  * No button → not on the ledger line at all (GH #106 step 2): "rdy:X" would
  * tell the model the player could press X.
@@ -821,7 +830,15 @@ type ResTeammateCds = {
  * the death block shows what the dying unit held — and empties the holder's
  * entries from 1:08 on.
  */
-function friendlyResCds(
+const friendlyResCds = (...of: Parameters<typeof everyResCd>) =>
+  everyResCd(...of).filter((e) => !isUntold(e, of[0]));
+
+const isUntold = (
+  e: ReturnType<typeof everyResCd>[number],
+  timeSeconds: number,
+) => !e.holderDead && untold(resReadinessOf(e.cd, timeSeconds));
+
+function everyResCd(
   timeSeconds: number,
   ownerCDs: IMajorCooldownInfo[],
   teammateCDs: ResTeammateCds[],
@@ -1022,6 +1039,22 @@ export function computePetGoneNames(
 ): string[] {
   return friendlyResCds(timeSeconds, ownerCDs, teammateCDs, deaths)
     .filter((e) => e.petGone)
+    .map((e) => e.displayName);
+}
+
+/**
+ * The buttons left off the row because nothing shows their state (`untold`).
+ * A delta cannot say that one left for it, or is back (`-X` is a press, `+X` a
+ * return): the row where this set changes is printed in full.
+ */
+export function computeUntoldNames(
+  timeSeconds: number,
+  ownerCDs: IMajorCooldownInfo[],
+  teammateCDs: ResTeammateCds[],
+  deaths?: ResHolderDeaths,
+): string[] {
+  return everyResCd(timeSeconds, ownerCDs, teammateCDs, deaths)
+    .filter((e) => isUntold(e, timeSeconds))
     .map((e) => e.displayName);
 }
 
@@ -1770,7 +1803,9 @@ function buildResourceSnapshotOnce({
     enemyActiveParts.length === 0 &&
     focusPart === "" &&
     ccParts.length === 0 &&
-    selfLock === ""
+    selfLock === "" &&
+    // a row a button is left off (`untold`) has something to say all the same
+    !computeUntoldNames(timeSeconds, ownerCDs, labelledTeammates, deaths).length
   ) {
     return "";
   }

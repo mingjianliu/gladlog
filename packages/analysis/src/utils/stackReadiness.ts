@@ -128,6 +128,16 @@ export const ledgerSays = (today: boolean): Readiness => ({
   today,
 });
 
+/** The policy is to say nothing on a button the stack does not know the state
+ * of (user ruling 2026-12-31). */
+export const dropsUnknown = (): boolean =>
+  stackOn() && ACTION_STACK_FLAGS.unknown === "drop";
+
+/** Nothing is to be said on it: the one test a line that states a fact asks
+ * of a button (a card's go through `accusedButtons.ts`). */
+export const untold = (r: Readiness | undefined): boolean =>
+  r?.said === "unknown" && dropsUnknown();
+
 /** Ready by both readings. */
 export const both = (a: Readiness, b: Readiness): Readiness => {
   const worst =

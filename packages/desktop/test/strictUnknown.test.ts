@@ -16,7 +16,6 @@ import {
 import { productSurface, storedRounds, type Surface } from "./support/productSurface";
 import {
   knowsNothing,
-  MADE_OF_MISTAKES,
   type Policy,
   strictViolations,
   tallied,
@@ -34,7 +33,7 @@ describe("行动栈什么都不知道时", () => {
   it.each(Object.entries(ROUNDS))("%s", async (_, rawText) => {
     const { source } = storedRounds(rawText)[0]!;
     let n = 0;
-    const surface = async (policy: Policy | "off", madeOf?: Surface) => {
+    const surface = async (policy: Policy | "off") => {
       const real = stackProvider();
       const back =
         policy === "off"
@@ -46,12 +45,8 @@ describe("行动栈什么都不知道时", () => {
           { ...structuredClone(source), id: `${source.id}~${n++}` },
           {
             rawText,
-            menus: !madeOf,
-            want: (entry) =>
-              madeOf
-                ? MADE_OF_MISTAKES.test(entry)
-                : !/^(inspector|actionReview|cold)/.test(entry),
-            ...(madeOf && { mistakesOf: (lang) => madeOf[`mistakes.${lang}`] }),
+            menus: true,
+            want: (entry) => !/^(inspector|actionReview|cold)/.test(entry),
           },
         );
       } finally {
@@ -67,11 +62,8 @@ describe("行动栈什么都不知道时", () => {
     expect(tallied(strictViolations(off, accuse, "accuse"))).toEqual([]);
     const demote = await surface("demote");
     expect(tallied(strictViolations(off, demote, "demote", accuse))).toEqual([]);
-    const drop = await surface("drop");
-    const left = await surface("off", drop);
-    expect(
-      tallied(strictViolations({ ...off, ...left }, drop, "drop", accuse)),
-    ).toEqual([]);
+    // (what is said under `drop` is held to the two worlds the unknown may be:
+    // `threeWorlds.test.ts`)
   }, 60_000);
 });
 
