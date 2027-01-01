@@ -3,6 +3,7 @@ import { ensureAnalysisData } from "@gladlog/analysis";
 import { act, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, test, vi } from "vitest";
 
+import type { ReportSource } from "../derive/types";
 import { ProComparisonVerified } from "./ProComparisonVerified";
 
 const result = {
@@ -94,7 +95,7 @@ describe("ProComparisonVerified", () => {
   });
 
   it("没有排名的一项:面板把那句说明带出来;旧缓存没有这个字段也不出错", async () => {
-    (window as any).__gladlogFixture.compare.getCached = vi
+    window.__gladlogFixture!.compare.getCached = vi
       .fn()
       .mockResolvedValue({
         ...result,
@@ -105,7 +106,7 @@ describe("ProComparisonVerified", () => {
       });
     render(
       <ProComparisonVerified
-        source={{ units: {}, startInfo: {} } as any}
+        source={{ units: {}, startInfo: {} } as unknown as ReportSource}
         matchId="m1"
       />,
     );
