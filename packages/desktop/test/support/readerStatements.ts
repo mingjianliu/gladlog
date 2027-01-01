@@ -334,9 +334,23 @@ export function readingOf(
     if (Array.isArray(value)) {
       // the pieces a label is put together of, which is read itself
       if (path.endsWith("parts") && value.some((v) => typeof v === "string")) return;
+      const rows = value.filter(isObj);
+      const named = rows.map((o) => headOf(o));
       for (const v of value) {
         if (isObj(v)) row(v, about, path);
         else walk(v, about, path, names);
+      }
+      // two rows of one name: which of their fields go together is said too,
+      // or one could take the other's
+      for (const [i, o] of rows.entries()) {
+        if (named.filter((n) => n === named[i]).length < 2) continue;
+        const plain = Object.entries(o).filter(
+          ([k, v]) => !INTERNAL.has(k) && v !== undefined && v !== null && typeof v !== "object" && k !== "id" && k !== "key",
+        );
+        const of = `${about} › ${path}[${named[i]}]`;
+        for (const [j, [a, x]] of plain.entries())
+          for (const [b, y] of plain.slice(j + 1))
+            say(of, `${a}: ${String(x)} beside ${b}: ${String(y)}`);
       }
       return;
     }
@@ -345,7 +359,8 @@ export function readingOf(
       walk(v, about, path ? `${path}.${k}` : k, names);
     }
   };
-  const row = (o: Obj, about: string, path: string) => {
+  /** what a row is known by */
+  const headOf = (o: Obj): string => {
     const card = isCard(o);
     const nested = Object.values(o).find(isObj);
     const keys = ALSO_OF.some((k) => o[k] !== undefined) && norm("row-identity") ? [...OF, ...ALSO_OF] : OF;
@@ -356,8 +371,13 @@ export function readingOf(
         ).join(" "),
       )
       .find(Boolean);
-    const of = `${about} › ${path}[${head ?? ""}]`;
-    read(about, `${path}[${head ?? ""}]`);
+    return head ?? "";
+  };
+  const row = (o: Obj, about: string, path: string) => {
+    const card = isCard(o);
+    const head = headOf(o);
+    const of = `${about} › ${path}[${head}]`;
+    read(about, `${path}[${head}]`);
     say(of, "is there");
     const names = listed(o);
     for (const [k, v] of Object.entries(o)) {

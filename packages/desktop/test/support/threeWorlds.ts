@@ -15,6 +15,7 @@ import type {
   StackProvider,
   StackRound,
 } from "@gladlog/analysis/src/utils/stackReadiness";
+import { ACTION_STACK_FLAGS } from "@gladlog/analysis/src/utils/stackReadiness";
 
 import { noteLoadedSource } from "../../src/renderer/src/report/derive/idMemo";
 import type { ReportSource } from "../../src/renderer/src/report/derive/types";
@@ -139,7 +140,17 @@ export function answeredOnce(real: StackProvider): StackProvider {
   const once =
     (name: keyof StackProvider) =>
     (...a: unknown[]) => {
-      const key = JSON.stringify([name, ...a.map((x) => (isRound(x) ? [x.shape, x.combat.startTime, x.combat.endTime] : (x ?? null)))]);
+      // (every copy the ruler makes is of one stored round: what can differ
+      // between two is where it is cut, who recorded it and what it is read on)
+      const key = JSON.stringify([
+        name,
+        ACTION_STACK_FLAGS.foeOpening,
+        ...a.map((x) =>
+          isRound(x)
+            ? [x.shape, x.rows, x.combat.startTime, x.combat.endTime, x.combat.playerId]
+            : (x ?? null),
+        ),
+      ]);
       if (!kept.has(key)) kept.set(key, (real[name] as (...a: unknown[]) => unknown)(...a));
       return kept.get(key);
     };

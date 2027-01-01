@@ -17,6 +17,7 @@ import { join } from "path";
 import { productSurface, storedRounds, type Surface } from "./support/productSurface";
 import type { Norm } from "./support/readerStatements";
 import {
+  answeredOnce,
   inWorld,
   notInFull,
   staleAfterSwitch,
@@ -175,6 +176,22 @@ describe("复审 f8d8f1129 找到的四个缺口", () => {
     expect(what(full, page(""), page(""))).toEqual([]);
     expect(what(full, full, full)).toEqual([]);
     expect(what(full, page(""), bare).join()).toContain("PEEL OPTIONS");
+  });
+  it("两行同名:谁的结论配谁的数,对调要报;两边都一样就不报", () => {
+    const rows = (...of: [string, number][]): Surface => ({
+      bursts: { players: [{ name: "A", presses: of.map(([verdict, damage]) => ({ tS: 41, verdict, damage })) }] },
+    });
+    const world = rows(["good", 1], ["bad", 2]);
+    expect(what(world, world, world)).toEqual([]);
+    expect(what(world, world, rows(["bad", 2], ["good", 1]))).toEqual([]);
+    expect(what(world, world, rows(["good", 2], ["bad", 1]))).toContain("in neither verdict: good beside damage: 2");
+  });
+  it("换视角:同一份证据、换了录制者,公共冷却各问各的", () => {
+    let n = 0;
+    const once = answeredOnce({ ...real, gcd: () => ({ state: "ready", code: String(++n) }) });
+    const as = (playerId: string) => ({ shape: "s", rows: 1, no: 1, streams: undefined, combat: { startTime: 0, endTime: 1, playerId } }) as never;
+    const ask = (who: string) => once.gcd(as(who), "u", "1", 5)?.code;
+    expect([ask("a"), ask("a"), ask("b"), ask("a")]).toEqual(["1", "1", "2", "1"]);
   });
   it("结论不同、起止相同的一行:两边都说的内容不许跟着没", () => {
     const rows = (...of: object[]): Surface => ({ bursts: { players: [{ name: "A", presses: of }] } });

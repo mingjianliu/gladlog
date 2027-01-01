@@ -2,10 +2,15 @@
  *
  *   npx tsx packages/desktop/scripts/productSurface.ts --out <目录> [--step 秒] <日志> …
  *     [--stack drop|accuse:行动栈四条都开、未知照这样答(默认关);比同一棵树改性能前后]
+ *     [--evidence lines:原始行证据带上回合的行(默认按存储给页面的样子)。两种都要跑]
  *   npx tsx packages/desktop/scripts/productSurface.ts --diff <旧目录> <新目录>
  *
  * 旧树没有这份脚本时,把它和 `test/support/productSurface.ts` 拷过去跑。一棵树一个进程。
  */
+import {
+  parseRawStreamsAbsolute,
+  rawStreamsForRound,
+} from "@gladlog/analysis/src/utils/rawStreams";
 import { readLogLines } from "@gladlog/parser/src/logFile";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "fs";
 import { basename, join } from "path";
@@ -57,9 +62,10 @@ if (args[0] === "--diff") {
       console.log("栈报错", what, n);
       process.exitCode = 2;
     }
-    for (const [what, n] of stackCounts.undated) console.log("没有转好日期", what, n);
+    // (a tree from before the count has none)
+    for (const [what, n] of stackCounts.undated ?? []) console.log("没有转好日期", what, n);
     stackCounts.errors.clear();
-    stackCounts.undated.clear();
+    stackCounts.undated?.clear();
   };
   if (stack) {
     // (a tree from before the stack has no such module)
@@ -68,9 +74,15 @@ if (args[0] === "--diff") {
     )) as { setActionStack(arm: string, o: object): unknown };
     setActionStack("D", { unknown: stack });
   }
+  // what the page gets of the raw lines: as the store hands them over, or with
+  // the round's lines in them, which is what the stack proves an opening on
+  const withLines = opt("--evidence") === "lines";
   mkdirSync(out, { recursive: true });
   for (const file of args) {
     const rawText = readLogLines(file).join("\n").replaceAll("\r", "");
+    const whole = withLines
+      ? parseRawStreamsAbsolute(rawText, { roundLines: true })
+      : undefined;
     for (const [i, { item, source }] of storedRounds(rawText).entries()) {
       const surface = await productSurface(source, {
         item,
@@ -78,6 +90,10 @@ if (args[0] === "--diff") {
         stepS,
         menus: true,
         bytes: true,
+        ...(whole && {
+          streams: (baseMs: number, spanS?: number) =>
+            rawStreamsForRound(whole, baseMs, spanS),
+        }),
       });
       writeFileSync(join(out, `${basename(file)}.r${i}.json`), JSON.stringify(surface));
       console.log(basename(file), i, Object.keys(surface).length);
