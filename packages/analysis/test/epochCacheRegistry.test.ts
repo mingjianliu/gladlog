@@ -50,6 +50,7 @@ const PLAIN: Readonly<Record<string, string>> = {
   "utils/losAnalysis.ts:timeOrderedCache": ROWS,
   "utils/offListPress.ts:rebroadcastFreeMemo": ROWS,
   "utils/openingHistory.ts:histories": ROWS,
+  "utils/petPressedSaves.ts:saveOfPetCastCache": "generated spell data, in the bundle",
   "utils/procTriggeredCast.ts:cache": ROWS,
   "utils/rawStreams.ts:FAILURES": ROWS,
   "utils/replayCooldown.ts:clockCache": ROWS,
