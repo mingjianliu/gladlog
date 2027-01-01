@@ -14,6 +14,7 @@ import { makeAuraEvent, makeSpellCastEvent, makeUnit } from "./ported/testHelper
 
 const T0 = 1_000_000;
 const TIP = "370553";
+const STASIS = "370537";
 const at = (s: number) => T0 + Math.round(s * 1000);
 const aura = (event: LogEvent, id: string, s: number) =>
   makeAuraEvent(event, id, at(s), "p1", "p1", "BUFF");
@@ -104,6 +105,20 @@ describe("cooldownBeginOf", () => {
     expect(cooldownBeginOf(u, "363916", at(10), at(200))).toBeUndefined();
   });
 
+  it("Stasis re-stocking its buff in one millisecond does not end it", () => {
+    const u = evoker(STASIS, [[10, 22]]);
+    u.auraEvents.splice(
+      1,
+      0,
+      aura(LogEvent.SPELL_AURA_REMOVED, STASIS, 15) as never,
+      aura(LogEvent.SPELL_AURA_APPLIED, STASIS, 15) as never,
+    );
+    expect(cooldownBeginOf(u, STASIS, at(10), at(200))).toEqual({
+      kind: "ended",
+      atMs: at(22),
+    });
+  });
+
   it("the held time is read on the recovery clock", () => {
     const u = evoker(TIP, [[10, 14]]);
     // recovery runs twice as fast from 12 s on: 4 s of wall time are 6 s
@@ -115,6 +130,14 @@ describe("cooldownBeginOf", () => {
 });
 
 describe("the ledger reads a buff-held cooldown from the buff's end", () => {
+  it("Stasis pressed at 10 s and released at 15 s is back at 105 s, not 100 s", () => {
+    const e = entryOf(STASIS, [[10, 15]]);
+    expect(cdAvailableAt(e, 101)).toBe(false);
+    expect(cdAvailableAt(e, 104)).toBe(false);
+    expect(cdAvailableAt(e, 105)).toBe(true);
+    expect(cdSecondsUntilReady(e, 50)).toBeCloseTo(55);
+  });
+
   it("Tip the Scales held 8 s is back 8 s later", () => {
     const e = entryOf(TIP, [[10, 18]]);
     expect(cdAvailableAt(e, 131)).toBe(false);
@@ -122,21 +145,21 @@ describe("the ledger reads a buff-held cooldown from the buff's end", () => {
   });
 
   it("with the buff still up at the cut, a whole cooldown is left", () => {
-    const e = entryOf(TIP, [[10]], 160);
-    expect(cdAvailableAt(e, 160)).toBe(false);
-    expect(cdSecondsUntilReady(e, 160)).toBeCloseTo(120);
+    const e = entryOf(STASIS, [[10]], 130);
+    expect(cdAvailableAt(e, 130)).toBe(false);
+    expect(cdSecondsUntilReady(e, 130)).toBeCloseTo(90);
   });
 
   it("the stated cooldown stays the spell's own: only the return moves", () => {
-    const e = entryOf(TIP, [[10, 15]]);
-    expect(e.cooldownSeconds).toBe(120);
+    const e = entryOf(STASIS, [[10, 15]]);
+    expect(e.cooldownSeconds).toBe(90);
     expect(e.casts[0]!.baseCooldownSeconds).toBeUndefined();
   });
 
   it("a held press never reads as a second charge", () => {
-    const e = entryOf(TIP, [
+    const e = entryOf(STASIS, [
       [10, 15],
-      [134.9, 136],
+      [104.9, 110],
     ]);
     expect(e.maxChargesDetected).toBe(1);
   });

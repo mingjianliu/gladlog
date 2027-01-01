@@ -3,26 +3,33 @@ import { type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 /**
  * Buttons whose cooldown starts when their own buff leaves the caster, not
  * at the press. DB2 12.1.7.71319, SpellMisc.Attributes_0 bit 0x02000000
- * (COOLDOWN_ON_EVENT): row 485508 (370553, 0x2050000). The buff has no
- * duration of its own (DurationIndex 21): it stands until it is used up or
- * taken off.
+ * (COOLDOWN_ON_EVENT): row 485508 (370553, 0x2050000) and row 485494
+ * (370537, 0x2010000). Neither buff has a duration of its own
+ * (DurationIndex 21): it stands until it is used up or taken off.
  * Key: the press id; value: the buff it puts on the caster.
  *
  * 214 Evoker logs, recovery seconds (Flow State, Time Skip and Temporal
  * Burst counted) between a press and the next one:
  *  - Tip the Scales 370553, 317 pairs: from the buff's end none is early and
  *    they pile up at the cooldown (0.00, 0.00, 0.01, 0.02 s past it).
+ *  - Stasis 370537, 510 pairs: from the press none is closer than 2.5 s to
+ *    the cooldown; from the buff's end none is early and the closest are
+ *    0.00, 0.00, 0.02 and 0.03 s past it.
  *  - Between press + cooldown and buff end + cooldown the button was pressed
- *    0 times and refused ("not yet recovered") once.
+ *    0 times and refused ("not yet recovered") 5 times.
  * Other classes' buttons carry the same bit (Nature's Swiftness, Presence of
  * Mind, Misdirection); nobody has measured them, so they are not listed.
  */
 export const COOLDOWN_FROM_AURA_END: ReadonlyMap<string, string> = new Map([
   ["370553", "370553"], // Tip the Scales
+  ["370537", "370537"], // Stasis (the storing buff; the release is 370564)
 ]);
 
 /** The buff's APPLIED row is written beside the press. */
 const APPLIED_BESIDE_PRESS_MS = 100;
+/** Stasis re-stocks its buff while it stores: REMOVED and APPLIED in one
+ * millisecond (293 times in the 214 logs). Such a REMOVED is no end. */
+const RESTOCK_MS = 5;
 
 type AuraHolder = Pick<ICombatUnit, "id" | "auraEvents">;
 
@@ -68,7 +75,14 @@ export function cooldownBeginOf(
   if (up < 0) return { kind: "unknown" };
   const end = rows.find(
     (a, i) =>
-      i > up && a.logLine.event === LogEvent.SPELL_AURA_REMOVED,
+      i > up &&
+      a.logLine.event === LogEvent.SPELL_AURA_REMOVED &&
+      !rows.some(
+        (b, j) =>
+          j > i &&
+          applied(b) &&
+          b.logLine.timestamp - a.logLine.timestamp <= RESTOCK_MS,
+      ),
   );
   if (end && end.logLine.timestamp <= nextPressMs)
     return { kind: "ended", atMs: Math.max(pressMs, end.logLine.timestamp) };
