@@ -5,7 +5,7 @@ import { parseLine } from "@gladlog/parser";
 import type { AtomicArenaCombat } from "@gladlog/parser-compat";
 
 import { buildActionCooldown, historyClock } from "./actionCooldown";
-import { prefixCombat } from "./actionUnitPrefix";
+import { prefixUnit } from "./actionUnitPrefix";
 import type { AlternativeWindow } from "./alternatives";
 import { paymentBarrier, validPool } from "./paymentReadings";
 import { dynamicWork } from "./rechargeWork";
@@ -62,7 +62,15 @@ export function recordedCredits(entry: {
 // evidence. "remainingS" is a model output, never a replacement verdict.
 export function compareSpend(combat: AtomicArenaCombat, actor: string, id: string, atMs: number) {
   if (!Number.isSafeInteger(atMs) || atMs <= combat.startTime || atMs > combat.endTime) return;
-  const prefix = prefixCombat(combat, atMs);
+  const prefix = {
+    ...combat,
+    endTime: atMs - 1,
+    durationInSeconds: (atMs - 1 - combat.startTime) / 1000,
+    units: Object.fromEntries(
+      Object.entries(combat.units).map(([of, u]) => [of, prefixUnit(u, atMs)]),
+    ),
+    rawLines: [],
+  };
   const unit = prefix.units[actor];
   if (!unit) return;
   const entry = unitCooldownEntry(unit, prefix, id);

@@ -64,7 +64,7 @@ import { cocoonBatchRefs } from "./actionCocoon";
 import { openingSide, verifiedOpeningTalents } from "./actionOpening";
 import { swiftmendWait } from "./actionSwiftmendCharges";
 import { devastationTimeStopWait } from "./actionTimeStopCooldown";
-import { prefixCombat } from "./actionUnitPrefix";
+import { prefixUnit } from "./actionUnitPrefix";
 
 type Reading = ReturnType<ReturnType<typeof makeReplayCooldown>>[number];
 type Entry = NonNullable<ReturnType<typeof unitCooldownEntry>>;
@@ -99,7 +99,7 @@ function knownFloor(unit: ICombatUnit, id: string) {
     };
   // The caller already observed variable replay. With no corpus floor,
   // retain a lower-bound model only where the existing predicate identifies
-  // a dynamic ledger rule. The prefix ledger reads those rules and all
+  // a dynamic ledger rule. The ledger reads those rules and all
   // real resets/reductions before the safety margin is applied.
   return cooldownMayReturnEarlyFor(unit, id)
     ? {
@@ -643,13 +643,12 @@ function singleSteedRefs(
 function spentSpiral(
   evokers: ICombatUnit[],
   roster: AtomicArenaCombat,
-  combat: AtomicArenaCombat,
   actor: ICombatUnit,
   entry: Entry,
   ms: number,
   floor: number,
 ): Result | undefined {
-  const start = combat.startTime;
+  const start = roster.startTime;
   const query = (ms - start) / 1000;
   const slack = CD_INSTANT_SLACK_S * 1000;
   const hover = entry.spellId === "358267";
@@ -667,7 +666,8 @@ function spentSpiral(
       grant.srcUnitId !== end.srcUnitId || grant.timestamp <= start + 1000 ||
       end.timestamp <= grant.timestamp || end.timestamp >= grant.timestamp + TIME_SPIRAL_AURA_MS ||
       end.timestamp + slack >= ms) return;
-  const source = combat.units[grant.srcUnitId];
+  const giver = roster.units[grant.srcUnitId];
+  const source = giver && prefixUnit(giver, ms);
   const side = openingSide(roster, actor, ms);
   if (!source || !side || (hover && source.id !== actor.id) ||
       !["1467", "1468", "1473"].includes(String(source.spec))) return;
@@ -725,7 +725,8 @@ function spentSpiral(
     lines.push("L" + line);
     prev = line;
   }
-  const spiral = unitCooldownEntry(source, combat, "374968");
+  const ledger = unitCooldownEntry(giver!, roster, "374968");
+  const spiral = ledger && pressedBy(ledger, start, ms);
   const price = knownFloor(source, "374968");
   if (!spiral || !price || price.capacity !== 1 || spiral.casts.length !== 1 ||
       Math.round(spiral.casts[0]!.timeSeconds * 1000) + start !== trigger.timestamp) return;
@@ -818,6 +819,55 @@ function pairedCharge(
   return { press:b, refs };
 }
 
+/** The button's ledger as far as it had got by `ms`: the presses that had gone
+ * out, and what had shortened them by then. A give-back that came later is none
+ * yet — the safety margin below would take it for one. */
+function pressedBy(entry: Entry, startMs: number, ms: number): Entry {
+  const queryS = (ms - startMs) / 1000;
+  const by = <T extends { atSeconds: number }>(given: readonly T[]): T[] =>
+    given.filter((r) => r.atSeconds < queryS);
+  const casts = <C extends Entry["casts"][number]>(all: readonly C[]): C[] =>
+    all.flatMap((c) => {
+      if (startMs + c.timeSeconds * 1000 >= ms) return [];
+      if (!c.reductions) return [c];
+      const reductions = by(c.reductions);
+      if (reductions.length === c.reductions.length) return [c];
+      const { reductions: _, cooldownSecondsOverride: __, ...press } = c;
+      const full = entry.cooldownSeconds - (c.idleCreditSeconds ?? 0);
+      const waits = reductions.reduce(
+        (left, r) =>
+          Number.isFinite(r.seconds)
+            ? left - r.seconds
+            : Math.min(left, r.atSeconds - c.timeSeconds),
+        full,
+      );
+      return [
+        {
+          ...press,
+          ...(reductions.length > 0 && { reductions }),
+          ...(waits !== entry.cooldownSeconds && {
+            cooldownSecondsOverride: Math.max(0, waits),
+          }),
+        } as C,
+      ];
+    });
+  return {
+    ...entry,
+    casts: casts(entry.casts),
+    ...(entry.sharedCasts && {
+      sharedCasts: entry.sharedCasts.filter((c) => c.timeSeconds < queryS),
+    }),
+    ...(entry.chargeEffects && {
+      chargeEffects: {
+        ...entry.chargeEffects,
+        ...(entry.chargeEffects.reductions && {
+          reductions: by(entry.chargeEffects.reductions),
+        }),
+      },
+    }),
+  };
+}
+
 export function buildVariableProbe(
   combat: AtomicArenaCombat,
   unit: ICombatUnit,
@@ -828,6 +878,7 @@ export function buildVariableProbe(
     !!loadout?.some((t) => t?.count) &&
     isLoadoutFullyResolved(Number(unit.spec), loadout);
   const base = new Map<string, ReturnType<typeof knownFloor>>();
+  const entries = new Map<string, ReturnType<typeof unitCooldownEntry>>();
   const evokers = Object.values(combat.units).filter((u) =>
     ["1467", "1468", "1473"].includes(String(u.spec)),
   );
@@ -869,11 +920,12 @@ export function buildVariableProbe(
     const price = base.get(id);
     const capacity = price?.capacity ?? unitCooldownOf(unit, id)?.charges ?? 1;
     const completeStock = capacity <= 1 || cleanSince <= combat.startTime;
-    const prefix = prefixCombat(combat, ms);
-    const actor = prefix.units[unit.id];
-    if (!actor) return undefined;
-    const entry = unitCooldownEntry(actor, prefix, id, { singleRead: true });
-    if (!entry || entry.neverUsed || entry.isProcOnly) return undefined;
+    if (!entries.has(id)) entries.set(id, unitCooldownEntry(unit, combat, id));
+    const ledger = entries.get(id);
+    if (!ledger || ledger.isProcOnly) return undefined;
+    const entry = pressedBy(ledger, combat.startTime, ms);
+    if (!entry.casts.length) return undefined;
+    const actor = prefixUnit(unit, ms);
     const queryS = (ms - combat.startTime) / 1000;
     if (pair && (capacity !== 2 || entry.charges !== 2 ||
         entry.spellId !== id || entry.casts.length < 2 ||
@@ -937,7 +989,7 @@ export function buildVariableProbe(
         state: "supported",
         code: "variable-prefix-ready",
         reason:
-          "The shared ledger returns a charge using only the recorded history before this instant",
+          "The shared ledger has given a charge back by this instant",
         refs: [...refs, `return:${exact.readySinceS ?? "available-charge"}`],
       };
     if (
@@ -1011,7 +1063,7 @@ export function buildVariableProbe(
       }
       if (cleanSince === combat.startTime && (id === "190784" || id === "358267") && evokers.length > 0) {
         if (id === "190784" && entry.charges === 1 && compressedAt?.(past.timestamp, ms)) return;
-        const spent = spentSpiral(evokers, combat, prefix, actor, entry, ms, price.floor);
+        const spent = spentSpiral(evokers, combat, actor, entry, ms, price.floor);
         if (spent) return { ...spent, refs: [...refs, ...spent.refs] };
       }
       // Only allies with Time Spiral can grant a movement press. Keep
@@ -1034,7 +1086,7 @@ export function buildVariableProbe(
         const witnesses: string[] = [];
         for (const source of sources) {
           if (!source) break;
-          const ally = prefix.units[source.actor];
+          const ally = combat.units[source.actor];
           if (source.side !== side.side)
             witnesses.push(`opponent-relative-line:${source.row}:${source.actor}`);
           else if (ally && choseSpatialParadox(ally))
@@ -1055,7 +1107,7 @@ export function buildVariableProbe(
           state: "restricted",
           code: "variable-prefix-estimate",
           reason:
-            "Empirical estimate only. The prefix ledger exceeds the observed recast error allowance. Unmodeled refunds can invalidate it",
+            "Empirical estimate only. The ledger exceeds the observed recast error allowance. Unmodeled refunds can invalidate it",
           refs: [
             ...refs,
             ...rosterRefs,

@@ -163,7 +163,8 @@ describe("variable cooldown prefix proofs", () => {
         "spatial-paradox-relative-line:3:Player-2/406732",
       ]),
     });
-    expect(steed("0", true, false, choice, 40001)?.state).toBe("restricted");
+    // (a Time Spiral of the ally's later in the round says they have it)
+    expect(steed("0", true, false, choice, 40001)).toBeUndefined();
     expect(steed("0", true, false, choice, 39000)).toBeUndefined();
     expect(steed("0", true, true, choice)).toBeUndefined();
     expect(steed("0", false, false, choice)).toBeUndefined();
