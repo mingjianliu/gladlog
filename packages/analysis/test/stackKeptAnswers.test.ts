@@ -21,6 +21,7 @@ import {
   stackProvider,
   type StackRound,
   stackRoundOf,
+  stackRoundOfUnit,
 } from "../src/utils/stackReadiness";
 import { makeAuraEvent } from "./ported/testHelpers";
 import {
@@ -222,6 +223,14 @@ describe("同一个回合的另一份拷贝", () => {
       bound((c) => (c.units[HERO]!.auraEvents[0]!.destUnitName += "x")),
     ).not.toBe(first);
     expect(bound()).toBe(first);
+  });
+
+  it("第二份拷贝自己的单位都绑上了:拿着单位来问的读者不退回旧台账", () => {
+    const first = bound();
+    const copy = structuredClone(made);
+    attachStackRound(copy, full());
+    for (const unit of Object.values(copy.units))
+      expect(stackRoundOfUnit(unit)).toBe(first);
   });
 
   it("证据差一行,或没有证据,或带着自己的行:不是同一个", () => {

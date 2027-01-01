@@ -395,10 +395,15 @@ function contentOf(
   combat: AtomicArenaCombat,
   streams: RawStreams | undefined,
 ): string | undefined {
-  if (!streams?.roundLines || combat.rawLines?.length) return undefined;
-  const own = roundDigest({ ...combat, playerId: null });
-  const evidence = own && roundDigest(streams);
-  return evidence && `${own}|${evidence}`;
+  try {
+    if (!streams?.roundLines || combat.rawLines?.length) return undefined;
+    const own = roundDigest({ ...combat, playerId: null });
+    const evidence = own && roundDigest(streams);
+    return evidence && `${own}|${evidence}`;
+  } catch {
+    // (evidence that cannot be read is bound for itself: `shapeOf`)
+    return undefined;
+  }
 }
 
 /** A round written to since it was bound (only a test does) is not the one its
@@ -475,9 +480,11 @@ export function attachStackRound(
 ): void {
   if (!anySwitch()) return;
   counted(() => {
-    const round = bindingFor(combat as AtomicArenaCombat, streams);
-    // …and for the readers that are handed a unit and no round
-    const bound = [combat, ...unitsOf(round.combat)];
+    const entered = combat as AtomicArenaCombat;
+    const round = bindingFor(entered, streams);
+    // …and for the readers that are handed a unit and no round: this copy's
+    // own, whichever copy the round was first seen as
+    const bound = [combat, ...unitsOf(entered)];
     if (bound.every((o) => roundOf.get(o) === round)) return;
     for (const o of bound) roundOf.set(o, round);
   });

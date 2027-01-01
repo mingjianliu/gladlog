@@ -401,7 +401,7 @@ analysis/src/utils/offensiveWindows.ts#computeOffensiveWindowsUncached	cooldown	
 analysis/src/utils/offensiveWindows.ts#computeOffensiveWindowsUncached	cooldown	entryAvailabilityTransitions	1	ledger	`today`, beside the stack's answer
 analysis/src/utils/offensiveWindows.ts#computeOffensiveWindowsUncached	cooldown	kwAuraReadUnpressedInHand	1	open	an unpressed wall counts as in hand
 analysis/src/utils/offensiveWindows.ts#computeOffensiveWindowsUncached	cooldown	standingFlips	2	stack	
-analysis/src/utils/offensiveWindows.ts#computeOffensiveWindowsUncached	cooldown	unpressedKitDefensiveInHand	1	open	an unpressed wall counts as in hand
+analysis/src/utils/offensiveWindows.ts#computeOffensiveWindowsUncached	cooldown	unpressedKitDefensiveInHand	2	open	an unpressed wall counts as in hand; the second use only names what will be asked
 analysis/src/utils/packRecovery.ts#packRecovery	cooldown	chargeStateAt	1	model	what the ledger and the stack are both built on
 analysis/src/utils/packRecovery.ts#packRecovery	cooldown	sum	1	model	what the ledger and the stack are both built on
 analysis/src/utils/positionAnalysis.ts#availability	cooldown	cdReadiness	1	ledger	`today`, beside the stack's answer

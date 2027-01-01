@@ -49,6 +49,13 @@ if (args[0] === "--diff") {
   const out = opt("--out")!;
   const stepS = Number(opt("--step") ?? 5);
   const stack = opt("--stack");
+  const reportErrors = async () => {
+    const { stackCounts } = await import(
+      "@gladlog/analysis/src/utils/stackReadiness"
+    );
+    for (const [what, n] of stackCounts.errors) console.log("栈报错", what, n);
+    stackCounts.errors.clear();
+  };
   if (stack) {
     // (a tree from before the stack has no such module)
     const { setActionStack } = (await import(
@@ -69,6 +76,9 @@ if (args[0] === "--diff") {
       });
       writeFileSync(join(out, `${basename(file)}.r${i}.json`), JSON.stringify(surface));
       console.log(basename(file), i, Object.keys(surface).length);
+      // (a stack that could not answer is a surface that says what it did
+      // without one: no proof of anything)
+      if (stack) await reportErrors();
     }
   }
 }

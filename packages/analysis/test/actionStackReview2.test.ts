@@ -31,6 +31,7 @@ import {
 import {
   attachStackRound,
   backAtMs,
+  forgetRoundsForTest,
   PROVEN,
   registerStackProvider,
   stackCounts,
@@ -435,6 +436,8 @@ describe("阶段 3 复审 P2-8 区间的右端和「曾经好过」", () => {
 it("第 2 轮:开场记录整回合只读一遍,每个切面按行数取", () => {
   use("A", { foeOpening: true });
   const reads = (cuts: number) => {
+    // (three copies of one round are read once between them)
+    forgetRoundsForTest();
     const combat = round(rogue);
     const held = stackRoundOfUnit(combat.units[HERO]!)!;
     // the round's own lines, as every cut of it reads them

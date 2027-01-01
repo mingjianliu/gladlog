@@ -165,7 +165,7 @@ export function combatMemo<T>(
 ): T[] {
   if (!enabled) return compute();
   // which lazy tables are loaded is part of what the reading saw
-  const fp = mix(roundFp, inputsEpoch());
+  const fp = mix(mix(roundFp, beside(combat)), inputsEpoch());
   let byKey = cache.get(combat);
   const hit = byKey?.get(key);
   if (hit && hit.fp === fp) return (hit.value as readonly T[]).slice();
@@ -222,7 +222,7 @@ export function roundValue<T extends object>(
   compute: () => T,
 ): T {
   if (!enabled) return compute();
-  const fp = mix(roundFp, inputsEpoch());
+  const fp = mix(mix(roundFp, beside(combat)), inputsEpoch());
   let byKey = values.get(combat);
   const hit = byKey?.get(key);
   if (hit && hit.fp === fp) return hit.value as T;
