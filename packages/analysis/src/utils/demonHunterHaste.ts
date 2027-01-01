@@ -20,6 +20,8 @@ import type { IAuraInterval } from "./auraIntervals";
  * 1,663 presses): "late" is a press more than 0.5 s before the modelled
  * return, "early" a "not yet recovered" refusal (recorder only; no global
  * cooldown, cast bar or kick lockout running) while the model says ready.
+ * Felblade's figures price Unhindered Assault's reset by Vengeful Retreat,
+ * which the ledger does not read.
  *                          late                  early
  *   rating haste only      734 / 1,181 / 462     12 / 2 / 3 of 121 / 46 / 15
  *   all auras              1 / 2 / 3             12 / 3 / 3
