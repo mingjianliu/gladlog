@@ -28,6 +28,7 @@ __letStrangersAsk(true);
 // 有界。真的 SDK,只有 fetch 是假的。
 
 const realImmediate = setImmediate;
+const realDelay = setTimeout;
 /** Lets everything that is ready run. */
 const settle = async () => {
   for (let i = 0; i < 8; i++) {
@@ -38,7 +39,13 @@ const settle = async () => {
 /** The next request: the client loads the SDK first, in real time. */
 const nextCall = async () => {
   const n = calls.length;
-  for (let i = 0; i < 200 && calls.length === n; i++) await settle();
+  // A fixed number of immediate turns can finish before the SDK import.
+  // Give it real time without moving the simulated stall or request clock.
+  for (let i = 0; i < 200 && calls.length === n; i++) {
+    await settle();
+    if (calls.length === n) await new Promise<void>((r) => realDelay(r, 10));
+  }
+  expect(calls[n]).toBeDefined();
   return calls[n]!;
 };
 const wait = async (ms: number) => {
