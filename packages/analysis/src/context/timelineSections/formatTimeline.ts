@@ -625,6 +625,7 @@ export function formatTimeline(
         /; \S+ bottomed at .* \(read to /.test(e.line),
       ),
       controlTarget: burstAnsweredEntries.some((e) => e.namesControlTarget),
+      shieldOnEnemy: shieldOnEnemyLineCount > 0,
       healProc: entries.some((e) =>
         (e.lines as string[]).some(
           (l) => l.includes("] [PROC] ") && l.includes(` ${HEAL_PROC_LABEL}`),
@@ -754,6 +755,7 @@ function timelineLegendLines(
     endedByHit = includeAll,
     readTo = includeAll,
     controlTarget = includeAll,
+    shieldOnEnemy = includeAll,
     healProc = includeAll,
     defensiveLegends = [],
     formLegends = [],
@@ -826,6 +828,7 @@ function timelineLegendLines(
     endedByHit?: boolean;
     readTo?: boolean;
     controlTarget?: boolean;
+    shieldOnEnemy?: boolean;
     healProc?: boolean;
     defensiveLegends?: readonly string[];
     formLegends?: readonly string[];
@@ -1308,6 +1311,8 @@ function timelineLegendLines(
         ]
       : []),
     ...(healProc ? [HEAL_PROC_LEGEND] : []),
+    // last: its gate holds what may follow it
+    ...(shieldOnEnemy ? SHIELD_ON_ENEMY_LEGEND : []),
   ];
 }
 
