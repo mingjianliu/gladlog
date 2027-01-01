@@ -167,6 +167,7 @@ import { AURA_BEFORE_CAST_ROW_MAX_MS, CAST_ROW_LAG_MAX_MS } from "./castRowLag";
 import { feignDeathUnconsciousMs } from "./castStopEvidence";
 import { combatMemo, identityToken, roundFingerprint } from "./combatMemo";
 import { isGhostAtRenderSecondOf, isStasisReplayCast } from "./combatStates";
+import { demonHunterHasteScaled } from "./demonHunterHaste";
 import { interruptPressCooldownSeconds } from "./enemyInterrupts";
 import { castlessImmunityPressesMs, hiddenPressEarliestMs, hiddenPressMs, isCastBorneAuraAt, isPressVariantOf } from "./hiddenPress";
 import {
@@ -6813,6 +6814,18 @@ export interface IUnitCooldown {
   unhastedCooldownSeconds?: number;
   hasteFactor?: number;
 }
+/** `isHasteScaledCooldown` for one unit: the talents and exclusions DB2's
+ * spec-wide rows do not show come first. */
+export function unitHasteScaledCooldown(
+  unit: ICombatUnit,
+  spellId: string,
+): boolean {
+  return (
+    demonHunterHasteScaled(unit, spellId, (t) =>
+      unitHoldsScriptedTalent(unit, t),
+    ) ?? isHasteScaledCooldown(spellId, unit.spec)
+  );
+}
 export function unitCooldownOf(
   unit: ICombatUnit,
   spellId: string,
@@ -6835,7 +6848,7 @@ export function unitCooldownOf(
   // (`PASSIVE_HASTE_TALENTS`, T530: Veteran's Eye 5 %) — haste sources
   // multiply. Only on a readable rating: without it the unit's haste is
   // unknown, and the entry stays unpriced as before.
-  const ratingFactor = isHasteScaledCooldown(spellId, unit.spec)
+  const ratingFactor = unitHasteScaledCooldown(unit, spellId)
     ? ratingHasteFactorOf(unit)
     : undefined;
   const hasteFactor =

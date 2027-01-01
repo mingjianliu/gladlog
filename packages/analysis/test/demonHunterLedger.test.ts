@@ -1,0 +1,148 @@
+import {
+  type AtomicArenaCombat,
+  CombatUnitClass as Class,
+  CombatUnitSpec as Spec,
+  LogEvent,
+} from "@gladlog/parser-compat";
+import { beforeAll, describe, expect, it } from "vitest";
+
+import { ensureAnalysisData } from "../src/data/ensure";
+import {
+  cdAvailableAt,
+  cdChargesReadyAt,
+  unitCooldownEntry,
+} from "../src/utils/cooldowns";
+import {
+  makeAuraEvent,
+  makeCombat,
+  makeSpellCastEvent,
+  makeUnit,
+} from "./ported/testHelpers";
+
+beforeAll(ensureAnalysisData);
+const start = Date.UTC(2026, 11, 14);
+const id = "Player-1";
+const talent = (id1: number, id2: number) => ({ id1, id2, count: 1 });
+const T = {
+  reapCharge: talent(110009, 136499),
+  craving: talent(107770, 133106),
+  metamorphosis: talent(107340, 132282),
+  umbralBlade: talent(107997, 133368),
+  voidpurge: talent(110174, 136699),
+  massAcceleration: talent(109447, 135665),
+  unhinderedAssault: talent(94911, 123047),
+};
+type Row = ["cast" | "on" | "off" | "fury", string, number];
+
+/** a level-90 stat block (`hasteRating.ts`): haste 7th to 9th from the end */
+const stats = (haste: number) =>
+  Array.from({ length: 22 }, (_, i) => (i >= 13 && i <= 15 ? haste : 0));
+
+function ledger(
+  spec: Spec,
+  talents: object[],
+  rows: Row[],
+  haste?: number,
+  endS = 100,
+) {
+  const sorted = [...rows].sort((a, b) => a[2] - b[2]);
+  const casts: object[] = [];
+  const auras: object[] = [];
+  for (const [kind, spell, s] of sorted) {
+    const at = start + s * 1000;
+    if (kind === "cast")
+      casts.push(makeSpellCastEvent(spell, at, "Player-2", "Enemy", id));
+    else
+      auras.push(
+        makeAuraEvent(
+          kind === "fury"
+            ? LogEvent.SPELL_ENERGIZE
+            : kind === "on"
+              ? LogEvent.SPELL_AURA_APPLIED
+              : LogEvent.SPELL_AURA_REMOVED,
+          spell,
+          at,
+          id,
+          id,
+          "BUFF",
+        ),
+      );
+  }
+  const unit = makeUnit(id, {
+    class: Class.DemonHunter,
+    spec,
+    info: {
+      specId: Number(spec),
+      equipment: [],
+      pvpTalents: [],
+      talents,
+      ...(haste === undefined ? {} : { statValues: stats(haste) }),
+    },
+    spellCastEvents: casts,
+    auraEvents: auras,
+    actionOut: auras,
+  });
+  const combat = {
+    ...(makeCombat([unit]) as unknown as AtomicArenaCombat),
+    startTime: start,
+    endTime: start + endS * 1000,
+  } as AtomicArenaCombat;
+  return (spell: string) => unitCooldownEntry(unit, combat, spell)!;
+}
+/** first tenth of a second from `from` on at which a charge is in hand */
+function back(entry: ReturnType<ReturnType<typeof ledger>>, from: number) {
+  for (let s = from; s < 100; s = Math.round((s + 0.1) * 10) / 10)
+    if (cdAvailableAt(entry, s)) return s;
+  return Infinity;
+}
+
+describe("吞噬:收割的充能", () => {
+  const base = [T.reapCharge, T.metamorphosis, T.craving];
+  const spent: Row[] = [
+    ["cast", "1226019", 10],
+    ["cast", "1245453", 12],
+  ];
+  it("每次吞噬减 1 秒", () => {
+    const plain = ledger(Spec.DemonHunter_Devourer, base, spent);
+    const fed = ledger(Spec.DemonHunter_Devourer, base, [
+      ...spent,
+      ["cast", "1217610", 13],
+      ["cast", "1217610", 14],
+    ]);
+    expect(back(plain("1226019"), 12.1) - back(fed("1226019"), 12.1)).toBeCloseTo(2, 5);
+  });
+  it("渴望时刻返一层,不是两层", () => {
+    const e = ledger(Spec.DemonHunter_Devourer, base, [
+      ...spent,
+      ["on", "1238495", 14],
+    ])("1226019");
+    expect(cdChargesReadyAt(e, 15)).toBe(1);
+  });
+  it("没点影刃不吃急速,点了才吃", () => {
+    const read = (talents: object[]) =>
+      ledger(Spec.DemonHunter_Devourer, talents, spent, 880)("1226019");
+    expect(read(base).cooldownSeconds).toBe(8);
+    expect(back(read(base), 12.1)).toBeCloseTo(17.5, 5);
+    const umbral = read([...base, T.umbralBlade]);
+    expect(umbral.unhastedCooldownSeconds).toBe(8);
+    expect(umbral.cooldownSeconds).toBeLessThan(7);
+  });
+});
+
+describe("吞噬:不吃急速的充能", () => {
+  it("灵魂献祭、虚空之刃按原时长恢复", () => {
+    const at = ledger(
+      Spec.DemonHunter_Devourer,
+      [T.metamorphosis],
+      [
+        ["cast", "1241937", 10],
+        ["cast", "1245412", 10],
+      ],
+      880,
+    );
+    expect(at("1241937").cooldownSeconds).toBe(60);
+    expect(at("1245412").cooldownSeconds).toBe(30);
+  });
+});
+
+
