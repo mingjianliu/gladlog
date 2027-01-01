@@ -160,9 +160,8 @@ describe("P1-1 撤掉一位驱散者,责任不转给做不到的人", () => {
       combat,
     );
     expect(got.accuse).toHaveLength(1);
-    expect(got.accuse[0]!.facts.eligibleDispellers).toBe(
-      "Holy Paladin, Discipline Priest",
-    );
+    // (the priest, who never had three seconds on end, is not named at all)
+    expect(got.accuse[0]!.facts.eligibleDispellers).toBe("Holy Paladin");
     expect(got.reports).toEqual([]);
     expect(got.drop).toEqual([]);
     expect(got.down).toEqual([]);

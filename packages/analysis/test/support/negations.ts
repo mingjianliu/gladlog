@@ -25,7 +25,7 @@ export type How =
 /** file#function → how, one row for all its sentences */
 export const NEGATIONS: Record<string, How> = {
   "analysis/src/analysis/candidateFindings.ts#kickEatenEvents": { guard: "k.kickerFactsUntold" },
-  "analysis/src/analysis/candidateFindings.ts#outRangeFact": { guard: "outRangeFact({ ...k, ...w }" },
+  "analysis/src/analysis/candidateFindings.ts#KICK_OUTRANGE_YES": { guard: "outRangeFact({ ...k, ...w }", in: "analysis/src/analysis/candidateFindings.ts" },
   "analysis/src/analysis/saveAllocationDecisions.ts#selfSaveWords": { guard: "notRead" },
   "analysis/src/context/timelineSections/ownerCd.ts#emitOwnerCdEntries": { guard: "ccdUntold" },
   "analysis/src/utils/healerExposureAnalysis.ts#formatHealerExposureEntries": { guard: '"untold"' },

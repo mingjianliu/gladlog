@@ -288,13 +288,16 @@ analysis/src/utils/deathOutcomeAnalysis.ts#wasSpellLockedOutThroughWindow	fallba
 analysis/src/utils/dispelAnalysis.ts#abilitiesReadyAtSeconds	cooldown	backAtMs	1	stack	
 analysis/src/utils/dispelAnalysis.ts#abilitiesReadyAtSeconds	cooldown	chargeStateAt	1	ledger	`today`, beside the stack's answer
 analysis/src/utils/dispelAnalysis.ts#abilitiesReadyAtSeconds	fallback	STANDING	1	stack	the default of a `say` the caller passes
-analysis/src/utils/dispelAnalysis.ts#canRemoveAtWindow	cooldown	removalIdsInHandForWindow	2	stack	
+analysis/src/utils/dispelAnalysis.ts#canRemoveAtWindow	cooldown	removalIdsInHandForWindow	3	stack	
 analysis/src/utils/dispelAnalysis.ts#cannotCastOf	control	cannotCastIntervalsForSpells	2	stack	
 analysis/src/utils/dispelAnalysis.ts#castPricedRemovalBackAtMs	cooldown	backAtMs	1	stack	
 analysis/src/utils/dispelAnalysis.ts#castPricedRemovalBackAtMs	cooldown	sum	1	ledger	`today`, beside the stack's answer
 analysis/src/utils/dispelAnalysis.ts#castPricedRemovalBackAtMs	fallback	STANDING	1	stack	the default of a `say` the caller passes
 analysis/src/utils/dispelAnalysis.ts#castPricedRemovalOnCooldown	cooldown	castPricedRemovalBackAtMs	1	stack	
 analysis/src/utils/dispelAnalysis.ts#cleanseOpportunitiesForRound	cooldown	reverseMagicReadyForWindow	1	stack	asks through `removalIdsInHandOver`
+analysis/src/utils/dispelAnalysis.ts#cleanseOpportunitiesForRound	reach	cleanseReachSourcesAt	1	fact	geometry of its own, not asked of the stack (positions: nearest or interpolated samples, later ones too). No sample: whose reach is asked, no answer of its own
+analysis/src/utils/dispelAnalysis.ts#cleanseOpportunitiesForRound	reach	cleanseReachUnitAt	2	fact	geometry of its own, not asked of the stack (positions: nearest or interpolated samples, later ones too). No sample: whose reach is asked, no answer of its own
+analysis/src/utils/dispelAnalysis.ts#cleanseOpportunitiesForRound	reach	pairInReachAt	1	fact	geometry of its own, not asked of the stack (positions: nearest or interpolated samples, later ones too). No sample: passed on as null
 analysis/src/utils/dispelAnalysis.ts#cleanseReachSourcesAt	cooldown	castPricedRemovalOnCooldown	1	stack	
 analysis/src/utils/dispelAnalysis.ts#cleanseReachSourcesAt	reach	cleanseReachUnitAt	1	fact	geometry of its own, not asked of the stack (positions: nearest or interpolated samples, later ones too). No sample: whose reach is asked, no answer of its own
 analysis/src/utils/dispelAnalysis.ts#cleanseReachYardsAt	cooldown	castPricedRemovalOnCooldown	1	stack	
@@ -305,20 +308,19 @@ analysis/src/utils/dispelAnalysis.ts#lockTold	control	dispellersBlockedMsInWindo
 analysis/src/utils/dispelAnalysis.ts#missedPurgesFor	cooldown	purgeReadyAtSeconds	1	stack	
 analysis/src/utils/dispelAnalysis.ts#occupancyIntervalsWithin	control	buildCannotCastIntervals	1	fact	the presses themselves, or how a control did end
 analysis/src/utils/dispelAnalysis.ts#ordinaryCleanseBackAt	cooldown	chargeStateAt	1	relay	the callers' rows say what they do with it
-analysis/src/utils/dispelAnalysis.ts#outOfCleanses	cooldown	castPricedRemovalOnCooldown	1	stack	
-analysis/src/utils/dispelAnalysis.ts#outOfCleanses	cooldown	ordinaryCleanseBackAt	1	ledger	`today`, beside the stack's answer
-analysis/src/utils/dispelAnalysis.ts#outOfCleanses	cooldown	pressReadiness	1	stack	
-analysis/src/utils/dispelAnalysis.ts#outOfCleanses	cooldown	sum	1	ledger	`today`, beside the stack's answer
 analysis/src/utils/dispelAnalysis.ts#outOfCleanses	fallback	STANDING	1	stack	the caller asks for an unknown first (`cdUntold`)
 analysis/src/utils/dispelAnalysis.ts#reachFacts	reach	anyDispellerReachable	1	open	geometry of its own, not asked of the stack (positions: nearest or interpolated samples, later ones too). No sample: null, and the missed cleanse / purge STANDS on it (`losReachable !== false`): reads as in reach
 analysis/src/utils/dispelAnalysis.ts#reconstructDispelSummaryUncached	control	dispellersBlockedMsInWindow	5	stack	
-analysis/src/utils/dispelAnalysis.ts#reconstructDispelSummaryUncached	cooldown	castPricedRemovalBackAtMs	1	stack	
 analysis/src/utils/dispelAnalysis.ts#reconstructDispelSummaryUncached	cooldown	purgeReadyAtSeconds	1	stack	
 analysis/src/utils/dispelAnalysis.ts#reconstructDispelSummaryUncached	fallback	STANDING	1	stack	an unknown is asked for first (`untold`) and left out
-analysis/src/utils/dispelAnalysis.ts#reconstructDispelSummaryUncached	reach	cleanseReachSourcesAt	1	fact	geometry of its own, not asked of the stack (positions: nearest or interpolated samples, later ones too). No sample: whose reach is asked, no answer of its own
-analysis/src/utils/dispelAnalysis.ts#reconstructDispelSummaryUncached	reach	cleanseReachUnitAt	1	fact	geometry of its own, not asked of the stack (positions: nearest or interpolated samples, later ones too). No sample: whose reach is asked, no answer of its own
+analysis/src/utils/dispelAnalysis.ts#removalBackAtMs	cooldown	backAtMs	2	stack	
+analysis/src/utils/dispelAnalysis.ts#removalBackAtMs	cooldown	castPricedRemovalBackAtMs	1	stack	
+analysis/src/utils/dispelAnalysis.ts#removalBackAtMs	cooldown	ordinaryCleanseBackAt	1	ledger	`today`, beside the stack's answer
+analysis/src/utils/dispelAnalysis.ts#removalBackAtMs	fallback	STANDING	1	stack	the caller says what an unknown counts as
+analysis/src/utils/dispelAnalysis.ts#removalIdsInHandForWindow	cooldown	pressReadiness	1	stack	
 analysis/src/utils/dispelAnalysis.ts#removalIdsInHandForWindow	cooldown	removalIdsInHandOver	1	stack	
-analysis/src/utils/dispelAnalysis.ts#removalIdsInHandOver	cooldown	castPricedRemovalOnCooldown	1	stack	
+analysis/src/utils/dispelAnalysis.ts#removalIdsInHandForWindow	fallback	STANDING	1	stack	the caller says what an unknown counts as
+analysis/src/utils/dispelAnalysis.ts#removalIdsInHandOver	cooldown	castPricedRemovalBackAtMs	1	stack	
 analysis/src/utils/dispelAnalysis.ts#removalIdsInHandOver	cooldown	pressReadiness	1	stack	
 analysis/src/utils/dispelAnalysis.ts#removalIdsInHandOver	fallback	STANDING	1	stack	the default of a `say` the caller passes
 analysis/src/utils/dispelAnalysis.ts#reverseMagicReadyForWindow	cooldown	castPricedRemovalOnCooldown	1	stack	
