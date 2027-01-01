@@ -44,6 +44,7 @@ import { ccSamplerFor, pvpTrinketReadyAtSecond } from "../utils/ccTargetState";
 import type { IPlayerCCTrinketSummary } from "../utils/ccTrinketAnalysis";
 import { extractMajorCooldowns } from "../utils/cooldowns";
 import { incomingPressureEvents } from "../utils/incomingPressure";
+import { recordProductionFailure } from "../utils/productionDiagnostics";
 import { fmtTime } from "../utils/renderGrid";
 import { buildRosterSides } from "../utils/rosterSide";
 import { isInstantCast } from "../utils/spellMechanics";
@@ -141,6 +142,7 @@ export function peelOptionsForDeaths(params: {
           (cd) => isControlCast(cd.spellId) && isInstantCast(cd.spellId),
         );
       } catch {
+        recordProductionFailure("peelOptions.cooldowns");
         continue;
       }
       if (cds.length === 0) continue;

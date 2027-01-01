@@ -6195,6 +6195,11 @@ const INDEX_B: PredicateRow[] = [
   },
   {
     file: `${A}/utils/spellRange.ts`,
+    symbol: "zoneExternalRadiusYd",
+    mod: spellRange,
+  },
+  {
+    file: `${A}/utils/spellRange.ts`,
     symbol: "spellReachToAccuse",
     mod: spellRange,
   },

@@ -155,6 +155,7 @@ import {
   RUN_SPEED_YD_S,
 } from "./positionSampling";
 import { isNoPlayerPressRow } from "./pressRow";
+import { recordProductionFailure } from "./productionDiagnostics";
 import {
   type IPvpTrinketUse,
   MEDALLION_SPELL_ID,
@@ -619,6 +620,7 @@ export function ccAvoidanceBuffsUpAt(
           if (name) open(id, name, "", opts.logStartMs, undefined);
         }
     } catch {
+      recordProductionFailure("ccTrinketAnalysis.startList");
       // unreadable start list: nothing up at the start
     }
   }
@@ -6601,6 +6603,7 @@ function analyzePlayerCCAndTrinketUncached(
         );
         inst.ccInWindowS = Math.round(ccMs / 100) / 10;
       } catch {
+        recordProductionFailure("ccTrinketAnalysis.inability");
         /* no aura/interrupt streams → unknown, field stays absent */
       }
       const lockedMask = spellSchoolMask(inst.interruptedSpellId);

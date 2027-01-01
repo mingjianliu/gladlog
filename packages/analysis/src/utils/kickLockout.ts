@@ -91,6 +91,7 @@ import { playerTalentIdSets } from "./cooldowns";
 import type { LogInstant } from "./logEra";
 import { logInstantOf } from "./logEra";
 import { type ILogDatedNumber, logDatedNumberAt } from "./logEra";
+import { recordProductionFailure } from "./productionDiagnostics";
 import { talentModifierOwnershipOf } from "./talentOwnership";
 
 export interface KickLockoutVictimModifier {
@@ -282,6 +283,7 @@ export function kickLockoutSecondsFor(
   try {
     held = playerTalentIdSets(victim).pvpTalentIds;
   } catch {
+    recordProductionFailure("kickLockout.talents");
     return done();
   }
   for (const m of KICK_LOCKOUT_VICTIM_MODIFIERS)

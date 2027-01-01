@@ -93,6 +93,7 @@ import { LANDED_PAIR_MS } from "../utils/kickAudit";
 import { getUnitPositionAtTime } from "../utils/losAnalysis";
 import { NO_PRESS_SUFFIX } from "../utils/offensiveAuraOccurrences";
 import { LOS_SWEEP_GAP_MS } from "../utils/positionSampling";
+import { recordProductionFailure } from "../utils/productionDiagnostics";
 import { canReachTargetAt } from "../utils/rootReachability";
 import { buildRosterSides, type RosterSides } from "../utils/rosterSide";
 import { roundDamageEndMs, roundEndMs } from "../utils/roundEnd";
@@ -2429,6 +2430,7 @@ export function burstWindowDecisionPoints(
     try {
       cds = extractMajorCooldowns(u, combat);
     } catch {
+      recordProductionFailure("burstWindowDecisionPoints.cooldowns");
       cds = [];
     }
     // The default ledger has no baseline-only row (owned by the spec, never

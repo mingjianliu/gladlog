@@ -1,3 +1,4 @@
+import { recordProductionFailure } from "@gladlog/analysis/src/utils/productionDiagnostics";
 import { randomUUID } from "crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "fs";
 import { join } from "path";
@@ -470,6 +471,7 @@ export function createCoachChatService(deps: {
             answer,
           });
         } catch {
+          recordProductionFailure("coachChat.writeTurn");
           /* a failed record write must not fail an answered question */
         }
         return { status: "ok", reply: answer };

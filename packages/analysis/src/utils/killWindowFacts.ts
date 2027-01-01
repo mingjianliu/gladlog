@@ -42,6 +42,7 @@ import {
 import { getUnitPositionAtTime } from "./losAnalysis";
 import { CLOSE_RANGE_YARDS } from "./positionAnalysis";
 import { LOS_SWEEP_GAP_MS } from "./positionSampling";
+import { recordProductionFailure } from "./productionDiagnostics";
 import { fmtTime, toRenderSecond } from "./renderGrid";
 import { canReachTargetAt } from "./rootReachability";
 import { isOffensiveCdFor } from "./spellDanger";
@@ -225,6 +226,7 @@ export function createKillWindowFactsComputer(
         .filter((cd) => isOffensiveCdFor(String(cd.spellId), f.spec))
         .map((cd) => ({ cd, holder: f }));
     } catch {
+      recordProductionFailure("killWindowFacts.cooldowns");
       return [];
     }
   });
@@ -252,6 +254,7 @@ export function createKillWindowFactsComputer(
       ...enemyHealerFactOnlyLocks(friends, enemies, combat),
     ];
   } catch {
+    recordProductionFailure("killWindowFacts.healerWindows");
     healerWindows = [];
   }
   return {

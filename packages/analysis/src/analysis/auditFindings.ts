@@ -241,7 +241,12 @@ export function auditFindings(
     }
     const title = interpolate(f.title, facts);
     const explanation = interpolate(repairedExplanation, facts);
-    const conflict = decisionConflict(title + "\n" + explanation, refs as CandidateEvent[]);
+    // Each ID resolves to one menu object. Count that object once for
+    // decisions, keeping citation positions intact for indexed placeholders.
+    const conflict = decisionConflict(
+      title + "\n" + explanation,
+      [...new Set(refs as CandidateEvent[])],
+    );
     if (conflict) {
       dropped.push({ finding: f, reason: "decision: " + conflict });
       continue;

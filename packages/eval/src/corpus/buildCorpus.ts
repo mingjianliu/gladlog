@@ -7,6 +7,7 @@ import {
 } from "@gladlog/analysis";
 import { isAttemptWindow } from "@gladlog/analysis/src/analysis/defensiveAttempts";
 import { CANDIDATE_TYPE_FLAGS } from "@gladlog/analysis/src/data/candidateTypeFlags";
+import { ProductionDiagnostics } from "@gladlog/analysis/src/utils/productionDiagnostics";
 import { GladLogParser } from "@gladlog/parser";
 import {
   CombatUnitReaction,
@@ -107,6 +108,7 @@ export async function buildCorpus(opts: {
   // in analysis' data/ensure.ts).
   await ensureAnalysisData();
   const entries: IndexEntry[] = [];
+  const diagnostics = new ProductionDiagnostics();
 
   // Ensure output directories
   await fs.ensureDir(path.join(outDir, "prompts"));
@@ -171,7 +173,7 @@ export async function buildCorpus(opts: {
         // production; GLADLOG_TIMELINE_PROMPT=0 falls back to the sparse variant
         // for a control arm)
         let healerHeldBurstOverlaps: IndexEntry["healerHeldBurstOverlaps"];
-        const richContext = buildMatchContext(combat, friends, enemies, {
+        const richContext = diagnostics.run(() => buildMatchContext(combat, friends, enemies, {
           owner,
           rawStreams: roundRawStreams(combat, content),
           onBurstLedger: (bursts) => {
@@ -179,7 +181,7 @@ export async function buildCorpus(opts: {
               (burst) => burst.healerHeldOverlapping ?? [],
             );
           },
-        });
+        }));
         // GLADLOG_CORPUS_PROMPT=findings renders the PRODUCTION single-shot
         // prompt (candidate menu + legend + rich context, exactly what
         // desktop/main/analysis.ts sends) instead of the bare context. Needed
@@ -202,14 +204,14 @@ export async function buildCorpus(opts: {
         }
         const candidates =
           promptMode === "findings"
-            ? candidatesAsTheAppRuns(combat, owner.id, content, { collectDefensiveAttempts: true })
+            ? diagnostics.run(() => candidatesAsTheAppRuns(combat, owner.id, content, { collectDefensiveAttempts: true }))
             : undefined;
         const prompt = candidates
-          ? buildFindingsPrompt(
+          ? diagnostics.run(() => buildFindingsPrompt(
               candidates,
               richContext,
               specToString(owner.spec) || String(owner.spec),
-            )
+            ))
           : richContext;
 
         // Write prompt file
@@ -219,7 +221,7 @@ export async function buildCorpus(opts: {
         await fs.writeFile(promptFile, prompt, "utf-8");
 
         // Write manifest
-        const { manifest, logged, cut } = buildPromptCoverage(combat, gladId);
+        const { manifest, logged, cut } = diagnostics.run(() => buildPromptCoverage(combat, gladId));
         // Preserve the uncut audit separately. Never put a second manifest
         // under manifests/, where consumers enumerate one file per prompt.
         await fs.outputJson(
@@ -231,18 +233,18 @@ export async function buildCorpus(opts: {
         const kickSources = candidates
           ?.filter((c) => c.ourBurstSources)
           .map(({ id, ourBurstSources }) => ({ id, ourBurstSources }));
-        const windows =
-          candidates && process.env.GLADLOG_EXTERNAL_WINDOWS === "1"
-            ? (
-                await import("../../scripts/roundState/externalWindow")
-              ).externalWindows(
-                combat,
-                owner,
-                candidates,
-                roundRawStreams(combat, content),
-                contentLines,
-              )
-            : [];
+        const external = candidates && process.env.GLADLOG_EXTERNAL_WINDOWS === "1"
+          ? await import("../../scripts/roundState/externalWindow")
+          : undefined;
+        const windows = candidates && external
+          ? diagnostics.run(() => external.externalWindows(
+              combat,
+              owner,
+              candidates,
+              roundRawStreams(combat, content),
+              contentLines,
+            ))
+          : [];
         const deathAttempts = candidates
           ?.filter(isAttemptWindow)
           .map(({ id, defensiveAttempts }) => ({
@@ -294,6 +296,9 @@ export async function buildCorpus(opts: {
       console.warn(`WARN: ${logPath}: ${err}`);
     }
   }
+
+  // Outside the lenient per-file catch: a degraded corpus must never pass.
+  diagnostics.assertComplete();
 
   // Write index
   const indexFile = path.join(outDir, "index.json");

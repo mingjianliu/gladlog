@@ -69,6 +69,7 @@ import {
   ownProcMarkers,
   PROC_OWN_ACTIVATION_PAIR_MS,
 } from "../utils/procTriggeredCast";
+import { recordProductionFailure } from "../utils/productionDiagnostics";
 import { rootIntervalsOf } from "../utils/rootReachability";
 import { buildRosterSides } from "../utils/rosterSide";
 import { playableEndMs } from "../utils/roundEnd";
@@ -945,6 +946,7 @@ export function crisisDecisionPoints(
       units,
     );
   } catch {
+    recordProductionFailure("crisisDecisionPoints.blockedIntervals");
     cannotCast = null;
   }
   // the last playable instant (codex 20-F17-01 #1): a Solo Shuffle round's
@@ -973,6 +975,7 @@ export function crisisDecisionPoints(
       }),
     );
   } catch {
+    recordProductionFailure("crisisDecisionPoints.enemyBurst");
     enemyBurstSpansMs = [];
   }
 
@@ -994,6 +997,7 @@ export function crisisDecisionPoints(
     try {
       cds = extractMajorCooldowns(owner, combat);
     } catch {
+      recordProductionFailure("crisisDecisionPoints.cooldowns");
       // kit not resolvable (e.g. unknown class/spec) → both stay empty,
       // hasTool then reduces to `!rooted`.
       cds = [];

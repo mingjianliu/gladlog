@@ -195,6 +195,7 @@ import {
 } from "./overrideVariantEra";
 import { INTERP_MAX_GAP_MS } from "./positionSampling";
 import { isProcOwnActivationAt } from "./procTriggeredCast";
+import { recordProductionFailure } from "./productionDiagnostics";
 import { fmtTime, toRenderSecond } from "./renderGrid";
 import { isResyncBatchAt, RESYNC_BATCH_SPAN_MS } from "./resyncBatch";
 import { buildRosterSides, type RosterSides } from "./rosterSide";
@@ -7130,6 +7131,7 @@ function selfBuffIntervalsOf(
       const parsed: unknown = JSON.parse(unit.info.interestingAurasJSON);
       if (Array.isArray(parsed)) flat = parsed;
     } catch {
+      recordProductionFailure("cooldowns.startList");
       // unreadable start list: nothing up at the start
     }
     const durationS = (combat.endTime - combat.startTime) / 1000;

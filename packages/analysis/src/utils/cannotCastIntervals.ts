@@ -55,6 +55,7 @@ import {
   type LateOverrideSpan,
   lateOverrideSpansInLock,
 } from "./lockLateOverride";
+import { recordProductionFailure } from "./productionDiagnostics";
 import {
   auraIsPurgeableControl,
   ccMechanicOf,
@@ -2104,6 +2105,7 @@ export function actWindowFor(
   try {
     named = namedCannotCastIntervals(unit, enemyIds, units);
   } catch {
+    recordProductionFailure("cannotCastIntervals.namedIntervals");
     return { couldRespond: () => true, stateIn: () => null };
   }
   const deathMs = firstDeathMs(unit);
@@ -2150,6 +2152,7 @@ export function actWindowFor(
         blocksThrough(through),
       );
     } catch {
+      recordProductionFailure("cannotCastIntervals.petBlocks");
       return blockedForEverySpell(named, spellIds, blocksThrough(through));
     }
   };

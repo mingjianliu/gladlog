@@ -41,6 +41,7 @@ import {
   POSITION_MISTAKES,
   stayedInHadRealCost,
 } from "../utils/positionAnalysis";
+import { recordProductionFailure } from "../utils/productionDiagnostics";
 import type { RawStreams } from "../utils/rawStreams";
 import { provenNotPressed } from "../utils/refusedPressVisibility";
 import { fmtTime } from "../utils/renderGrid";
@@ -260,6 +261,7 @@ export function packRoundReadings(
         try {
           return f();
         } catch {
+          recordProductionFailure("deepDive.optional");
           return undefined;
         }
       };
@@ -440,6 +442,7 @@ export function buildDeepDivePack(
         });
       }
     } catch {
+      recordProductionFailure("deepDive.control");
       /* this category absent */
     }
   }
@@ -471,6 +474,7 @@ export function buildDeepDivePack(
         }
       }
     } catch {
+      recordProductionFailure("deepDive.cooldowns");
       /* this category absent */
     }
   }
@@ -496,6 +500,7 @@ export function buildDeepDivePack(
       }
     }
   } catch {
+    recordProductionFailure("deepDive.enemyOffense");
     /* this category absent */
   }
 
@@ -546,6 +551,7 @@ export function buildDeepDivePack(
         });
       }
     } catch {
+      recordProductionFailure("deepDive.checkpoint");
       /* this category absent */
     }
   }
@@ -573,6 +579,7 @@ export function buildDeepDivePack(
       });
     }
   } catch {
+    recordProductionFailure("deepDive.dispels");
     /* this category absent */
   }
 
@@ -646,6 +653,7 @@ export function buildDeepDivePack(
       }
     }
   } catch {
+    recordProductionFailure("deepDive.deathOutcome");
     /* this category absent */
   }
 
@@ -657,6 +665,7 @@ export function buildDeepDivePack(
     round.enemyTl();
     enemyTlBuilt = true;
   } catch {
+    recordProductionFailure("deepDive.enemyTimeline");
     /* no enemy timeline: no burst windows to judge the position against */
   }
   if (ownerUnit && enemyTlBuilt) {
@@ -709,6 +718,7 @@ export function buildDeepDivePack(
         });
       }
     } catch {
+      recordProductionFailure("deepDive.position");
       /* positioning analysis needs advanced logging/geometry; absent otherwise */
     }
   }
@@ -926,6 +936,7 @@ export function buildOffensiveDeepDivePack(
   try {
     entries = round.burstLedger(owner);
   } catch {
+    recordProductionFailure("deepDive.burstLedger");
     /* no advanced logging */
   }
   try {
@@ -936,6 +947,7 @@ export function buildOffensiveDeepDivePack(
       .outgoingCcChains()
       .filter((c) => enemyHealers.has(c.targetName));
   } catch {
+    recordProductionFailure("deepDive.enemyHealer");
     /* absent */
   }
 

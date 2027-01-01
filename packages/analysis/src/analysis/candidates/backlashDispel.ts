@@ -67,6 +67,7 @@ import {
 import { isDeliberateDispel } from "../../utils/dispelKind";
 import { getDRCategory } from "../../utils/drAnalysis";
 import { analyzeOutgoingCCChains } from "../../utils/outgoingCcChains";
+import { recordProductionFailure } from "../../utils/productionDiagnostics";
 import { roundEndMs } from "../../utils/roundEnd";
 import { fmtFactNum as fmt, fmtFactTime } from "../factFormat";
 import { type PhrasePart, renderPhraseEn } from "../phraseParts";
@@ -252,6 +253,7 @@ export function backlashDispelDecisionPoints(
       enemyPets as never,
     );
   } catch {
+    recordProductionFailure("backlashDispel.dispelSummary");
     return out;
   }
   const cleanses: IDispelEvent[] = summary.allyCleanse;
@@ -281,6 +283,7 @@ export function backlashDispelDecisionPoints(
           drLevel: String(app.drInfo.level),
         });
   } catch {
+    recordProductionFailure("backlashDispel.controlChains");
     incoming = [];
   }
   const capableFor = (dtype: string) =>

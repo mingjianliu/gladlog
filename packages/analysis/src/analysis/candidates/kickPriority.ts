@@ -46,6 +46,7 @@ import {
 import { computeOffensiveWindows } from "../../utils/offensiveWindows";
 import { RUN_SPEED_YD_S } from "../../utils/positionSampling";
 import { LOS_SWEEP_GAP_MS } from "../../utils/positionSampling";
+import { recordProductionFailure } from "../../utils/productionDiagnostics";
 import { fmtTime, toRenderSecond } from "../../utils/renderGrid";
 import {
   canReachTargetAt,
@@ -334,6 +335,7 @@ export function kickPriorityDecisionPoints(
       combat as never,
     );
   } catch {
+    recordProductionFailure("kickPriority.offensiveWindows");
     return out;
   }
   if (windows.length === 0) return out;
@@ -359,6 +361,7 @@ export function kickPriorityDecisionPoints(
       try {
         iv = interruptImmuneWindows(u as never, combat);
       } catch {
+        recordProductionFailure("kickPriority.interruptImmunity");
         iv = [];
       }
       immuneCache.set(u.id, iv);
@@ -391,6 +394,7 @@ export function kickPriorityDecisionPoints(
           ...castingLockIntervalsOf(f as never, combat, kit?.spellId),
         ];
       } catch {
+        recordProductionFailure("kickPriority.friendlyBlocks");
         iv = [];
       }
       lockedCache.set(f.id, iv);
@@ -434,6 +438,7 @@ export function kickPriorityDecisionPoints(
           ...castingLockIntervalsOf(kicker as never, combat, kitSpellId),
         ];
       } catch {
+        recordProductionFailure("kickPriority.kickerBlocks");
         iv = [];
       }
       kickerBlockedCache.set(key, iv);
@@ -452,6 +457,7 @@ export function kickPriorityDecisionPoints(
           to: startMs + x.toS * 1000,
         }));
       } catch {
+        recordProductionFailure("kickPriority.roots");
         iv = [];
       }
       rootedCache.set(f.id, iv);

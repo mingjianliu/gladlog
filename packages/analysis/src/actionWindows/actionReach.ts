@@ -35,14 +35,14 @@ import type { buildRescueState } from "../utils/rescueState";
 import { ownSamples } from "../utils/roundSamples";
 import {
   isPlaceholderReach,
-  RANGE_HITBOX_SLACK_YD,
   SPATIAL_PARADOX_HEALER_AURA_ID,
   spellRadiusForCaster,
   spellRangeForCaster,
   spellReachToAccuse,
+  zoneExternalRadiusYd,
 } from "../utils/spellRange";
 import { missingAllyHealTalent } from "./actionAllyHeal";
-import { areaRoute, assessArea, darknessRadius } from "./actionArea";
+import { areaRoute, assessArea } from "./actionArea";
 import { alliedConcentration, openingDevotion } from "./actionDevotion";
 import {
   recipientControlIds,
@@ -167,19 +167,14 @@ export function buildActionReach(
     const key = `${caster.id}/${id}`;
     let known = rangeBySpell.get(key);
     if (!known) {
-      const areaRadius =
-        id === "196718" ? darknessRadius(caster).maximum : undefined;
       known = {
         area: areaRoute(caster, id),
         nominal: isPlaceholderReach(id)
           ? null
           : spellRangeForCaster(caster, id),
         upper:
-          areaRadius !== undefined
-            ? areaRadius + RANGE_HITBOX_SLACK_YD
-            : isPlaceholderReach(id)
-              ? null
-              : spellReachToAccuse(caster, id),
+          zoneExternalRadiusYd(id) ??
+          (isPlaceholderReach(id) ? null : spellReachToAccuse(caster, id)),
       };
       rangeBySpell.set(key, known);
     }
@@ -424,8 +419,6 @@ export function buildActionReach(
         );
         if (area.passiveTalent) refs.push("loadout:" + actorId, "talent:" + area.passiveTalent);
         if (area.activeTalent) refs.push("loadout:" + actorId, "active-talent:" + area.activeTalent);
-        if (id === "196718" && actor.info?.pvpTalents?.includes("357419"))
-          refs.push("talent:357419");
         if (id === AURA_MASTERY_ID) {
           // T213: only the caster's own Concentration selects the immunity
           // branch. Verify any other source with alliedConcentration.
@@ -494,6 +487,7 @@ export function buildActionReach(
         a.sampleLine !== null &&
         b.sampleLine !== null;
       if (!outside && witness?.gap) return unresolved(witness.gap);
+      const slack = zoneExternalRadiusYd(id) === undefined ? " including slack" : "";
       const areaReason = casterArea
         ? "area coverage at effect time"
         : "ground placement and coverage";
@@ -503,7 +497,7 @@ export function buildActionReach(
           outside ? "restricted" : "unknown",
           outside ? "area-upper-bound" : "area-coverage-unresolved",
           beyond
-            ? `${rangeText}; beyond the ${upper} yd area bound including slack${outside ? "" : `; ${areaReason} unresolved`}`
+            ? `${rangeText}; beyond the ${upper} yd area bound${slack}${outside ? "" : `; ${areaReason} unresolved`}`
             : `${rangeText}; ${areaReason} unresolved`,
         ),
       ];

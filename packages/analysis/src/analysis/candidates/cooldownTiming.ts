@@ -88,6 +88,7 @@ import { outgoingCcChainsWithDrHistory } from "../../utils/outgoingCcChains";
 import { offensiveCooldownIdAt } from "../../utils/overrideVariantEra";
 import { cdOutOfRangeReachYards, isDeadAt } from "../../utils/positionAnalysis";
 import { INTERP_MAX_GAP_MS } from "../../utils/positionSampling";
+import { recordProductionFailure } from "../../utils/productionDiagnostics";
 import {
   type CastFailedEvent,
   castFailedInWindow,
@@ -727,6 +728,7 @@ export function syncWindowCdFor<T extends object>(
           ]),
         );
     } catch {
+      recordProductionFailure("cooldownTiming.castTiming");
       castEndS = undefined;
       refusedAt = undefined;
     }
@@ -900,6 +902,7 @@ export function evaluateSyncWindow(
       // through does not stop it (`pressBlockedIntervalsForSpells`)
       blocked = syncBlockedIntervals(cd);
     } catch {
+      recordProductionFailure("cooldownTiming.eligibility");
       return true;
     }
     const fromMs = cd.matchStartMs + readyAtS * 1000;
@@ -1108,6 +1111,7 @@ export function syncReadyTimingFacts(
         // (a cooldown the pet casts) is not printed here.
         blocked = syncBlockedIntervals(cd).filter((iv) => iv.onPetId === undefined);
       } catch {
+        recordProductionFailure("cooldownTiming.blockedIntervals");
         blocked = [];
       }
       const fromMs = cd.matchStartMs + w.fromSeconds * 1000;

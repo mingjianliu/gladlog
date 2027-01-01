@@ -75,6 +75,7 @@ import {
   type IMajorCooldownInfo,
   isDeadAtRenderSecond,
 } from "../utils/cooldowns";
+import { recordProductionFailure } from "../utils/productionDiagnostics";
 import { roundEndMs } from "../utils/roundEnd";
 import {
   isSpendableDefensiveCd,
@@ -203,6 +204,7 @@ function spendableCds(owner: any, combat: any): SpendableDefensiveCd[] {
   try {
     cds = extractMajorCooldowns(owner, combat);
   } catch {
+    recordProductionFailure("cdTriggerPrior.cooldowns");
     return [];
   }
   return cds.filter((cd) => isSpendableDefensiveCd(cd));
@@ -334,6 +336,7 @@ export function cdPriorHoldEpisodes(
           false,
         );
       } catch {
+        recordProductionFailure("cdTriggerPrior.blockedIntervals");
         ivs = [];
       }
       cannotCastBySpell.set(spellId, ivs);

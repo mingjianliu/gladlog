@@ -38,9 +38,10 @@ import {
   isHealerSpec,
 } from "@gladlog/analysis";
 import { buildMatchContext } from "@gladlog/analysis/src/context/buildMatchContext";
+import { ProductionDiagnostics } from "@gladlog/analysis/src/utils/productionDiagnostics";
 import {
-  rawStreamsAbsoluteCollector,
   type RawStreamsAbsolute,
+  rawStreamsAbsoluteCollector,
 } from "@gladlog/analysis/src/utils/rawStreams";
 import { GladLogParser, type GladMatch } from "@gladlog/parser";
 import { toLegacyMatch } from "@gladlog/parser-compat";
@@ -112,6 +113,7 @@ const out: string[] = [];
 const unreadable: string[] = [];
 const skipped = { legacy: 0, candidates: 0, context: 0 };
 
+const diagnostics = new ProductionDiagnostics();
 let fileNo = 0;
 for (const f of files) {
   fileNo++;
@@ -161,8 +163,9 @@ for (const f of files) {
       owners++;
       let cands: ReturnType<typeof extractCandidateFindings> = [];
       try {
-        cands = candidatesAsTheAppRuns(legacy, owner.id, fileStreams);
+        cands = diagnostics.run(() => candidatesAsTheAppRuns(legacy, owner.id, fileStreams));
       } catch {
+        diagnostics.record("capture.candidates");
         skipped.candidates++;
         continue;
       }
@@ -173,7 +176,7 @@ for (const f of files) {
           (typeCounts.get(`${role}:${c.type}`) ?? 0) + 1,
         );
       try {
-        const prompt = buildFindingsPrompt(cands, "", owner.spec);
+        const prompt = diagnostics.run(() => buildFindingsPrompt(cands, "", owner.spec));
         findingsHash.update(`${f}:${idx}:${owner.id}\n`);
         findingsHash.update(prompt);
         // `--findings-dir` (2026-09-23): per-owner findings prompt, so a
@@ -186,7 +189,7 @@ for (const f of files) {
           );
         }
       } catch {
-        /* not buildable → excluded on both sides */
+        diagnostics.record("capture.findingsPrompt");
       }
       let ctx = "";
       try {
@@ -194,11 +197,12 @@ for (const f of files) {
         // (analysisInput.ts); without it the timeline's raw-stream lines
         // ([REJECTED], the [MANA] fallback) never appeared in a capture
         // (found 2026-09-26, reliability leftovers batch 13)
-        ctx = buildMatchContext(legacy, friends, enemies, {
+        ctx = diagnostics.run(() => buildMatchContext(legacy, friends, enemies, {
           owner,
           rawStreams: roundRawStreams(legacy, fileStreams),
-        });
+        }));
       } catch {
+        diagnostics.record("capture.context");
         skipped.context++;
         continue;
       }
@@ -238,3 +242,4 @@ for (const [t, n] of [...typeCounts.entries()].sort((a, b) =>
   a[0].localeCompare(b[0]),
 ))
   console.log(`  ${t}: ${n}`);
+diagnostics.assertComplete();

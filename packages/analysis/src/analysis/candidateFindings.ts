@@ -186,6 +186,7 @@ import {
 } from "../utils/positionAnalysis";
 import { foldSamePressRows } from "../utils/pressRow";
 import { isNoPlayerPressRow } from "../utils/pressRow";
+import { recordProductionFailure } from "../utils/productionDiagnostics";
 import {
   type CastFailedEvent,
   castFailedInWindow,
@@ -634,6 +635,7 @@ function majorWallsOnFor(
         defensiveState,
       );
     } catch {
+      recordProductionFailure("candidateFindings.majorWalls");
       return [];
     }
   };
@@ -760,6 +762,7 @@ export function extractCandidateFindings(
       ),
     );
   } catch {
+    recordProductionFailure("candidateFindings.deathSetups");
     /* no analysis throw may take down the rest of the menu */
   }
 
@@ -779,6 +782,7 @@ export function extractCandidateFindings(
       });
       ownerCds = ownerCdsWithBaseline.filter((cd) => !cd.baselineOnly);
     } catch {
+      recordProductionFailure("candidateFindings.ownerCooldowns");
       ownerCds = [];
     }
     out.push(
@@ -828,6 +832,7 @@ export function extractCandidateFindings(
     try {
       out.push(...dpsOwnerEvents(combat, owner, units, defensiveState));
     } catch {
+      recordProductionFailure("candidateFindings.dpsOwner");
       /* no analysis throw may take down the rest of the menu */
     }
   }
@@ -855,6 +860,7 @@ export function extractCandidateFindings(
         ),
       );
     } catch {
+      recordProductionFailure("candidateFindings.teamPlay");
       /* no analysis throw may take down the rest of the menu */
     }
   }
@@ -1366,6 +1372,7 @@ function rootReachFor(combat: any): IRootInstance[] {
       all,
     );
   } catch {
+    recordProductionFailure("candidateFindings.rootReach");
     return [];
   }
 }
@@ -4175,6 +4182,7 @@ function teamPlayEvents(
         computeOffensiveWindows(enemies, friends, combat, defensiveState),
       );
     } catch {
+      recordProductionFailure("candidateFindings.purgeKillWindow");
       /* kill-window annotation failed → duringKillWindow absent; the priority
          filter still applies */
     }
@@ -4246,6 +4254,7 @@ function teamPlayEvents(
       );
     }
   } catch {
+    recordProductionFailure("candidateFindings.dispelSummary");
     /* dispel summary not computable → both types absent */
   }
 
@@ -4293,6 +4302,7 @@ function teamPlayEvents(
       );
       out.push(...kickPriorityTeamEvents(points, owner, probes));
     } catch {
+      recordProductionFailure("candidateFindings.kickPriority");
       /* kick-priority not computable → types absent */
     }
   }
@@ -4317,6 +4327,7 @@ function teamPlayEvents(
         }),
       );
     } catch {
+      recordProductionFailure("candidateFindings.backlashDispel");
       /* backlash-dispel not computable → types absent */
     }
   }
@@ -4375,6 +4386,7 @@ function teamPlayEvents(
               );
             }
           } catch {
+            recordProductionFailure("candidateFindings.syncCooldowns");
             /* this friend's CD ledger not computable → their CDs absent */
           }
         }
@@ -4458,6 +4470,7 @@ function teamPlayEvents(
         }
       }
     } catch {
+      recordProductionFailure("candidateFindings.syncWindow");
       /* sync-lens analysis not computable → type absent */
     }
   }
@@ -4618,6 +4631,7 @@ function teamPlayEvents(
                   withBaselineOnly: true,
                 });
               } catch {
+                recordProductionFailure("candidateFindings.baselineCooldowns");
                 cds = [];
               }
             return {
@@ -4748,6 +4762,7 @@ function teamPlayEvents(
         ),
       );
     } catch {
+      recordProductionFailure("candidateFindings.hoarded");
       /* cd-hoarded not computable → type absent */
     }
   }
@@ -4881,6 +4896,7 @@ function teamPlayEvents(
         }),
       );
     } catch {
+      recordProductionFailure("candidateFindings.cycloneWindow");
       /* md-cyclone-window not computable → type absent */
     }
   }
@@ -5037,6 +5053,7 @@ function teamPlayEvents(
                 to: (b.to - combat.startTime) / 1000,
               }));
           } catch {
+            recordProductionFailure("candidateFindings.blockedIntervals");
             blocked = [];
           }
           ownerBlockedCache.set(key, blocked);
@@ -5089,6 +5106,7 @@ function teamPlayEvents(
       );
     }
   } catch {
+    recordProductionFailure("candidateFindings.ownerControl");
     /* owner CC summary not computable → all three types (kick-eaten /
        position-mistake / cc-avoidable) absent */
   }
@@ -5110,6 +5128,7 @@ function teamPlayEvents(
         ),
       );
     } catch {
+      recordProductionFailure("candidateFindings.healingGap");
       /* healing-gap analysis not computable → type absent */
     }
   }
@@ -5142,6 +5161,7 @@ function teamPlayEvents(
         ),
       );
     } catch {
+      recordProductionFailure("candidateFindings.healerCrisis");
       /* decision points not computable → type absent */
     }
   } else {
@@ -5171,6 +5191,7 @@ function teamPlayEvents(
         ),
       );
     } catch {
+      recordProductionFailure("candidateFindings.dpsCrisis");
       /* decision points not computable → type absent */
     }
   }
@@ -5236,6 +5257,7 @@ function teamPlayEvents(
         ),
       );
     } catch {
+      recordProductionFailure("candidateFindings.slowDefensive");
       /* slow-defensive-response not computable → type absent */
     }
   }
@@ -5330,6 +5352,7 @@ export function externalUnusedInputOf(p: {
           durationSeconds: (iv.to - iv.from) / 1000,
         }));
       } catch {
+        recordProductionFailure("candidateFindings.externalBlocks");
         return p.ownerCcInstances();
       }
     })(),
@@ -5550,6 +5573,7 @@ function extractDeathSetups(
             healerCasts: deathSetupHealerCasts(healer),
           };
         } catch {
+          recordProductionFailure("candidateFindings.healerControl");
           /* same as above */
         }
       }
@@ -5588,6 +5612,7 @@ function extractDeathSetups(
                   try {
                     wide = externalPressWindowOf(asked, stretch.spellId);
                   } catch {
+                    recordProductionFailure("candidateFindings.externalWide");
                     wide = undefined;
                   }
                   onExternalStretch(wide ? { ...stretch, wide } : stretch);
@@ -5595,6 +5620,7 @@ function extractDeathSetups(
             ),
           );
         } catch {
+          recordProductionFailure("candidateFindings.externalUnused");
           /* owner summary not computable → this type is absent */
         }
       }
@@ -5616,6 +5642,7 @@ function extractDeathSetups(
         ...questionableExternalEvents(cdsOf(u), u, combat, defensiveState),
       );
     } catch {
+      recordProductionFailure("candidateFindings.questionableExternal");
       /* same as above */
     }
   }

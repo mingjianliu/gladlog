@@ -23,6 +23,7 @@ import { type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 
 import { SHAPESHIFT_CREATURE_TYPE_BY_AURA } from "../data/shapeshiftCreatureTypeGenerated";
 import { spellEffectData } from "../data/spellEffectData";
+import { recordProductionFailure } from "./productionDiagnostics";
 
 /** DB2 CreatureType ids (the ones read here) */
 export const CREATURE_TYPE = {
@@ -84,6 +85,7 @@ function shapeshiftUpSince(
     if (Array.isArray(initial) && initial.some((x) => String(x) === auraId))
       since = -Infinity;
   } catch {
+    recordProductionFailure("creatureType.startList");
     // unreadable start list: nothing up at the start
   }
   let lastMs = -Infinity;

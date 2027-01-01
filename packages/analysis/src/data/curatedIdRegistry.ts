@@ -50,7 +50,6 @@ import {
 } from "../analysis/burstWindowDecisionPoints";
 import { CD_WASTE_EXCLUDED_IDS } from "../analysis/candidateFindings";
 import { HEALER_TEAM_BURST_IDS } from "../analysis/candidates/cooldownTiming";
-import { ZONE_EXTERNAL_RADIUS_YD } from "../analysis/candidates/death";
 import {
   CRISIS_DIRECT_SELF_HEALS,
   CRISIS_MOBILITY_PRESS_IDS,
@@ -333,6 +332,7 @@ import {
   HEALER_REACH_SPELLS,
   SNIPER_TRAINING_PRICED_IDS,
   SPATIAL_PARADOX_HEALER_AURA_ID,
+  ZONE_EXTERNAL_RADIUS_YD,
 } from "../utils/spellRange";
 import { BROKEN_BY_ACTION_IDS,
   OUT_OF_COMBAT_ONLY_CONTROL_IDS,
@@ -1598,7 +1598,7 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   t("FORM_BOUND_BUFF_IDS", "data/druidForms.ts", "aura", () =>
     set(FORM_BOUND_BUFF_IDS),
   ),
-  t("ZONE_EXTERNAL_RADIUS_YD", "analysis/candidates/death.ts", "cast", () =>
+  t("ZONE_EXTERNAL_RADIUS_YD", "utils/spellRange.ts", "cast", () =>
     keys(ZONE_EXTERNAL_RADIUS_YD),
   ),
   t("TEAM_SAVE_CD_IDS", "utils/cooldowns.ts", "cast", () =>

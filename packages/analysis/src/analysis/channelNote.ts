@@ -32,6 +32,7 @@ import {
   enemySourceIds,
 } from "../utils/cannotCastIntervals";
 import { interruptForUnit, observedOwnerKick } from "../utils/enemyInterrupts";
+import { recordProductionFailure } from "../utils/productionDiagnostics";
 import { interruptImmuneWindows } from "../utils/talentBehaviors";
 
 /** A stretch of the opportunity the player's interrupt was stopped in,
@@ -210,6 +211,7 @@ export function channelInterruptFacts(
           : {}),
       }));
   } catch {
+    recordProductionFailure("channelNote.casterImmunity");
     casterImmune = undefined;
     casterImmuneLater = [];
   }
@@ -255,6 +257,7 @@ export function channelInterruptFacts(
         ...(p.assumedEnd ? { assumedEnd: true as const } : {}),
       }));
     } catch {
+      recordProductionFailure("channelNote.ownerBlocks");
       ownerBlocked = [];
       ownerBlockedWhole = false;
     }

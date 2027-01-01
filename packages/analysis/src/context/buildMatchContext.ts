@@ -118,6 +118,7 @@ import {
   formatPositionEventsForContext,
   POSITIONING_BURST_ANSWERED_XREF,
 } from "../utils/positionAnalysis";
+import { recordProductionFailure } from "../utils/productionDiagnostics";
 import type { RawStreams } from "../utils/rawStreams";
 import { fmtTime, toRenderSecond } from "../utils/renderGrid";
 import {
@@ -497,6 +498,7 @@ export function buildMatchContext(
           });
       }
     } catch {
+      recordProductionFailure("buildMatchContext.crisisAnchors");
       /* no crisis points for this unit → no extra ticks */
     }
   }
@@ -1117,6 +1119,7 @@ export function buildMatchContext(
       friendlyReaction: owner?.reaction,
     });
   } catch {
+    recordProductionFailure("buildMatchContext.burstWindows");
     /* no burst windows → no [BURST ANSWERED] lines */
   }
 
@@ -1142,6 +1145,7 @@ export function buildMatchContext(
         ),
       );
     } catch {
+      recordProductionFailure("buildMatchContext.cooldownPrior");
       /* no cohort reference → no [CD PRIOR] lines */
     }
   }
@@ -1153,6 +1157,7 @@ export function buildMatchContext(
   try {
     stackedDefensives = stackedDefensivePairs(owner, combat, defensiveState);
   } catch {
+    recordProductionFailure("buildMatchContext.stackedDefensives");
     /* no aura intervals → no [STACKED DEFENSIVES] lines */
   }
 
@@ -1192,6 +1197,7 @@ export function buildMatchContext(
       Object.values(combat.units) as ICombatUnit[],
     );
   } catch {
+    recordProductionFailure("buildMatchContext.rootReach");
     /* no positions → no root facts */
   }
   // GH #70 (2026-09-24): what a team's HP did while its healer was kicked or
@@ -1335,6 +1341,7 @@ export function buildMatchContext(
       line: `${fmtTime(entry.atSeconds)}  ${entry.line}`,
     }));
   } catch {
+    recordProductionFailure("buildMatchContext.rootEntries");
     /* no positions → no root facts */
   }
   // (the round-end cut: `insertRoundEndS` above)

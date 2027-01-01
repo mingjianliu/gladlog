@@ -1,3 +1,5 @@
+import { recordProductionFailure } from "@gladlog/analysis/src/utils/productionDiagnostics";
+
 import type { ChatEvidence } from "../shared/chatProtocol";
 import {
   type AnalysisStep,
@@ -215,6 +217,7 @@ export function readChatEvidence(v: unknown): ChatEvidence | undefined {
   try {
     return readChatEvidenceUnsafe(v);
   } catch {
+    recordProductionFailure("coachChatAnalysis.evidence");
     // Evidence is optional: whatever is wrong with it, the question is
     // still answered, without citations.
     return undefined;

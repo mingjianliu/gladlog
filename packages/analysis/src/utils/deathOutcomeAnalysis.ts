@@ -59,7 +59,7 @@ import {
 import { LOS_SWEEP_GAP_MS } from "./positionSampling";
 import { fmtTime } from "./renderGrid";
 import { unaffordableIntervals } from "./resourceAt";
-import { spellReachForCaster } from "./spellRange";
+import { spellReachForCaster, zoneExternalRadiusYd } from "./spellRange";
 import { talentOwnershipOf } from "./talentOwnership";
 import { isDeadAt } from "./unitDeath";
 
@@ -1237,14 +1237,9 @@ export function lockoutWindowCcSpellIds(
 // caster-centred auras. The old single constant (40 yd, "all are 40-yard
 // targeted spells") was false for 6 of 15: Time Dilation and Anti-Magic Zone
 // are 30 yd, Rallying Cry / Aura Mastery / Darkness / Zephyr are auras.
-// Darkness 196718 has no radius anywhere in DB2 (the 8 yd zone lives on the
-// area-trigger object), so it is the one hand value here, with provenance.
 // Anything missing from the table falls back to the old 40 — never lower,
 // so an unlisted spell cannot start acquitting teammates silently.
 const EXTERNAL_REACH_FALLBACK_YARDS = 40;
-export const EXTERNAL_REACH_HAND_OVERRIDES: Record<string, number> = {
-  "196718": 8, // Darkness — zone radius; not derivable from SpellEffect/SpellRadius
-};
 // GH #83 (user ruling 2026-09-23, "戒律牧46码必须修 看天赋修"): the reach is
 // the CASTER's — the caster's range / radius talents applied through
 // `spellReachForCaster` (Phantom Reach: Pain Suppression / Guardian Spirit
@@ -1254,7 +1249,7 @@ export function externalReachYards(
   spellId: string,
   caster?: Parameters<typeof spellReachForCaster>[0],
 ): number {
-  const hand = EXTERNAL_REACH_HAND_OVERRIDES[spellId];
+  const hand = zoneExternalRadiusYd(spellId);
   if (hand !== undefined) return hand;
   return spellReachForCaster(caster, spellId) ?? EXTERNAL_REACH_FALLBACK_YARDS;
 }

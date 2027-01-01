@@ -71,6 +71,7 @@ import {
   offKitControlCooldowns,
 } from "../utils/offListPress";
 import { petCommands } from "../utils/petCommands";
+import { recordProductionFailure } from "../utils/productionDiagnostics";
 import { fmtTime } from "../utils/renderGrid";
 import { buildRosterSides } from "../utils/rosterSide";
 import { roundEndMs } from "../utils/roundEnd";
@@ -155,6 +156,7 @@ function ccUseCooldowns(
       (cd) => cd.tag === "Control" || isControlCast(cd.spellId),
     );
   } catch {
+    recordProductionFailure("ccUse.cooldowns");
     return null;
   }
 }

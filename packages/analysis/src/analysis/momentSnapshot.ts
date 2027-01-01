@@ -12,7 +12,6 @@
  * predicate. No sampling radius, distance threshold, or DR constant may
  * appear here as a numeric literal.
  */
-
 import { CombatUnitReaction, type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 
 import { castKeyOfAura } from "../data/castEffectAuras";
@@ -43,6 +42,7 @@ import {
 } from "../utils/losAnalysis";
 import { analyzeOutgoingCCChains } from "../utils/outgoingCcChains";
 import { INTERP_MAX_GAP_MS, LOS_SWEEP_GAP_MS } from "../utils/positionSampling";
+import { recordProductionFailure } from "../utils/productionDiagnostics";
 import { fmtTime } from "../utils/renderGrid";
 import { withStealthActionEnds } from "../utils/stealthActionEnd";
 import type { PackItem } from "./deepDive";
@@ -369,6 +369,7 @@ export function buildMomentSnapshotItems(
       }
     }
   } catch {
+    recordProductionFailure("momentSnapshot.controlChains");
     /* CC data absent */
   }
 
@@ -400,6 +401,7 @@ export function buildMomentSnapshotItems(
         });
       }
     } catch {
+      recordProductionFailure("momentSnapshot.healingGaps");
       /* healing gap data absent */
     }
   }
