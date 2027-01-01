@@ -1961,6 +1961,17 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
     oneCharge: true,
     note: "Moment of Craving - a fully channelled Void Ray: one Reap charge back",
   },
+  // Leaving Void Metamorphosis takes Void Ray's cooldown with it: it has one
+  // only in the form (`demonHunterFormCooldown.ts`). Without this row 18 of
+  // 2,756 presses come more than 0.5 s before the modelled return, with it 0.
+  "1217607:void-ray": {
+    talentSpellId: "471306",
+    targets: ["473728"],
+    triggerCastIds: [],
+    triggerOwnAuraEndIds: ["1217607"],
+    seconds: Number.POSITIVE_INFINITY,
+    note: "Void Metamorphosis ends - Void Ray has no cooldown outside it",
+  },
   // Voidrush (Devourer, 1272422; pipeline T241): "Collapsing Star reduces
   // the cooldown of Voidblade by 10 sec" — DB2 12.1.5.70391 SpellEffect of
   // 1272422 effect 0, a dummy, 10000, PvpMultiplier 1. The 285 files dated

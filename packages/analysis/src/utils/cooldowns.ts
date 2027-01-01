@@ -169,6 +169,10 @@ import { combatMemo, identityToken, roundFingerprint } from "./combatMemo";
 import { isGhostAtRenderSecondOf, isStasisReplayCast } from "./combatStates";
 import { eradicatePressMs } from "./demonHunterEradicate";
 import {
+  formCooldownSeconds,
+  isPressOutsideForm,
+} from "./demonHunterFormCooldown";
+import {
   demonHunterHasteScaled,
   demonHunterHasteWindows,
 } from "./demonHunterHaste";
@@ -6766,7 +6770,7 @@ function unitTalentResolvedCooldown(
   const talentSets = playerTalentIdSets(unit);
   return applyCdTalentModifiers(
     spellId,
-    effectiveCooldownSeconds(spellId) ?? 0,
+    effectiveCooldownSeconds(spellId) ?? formCooldownSeconds(spellId) ?? 0,
     effectData.charges?.charges ?? 1,
     talentSets.talentedSpellIds,
     talentSets.pvpTalentIds,
@@ -9787,6 +9791,15 @@ function buildCooldownEntry(
         cooldownSeconds - stackCd.secondsPerStack * stacks,
       );
     }
+
+  // A press outside the form its cooldown belongs to starts none (Void Ray)
+  for (const c of formCooldownSeconds(spell.spellId) ? casts : []) {
+    const atMs = Math.round(matchStartMs + c.timeSeconds * 1000);
+    const line = castEvents.find((e) => e.logLine.timestamp === atMs)?.logLine
+      .lineIndex;
+    if (isPressOutsideForm(unit, spell.spellId, { atMs, line }))
+      c.cooldownSecondsOverride = 0;
+  }
 
   // A press that spent a stack of a buff that shortens its own cooldown
   // (`CONSUMED_BUFF_PRESS_COOLDOWNS`: the tea-empowered kick): the base the

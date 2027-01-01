@@ -92,7 +92,12 @@ const DEVOURER_HASTE_TALENT: Readonly<Record<string, string | null>> = {
   "1241937": null,
 };
 
+/** Void Ray is hasted by the same 416 row. Its own DB2 row has no cooldown
+ * (`demonHunterFormCooldown.ts`), so the generated table leaves it out. */
+const VOID_RAY = "473728";
+
 export const demonHunterHasteIds = [
+  VOID_RAY,
   ...Object.keys(FIXED_HASTE),
   ...Object.entries(STACKED_HASTE).flatMap(([id, r]) => [id, r.talent]),
   UMBRAL_BLADE,
@@ -111,6 +116,7 @@ export function demonHunterHasteScaled(
     unit.spec !== CombatUnitSpec.DemonHunter_Devourer
   )
     return undefined;
+  if (spellId === VOID_RAY) return true;
   const talent = DEVOURER_HASTE_TALENT[spellId];
   if (talent === undefined) return undefined;
   return talent !== null && holds(talent);

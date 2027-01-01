@@ -163,4 +163,36 @@ describe("吞噬:不吃急速的充能", () => {
   });
 });
 
+describe("吞噬:虚空射线只在虚空变形里有冷却", () => {
+  const read = (rows: Row[], extra: object[] = [], haste?: number) =>
+    ledger(
+      Spec.DemonHunter_Devourer,
+      [T.metamorphosis, ...extra],
+      rows,
+      haste,
+    )("473728");
+  it("形态外按下不进冷却", () => {
+    const e = read([["cast", "473728", 10]]);
+    expect(back(e, 10.1)).toBe(10.1);
+  });
+  it("形态内 16 秒,点虚空净化 13.5 秒", () => {
+    const rows: Row[] = [
+      ["on", "1217607", 5],
+      ["cast", "473728", 10],
+    ];
+    expect(back(read(rows), 10.1)).toBeCloseTo(25.5, 5);
+    expect(back(read(rows, [T.voidpurge]), 10.1)).toBeCloseTo(23, 5);
+    const hasted = read(rows, [], 880);
+    expect(hasted.unhastedCooldownSeconds).toBe(16);
+    expect(hasted.cooldownSeconds).toBeLessThan(14);
+  });
+  it("离开形态立刻转好", () => {
+    const e = read([
+      ["on", "1217607", 5],
+      ["cast", "473728", 10],
+      ["off", "1217607", 14],
+    ]);
+    expect(back(e, 10.1)).toBeCloseTo(13.5, 5);
+  });
+});
 
