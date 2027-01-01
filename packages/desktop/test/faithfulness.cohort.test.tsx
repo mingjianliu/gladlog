@@ -149,6 +149,20 @@ describe("参照数据待更新的一项", () => {
       (r) => r.querySelector(".rpt-cohort-key")!.textContent,
     );
 
+  it.each([
+    ["zh", "进攻输出指数", "有效施法占比", "该项的参照数据待更新,暂不比较"],
+    ["en", "Offensive output index", "Effective cast ratio", "Reference data for this metric is being updated; not compared for now"],
+  ] as const)("shows both pending healer metrics in %s without ranking them", (lang, first, second, note) => {
+    const { container } = render(
+      <CohortDimsTable rows={[]} lang={lang} pending={[
+        { key: "offensiveIndex", at: 0 },
+        { key: "effectiveCastRatio", at: 0 },
+      ]} />,
+    );
+    expect(texts(container)).toEqual([first, second]);
+    expect(container.textContent!.split(note)).toHaveLength(3);
+    expect(container.querySelector('[data-testid="cohort-summary"]')).toBeNull();
+  });
   it("写在它原来的位置上,中英各一句", () => {
     const zh = show(1);
     expect(texts(zh)[1]).toBe("躲控成功率");

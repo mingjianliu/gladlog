@@ -24,6 +24,7 @@ type Sent = {
 };
 
 const corpus: ReferenceCorpus = {
+  metricRevisions: METRIC_REVISIONS,
   wowPatchVersion: "12.1.0.68629",
   builtAt: "now",
   sourceFloor: 2300,
@@ -795,7 +796,8 @@ describe("createCompareService", () => {
       over: Partial<ReferenceCorpus> = {},
     ): ReferenceCorpus => ({
       ...corpus,
-      cells: [RESTO, "Holy Priest"].map((spec) => ({
+      metricRevisions: undefined,
+      cells: [RESTO, "Holy Priest", "Frost Mage"].map((spec) => ({
         spec,
         bracket: "3v3",
         archetype: "*",
@@ -804,6 +806,7 @@ describe("createCompareService", () => {
         insufficient: false,
         metrics: {
           offensiveIndex: { p10: 0.2, p50: 0.4, p90: 0.6, n: 200 },
+          effectiveCastRatio: { p10: 0.5, p50: 0.7, p90: 0.95, n: 200 },
           ccAvoidanceRate: { p10: 0, p50: 0.08, p90: 0.2, n: 200 },
         },
         exemplarCrises: [],
@@ -815,7 +818,7 @@ describe("createCompareService", () => {
       ...input,
       spec,
       talents: [],
-      healerMetrics: { offensiveIndex: 0.31, ccAvoidanceRate: 0.1875 },
+      healerMetrics: { offensiveIndex: 0.31, effectiveCastRatio: 0.86, ccAvoidanceRate: 0.1875 },
     });
     const run = async (c: ReferenceCorpus, spec: string, dir?: string) => {
       const { s, emitted } = svc("ok {{offensiveIndex}}", { corpus: c, dir });
@@ -828,13 +831,16 @@ describe("createCompareService", () => {
     };
     const keys = (v: { dims: { key: string }[] }) => v.dims.map((d) => d.key);
 
-    it("旧表没有口径版本:恢复萨满不排躲控成功率,别的指标和别的专精照排", async () => {
+    it("withholds both healer metrics on old tables without changing other revisions", async () => {
       const old = await run(corpusOf(), RESTO);
-      expect(keys(old)).toEqual(["offensiveIndex"]);
-      expect(Object.keys(old.facts).join()).not.toContain("ccAvoidanceRate");
-      expect(keys(await run(corpusOf(), "Holy Priest"))).toEqual([
-        "offensiveIndex",
-        "ccAvoidanceRate",
+      expect(keys(old)).toEqual([]);
+      expect(Object.keys(old.facts).join()).not.toMatch(/ccAvoidanceRate|offensiveIndex|effectiveCastRatio/);
+      expect(keys(await run(corpusOf(), "Holy Priest"))).toEqual(["ccAvoidanceRate"]);
+      expect(keys(await run(corpusOf({
+        metricRevisions: { [RESTO]: { ccAvoidanceRate: 2 } },
+      }), RESTO))).toEqual(["ccAvoidanceRate"]);
+      expect(keys(await run(stamped, RESTO))).toEqual([
+        "offensiveIndex", "effectiveCastRatio", "ccAvoidanceRate",
       ]);
     });
     it("新表带同一口径版本:照排;表的口径比程序新,也不排", async () => {
@@ -848,10 +854,11 @@ describe("createCompareService", () => {
         ),
       ).not.toContain("ccAvoidanceRate");
     });
-    it("缓存键带口径版本:同一游戏版本换上新表,恢复萨满的旧结论作废,别的专精留着", async () => {
+    it("invalidates healer caches after a corpus refresh on the same build", async () => {
       for (const [spec, kept] of [
         [RESTO, false],
-        ["Holy Priest", true],
+        ["Holy Priest", false],
+        ["Frost Mage", true],
       ] as const) {
         const dir = mkdtempSync(join(tmpdir(), "cmp-rev-"));
         await run(corpusOf(), spec, dir);
@@ -881,9 +888,10 @@ describe("createCompareService", () => {
       expect(
         await cached(RESTO, (d) => (d.metricRevisions = "ccAvoidanceRate:1/1")),
       ).toBe("idle");
-      // this version's own, and a spec no metric of which was revised
+      // A current stamp still works without a corpus.
       expect(await cached(RESTO, () => {})).toBe("done");
-      expect(await cached("Holy Priest", unstamped)).toBe("done");
+      expect(await cached("Holy Priest", unstamped)).toBe("idle");
+      expect(await cached("Frost Mage", unstamped)).toBe("done");
     });
     it("没有排名的那一项带着原来的位置交给界面;没有数值的不提", async () => {
       const pendingOf = async (c: ReferenceCorpus, over = {}) => {
@@ -894,17 +902,20 @@ describe("createCompareService", () => {
           .verifiedComparison.pending;
       };
       expect(await pendingOf(corpusOf())).toEqual([
-        { key: "ccAvoidanceRate", at: 1 },
+        { key: "offensiveIndex", at: 0 },
+        { key: "effectiveCastRatio", at: 0 },
+        { key: "ccAvoidanceRate", at: 0 },
       ]);
       expect(await pendingOf(stamped)).toEqual([]);
-      expect(await pendingOf(corpusOf(), { ccAvoidanceRate: null })).toEqual(
+      expect(await pendingOf(corpusOf(), { ccAvoidanceRate: null, offensiveIndex: null, effectiveCastRatio: null })).toEqual(
         [],
       );
     });
-    it("升级前写下的缓存没有这一项:只有恢复萨满的作废", async () => {
+    it("invalidates unstamped healer caches", async () => {
       for (const [spec, kept] of [
         [RESTO, false],
-        ["Holy Priest", true],
+        ["Holy Priest", false],
+        ["Frost Mage", true],
       ] as const) {
         const dir = mkdtempSync(join(tmpdir(), "cmp-old-"));
         await run(corpusOf(), spec, dir);

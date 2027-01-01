@@ -1,5 +1,9 @@
 import type { MetricRevisions, ReferenceCorpus } from "./corpusTypes";
 
+// T589 excludes deferred self damage. T674 excludes automatic HoT copies.
+// A rebuilt corpus bearing these revisions resumes comparisons automatically.
+const healerRevisions = { offensiveIndex: 2, effectiveCastRatio: 2 } as const;
+
 /**
  * How each cohort metric is counted, by revision: spec → metric → number;
  * what is not listed is 1. Raise an entry when the same log gives another
@@ -16,7 +20,13 @@ import type { MetricRevisions, ReferenceCorpus } from "./corpusTypes";
  *    2026-12-26, FIX-GROUNDING-CC).
  */
 export const METRIC_REVISIONS: MetricRevisions = {
-  "Restoration Shaman": { ccAvoidanceRate: 2 },
+  "Discipline Priest": healerRevisions,
+  "Holy Priest": healerRevisions,
+  "Holy Paladin": healerRevisions,
+  "Mistweaver Monk": healerRevisions,
+  "Preservation Evoker": healerRevisions,
+  "Restoration Druid": healerRevisions,
+  "Restoration Shaman": { ...healerRevisions, ccAvoidanceRate: 2 },
 };
 
 type Stamped = Pick<ReferenceCorpus, "metricRevisions">;

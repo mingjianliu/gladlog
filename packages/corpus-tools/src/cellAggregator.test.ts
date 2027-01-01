@@ -4,6 +4,7 @@ import {
   METRIC_REVISIONS,
   specToString,
 } from "@gladlog/analysis";
+import { HEALER_SPECS } from "@gladlog/analysis/src/data/healerSpecs";
 import { CombatUnitSpec } from "@gladlog/parser-compat";
 import { describe, expect, it } from "vitest";
 
@@ -274,6 +275,13 @@ describe("P2 对阵 comp cell", () => {
       [],
     );
     expect(corpus.metricRevisions).toEqual(METRIC_REVISIONS);
+    for (const healer of HEALER_SPECS) {
+      const spec = specToString(healer);
+      expect(corpus.metricRevisions?.[spec], spec).toMatchObject({
+        offensiveIndex: 2, effectiveCastRatio: 2,
+      });
+    }
+    expect(incomparableMetrics({}, "Frost Mage").size).toBe(0);
     const specs = new Set(
       Object.values(CombatUnitSpec).map((s) => specToString(s as never)),
     );
