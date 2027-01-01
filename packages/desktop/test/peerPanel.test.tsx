@@ -13,6 +13,7 @@ vi.mock("@gladlog/analysis", async (importOriginal) => ({
   peerMedallionWindows: read,
 }));
 vi.mock("../src/renderer/src/report/derive/legacySource", () => ({
+  onLegacyRead: () => {},
   toLegacySafe: () => ({
     playerId: "owner",
     units: { owner: { id: "owner", info: {}, reaction: 1 } },

@@ -32,6 +32,7 @@ vi.mock("@gladlog/analysis", async (importOriginal) => {
 // under test is only the dedup/merge/ranking logic after the gate
 // (buildWindowPack).
 vi.mock("../src/renderer/src/report/derive/legacySource", () => ({
+  onLegacyRead: () => {},
   toLegacySafe: (source: unknown) => source,
 }));
 vi.mock("../src/renderer/src/report/derive/analysisInput", () => ({
