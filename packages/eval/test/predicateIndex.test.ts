@@ -159,6 +159,7 @@ import * as allyCopyWall from "@gladlog/analysis/src/utils/allyCopyWall";
 import * as arenaLeave from "@gladlog/analysis/src/utils/arenaLeave";
 import * as auraActivationEra from "@gladlog/analysis/src/utils/auraActivationEra";
 import * as auraEndCause from "@gladlog/analysis/src/utils/auraEndCause";
+import * as auraEndCooldown from "@gladlog/analysis/src/utils/auraEndCooldown";
 import * as auraIntervals from "@gladlog/analysis/src/utils/auraIntervals";
 import * as auraMasteryBranch from "@gladlog/analysis/src/utils/auraMasteryBranch";
 import * as auraOnlyActivationsMod from "@gladlog/analysis/src/utils/auraOnlyActivations";
@@ -1332,6 +1333,11 @@ const INDEX_A: PredicateRow[] = [
     mod: talentBehaviors,
   },
   { file: `${A}/utils/cooldowns.ts`, symbol: "cdAvailableAt", mod: cooldowns },
+  {
+    file: `${A}/utils/auraEndCooldown.ts`,
+    symbol: "cooldownBeginOf",
+    mod: auraEndCooldown,
+  },
   {
     file: `${A}/utils/cooldowns.ts`,
     symbol: "isPassiveProcCast",

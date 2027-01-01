@@ -38,8 +38,8 @@ import { effects } from "../actionWindows/actionSwiftmend";
 import { directCastRows, selectedInstantRules } from "../actionWindows/actionTiming";
 import { invocationAuras,invocationChildren } from "../actionWindows/actionTriggered";
 import { allyButtons, openingAuras, rateAuras, rateCarriers, selfButtons, tolerances } from "../actionWindows/actionVariable";
-import { eruptionDiscountAuras, regrowthManaRules } from "../actionWindows/stepPower";
 import { armamentOpportunityIds } from "../actionWindows/armamentOpportunities";
+import { eruptionDiscountAuras, regrowthManaRules } from "../actionWindows/stepPower";
 import { temporaryChargeTalents } from "../actionWindows/temporaryCharge";
 import { temporaryChargeIds } from "../actionWindows/temporaryCharge";
 import {
@@ -81,6 +81,7 @@ import {
 import { DISPEL_EFFECT_PRESS_IDS } from "../context/timelineSections/minorDispels";
 import { ascendanceRecovery } from "../utils/ascendanceRecharge";
 import { AURA_PRESS_BY_ERA } from "../utils/auraActivationEra";
+import { COOLDOWN_FROM_AURA_END } from "../utils/auraEndCooldown";
 import {
   EMPYREAL_BLAZE_TALENT_ID,
   GRANTED_AURA_BUDGETS,
@@ -1424,6 +1425,10 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   t("COOLDOWN_ON_DISPEL_IDS", "utils/cooldowns.ts", "cast", () =>
     set(COOLDOWN_ON_DISPEL_IDS),
   ),
+  t("COOLDOWN_FROM_AURA_END", "utils/auraEndCooldown.ts", "mixed", () => [
+    ...COOLDOWN_FROM_AURA_END.keys(),
+    ...COOLDOWN_FROM_AURA_END.values(),
+  ]),
   t("NOT_DEFENSIVE_BY_NAME_IDS", "utils/cooldowns.ts", "cast", () =>
     set(NOT_DEFENSIVE_BY_NAME_IDS),
   ),
