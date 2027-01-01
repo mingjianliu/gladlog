@@ -10272,11 +10272,11 @@ function buildCooldownEntry(
   let maxChargesDetected = Math.max(1, baselineCharges);
   for (let i = 1; i < casts.length; i++) {
     if (casts[i].freeRecast) continue; // a free recast is not a charge
+    const own = casts[i - 1].cooldownSecondsOverride ?? cooldownSeconds;
     // (time held by the spell's own buff is no reason to see a charge)
-    const prevCd = Math.min(
-      casts[i - 1].cooldownSecondsOverride ?? cooldownSeconds,
-      cooldownSeconds,
-    );
+    const prevCd = COOLDOWN_FROM_AURA_END.has(spell.spellId)
+      ? Math.min(own, cooldownSeconds)
+      : own;
     if (casts[i].timeSeconds - casts[i - 1].timeSeconds < prevCd) {
       maxChargesDetected = Math.max(maxChargesDetected, 2);
     }

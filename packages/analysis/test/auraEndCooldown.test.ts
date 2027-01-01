@@ -1,4 +1,8 @@
-import { CombatUnitSpec, LogEvent } from "@gladlog/parser-compat";
+import {
+  CombatUnitClass,
+  CombatUnitSpec,
+  LogEvent,
+} from "@gladlog/parser-compat";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -193,4 +197,35 @@ describe("one reading of when Stasis stopped storing (predicate-index: dropAuraR
       });
     },
   );
+});
+
+describe("other buttons' observed charge count is left as it was", () => {
+  it("a Guardian Spirit pressed 10 ms inside its own longer return still reads 2", () => {
+    const GS = "47788";
+    const unit = makeUnit("p1", {
+      class: CombatUnitClass.Priest,
+      spec: CombatUnitSpec.Priest_Holy,
+      info: {
+        talents: [
+          { id1: 82637, id2: 103774, count: 1 },
+          { id1: 82636, id2: 128315, count: 1 },
+        ],
+        pvpTalents: [],
+      },
+      spellCastEvents: [10, 78.99].map((s) =>
+        makeSpellCastEvent(GS, at(s), "p1", "Me", "p1"),
+      ),
+      auraEvents: [
+        aura(LogEvent.SPELL_AURA_APPLIED, GS, 10),
+        aura(LogEvent.SPELL_AURA_REMOVED, GS, 20),
+        aura(LogEvent.SPELL_AURA_APPLIED, GS, 78.99),
+        aura(LogEvent.SPELL_AURA_REMOVED, GS, 88.99),
+      ],
+    });
+    const combat = { startTime: T0, endTime: at(300), units: { p1: unit } };
+    const e = unitCooldownEntry(unit, combat as never, GS, {
+      singleRead: true,
+    })!;
+    expect(e.maxChargesDetected).toBe(2);
+  });
 });
