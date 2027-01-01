@@ -567,7 +567,7 @@ export function cdWasteEvents(
     out.push({
       ...(notPressed ? { provenNotPressed: true as const } : {}),
       id: `cd-waste:${healer.id}:${cd.spellId}`,
-      type: "cd-waste",
+      type: MENU_TYPES.waste,
       t: 0, // whole-round observation, not time-specific
       unitNames: [healer.name],
       spell: cd.spellName,

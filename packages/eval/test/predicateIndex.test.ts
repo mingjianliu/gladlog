@@ -397,6 +397,61 @@ const INDEX_A: PredicateRow[] = [
   },
   {
     file: `${A}/context/promptCarrierGrammar.ts`,
+    symbol: "MENU_KIND_BY_TYPE",
+    mod: grammar,
+  },
+  {
+    file: `${A}/analysis/candidates/backlashDispel.ts`,
+    symbol: "BACKLASH_CD_WINDOW_S",
+    mod: backlashDispel,
+  },
+  {
+    file: `${A}/analysis/candidates/kickPriority.ts`,
+    symbol: "refContrast",
+    mod: kickPriority,
+  },
+  {
+    file: `${A}/analysis/candidates/cooldownTiming.ts`,
+    symbol: "SYNC_CAST_BAR_MAX_S",
+    mod: cooldownTiming,
+  },
+  {
+    file: `${A}/analysis/candidates/cooldownTiming.ts`,
+    symbol: "syncPressedAfterText",
+    mod: cooldownTiming,
+  },
+  {
+    file: `${A}/analysis/candidates/cooldownTiming.ts`,
+    symbol: "syncEnteredNextLockText",
+    mod: cooldownTiming,
+  },
+  {
+    file: `${A}/analysis/candidates/cooldownTiming.ts`,
+    symbol: "syncOwnerFollowUpText",
+    mod: cooldownTiming,
+  },
+  {
+    file: `${A}/context/timelineSections/setup.ts`,
+    symbol: "renderEnemyCcDrTag",
+    mod: timelineSetup,
+  },
+  {
+    file: `${A}/context/timelineSections/castStopped.ts`,
+    symbol: "CAST_STOPPED_AFTER",
+    mod: timelineCastStopped,
+  },
+  {
+    file: `${A}/utils/positionAnalysis.ts`,
+    symbol: "STAYED_MOVE",
+    mod: positionAnalysis,
+  },
+  {
+    file: `${A}/analysis/kickPressure.ts`,
+    symbol: "KICK_OUTCOME_S",
+    mod: kickPressure,
+  },
+  {
+    file: `${A}/context/promptCarrierGrammar.ts`,
     symbol: "MENU_FACT_KEYS",
     mod: grammar,
   },

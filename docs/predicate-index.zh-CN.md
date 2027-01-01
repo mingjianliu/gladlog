@@ -928,7 +928,18 @@ Holy Fire（GH #251，T332）由 `buildAuraIntervalsUncached` 定价：Empyreal 
 | 载体语法和识别 | `packages/analysis/src/context/promptCarrierGrammar.ts` → `CARRIER_TAGS` | 提示质量检查 | 见渲染载体语法 |
 | 菜单行类型 | `packages/analysis/src/context/promptCarrierGrammar.ts` → `MENU_TYPES` | `promptQualityCheck.ts` | 先识别候选，再校验原文 |
 | 菜单字段前缀 | `packages/analysis/src/context/promptCarrierGrammar.ts` → `MENU_FIELDS` | `promptCarriers.ts` | 未知格式显式报错 |
-| 各类候选事实键闭集 | `packages/analysis/src/context/promptCarrierGrammar.ts` → `MENU_FACT_KEYS` | `promptCarriers.ts`, `kickEatenEvents`, `missedSyncWindowEvents` | `ExactMenuRows` 双向比对生产键与闭集，未知键拒绝 。findingsPromptParts 在序列化时复核最终键集 |
+| 各类候选事实键闭集 | `packages/analysis/src/context/promptCarrierGrammar.ts` → `MENU_FACT_KEYS` | `promptCarriers.ts`, `kickEatenEvents`, `missedSyncWindowEvents` | 踢和同步窗口另有 ExactMenuRows 静态核对。全部已登记类型在序列化前检查最终键集。 |
+| 序列化前按最终行型查事实键闭集，覆盖所有展开。 | `packages/analysis/src/context/promptCarrierGrammar.ts` → `MENU_KIND_BY_TYPE` | `buildFindingsPrompt.ts` | `MENU_KIND_BY_TYPE` |
+| 核对驱散后的控制是否落在生产端的冷却观察窗内。 | `packages/analysis/src/analysis/candidates/backlashDispel.ts` → `BACKLASH_CD_WINDOW_S` | `promptQualityCheck.ts` | `BACKLASH_CD_WINDOW_S` |
+| 打断优先级的死亡率对照句直接复用生产函数。 | `packages/analysis/src/analysis/candidates/kickPriority.ts` → `refContrast` | `promptQualityCheck.ts` | `refContrast` |
+| 控制窗口内起读、窗口外施放成功的读条间隔上界。 | `packages/analysis/src/analysis/candidates/cooldownTiming.ts` → `SYNC_CAST_BAR_MAX_S` | `promptQualityCheck.ts` | `SYNC_CAST_BAR_MAX_S` |
+| 按原模板读取控制结束后的技能和偏移。 | `packages/analysis/src/analysis/candidates/cooldownTiming.ts` → `syncPressedAfterText` | `promptQualityCheck.ts` | `syncPressedAfterText` |
+| 按原模板读取下一段控制与技能按键。 | `packages/analysis/src/analysis/candidates/cooldownTiming.ts` → `syncEnteredNextLockText` | `promptQualityCheck.ts` | `syncEnteredNextLockText` |
+| 按原模板读取本人的后续控制。 | `packages/analysis/src/analysis/candidates/cooldownTiming.ts` → `syncOwnerFollowUpText` | `promptQualityCheck.ts` | `syncOwnerFollowUpText` |
+| 同步窗口仅核对首环控制明确印出的 DR 档位，省略时记未判。 | `packages/analysis/src/context/timelineSections/setup.ts` → `renderEnemyCcDrTag` | `promptQualityCheck.ts` | `renderEnemyCcDrTag` |
+| 按生产端停读前缀计入明确取消。 | `packages/analysis/src/context/timelineSections/castStopped.ts` → `CAST_STOPPED_AFTER` | `promptQualityCheck.ts` | `CAST_STOPPED_AFTER` |
+| 按同一段位移措辞核本人移动和强制移动。 | `packages/analysis/src/utils/positionAnalysis.ts` → `STAYED_MOVE` | `promptQualityCheck.ts` | `STAYED_MOVE` |
+| 按被踢后的锁定时长及结局窗口核两侧首次死亡。 | `packages/analysis/src/analysis/kickPressure.ts` → `KICK_OUTCOME_S` | `promptQualityCheck.ts` | `KICK_OUTCOME_S` |
 | 连锁施法归属 | `packages/analysis/src/analysis/candidates/cooldownTiming.ts` → `syncSetupBy` | `promptQualityCheck.ts` | 用时间线或菜单字段独立取证，复用生产端规则 |
 | 连锁名称与重复次数 | `packages/analysis/src/analysis/candidates/cooldownTiming.ts` → `lockChainName` | `promptQualityCheck.ts` | 用时间线或菜单字段独立取证，复用生产端规则 |
 | 技能就绪提前量 | `packages/analysis/src/analysis/candidates/cooldownTiming.ts` → `SYNC_ENTER_LEAD_S` | `promptQualityCheck.ts` | 用时间线或菜单字段独立取证，复用生产端规则 |

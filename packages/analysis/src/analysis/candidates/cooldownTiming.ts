@@ -653,7 +653,7 @@ export type SyncWindowCd = Pick<
 
 /** Hard-cast bars a START → SUCCESS pair can span (the [ENEMY HARD CAST] /
  *  hardCastOccupancyWithin bound). */
-const SYNC_CAST_BAR_MAX_S = 12;
+export const SYNC_CAST_BAR_MAX_S = 12;
 
 /** One SyncWindowCd per friendly offensive CD — the candidate and
  *  syncWindowScan (the reference table) build it the same way. */
@@ -1034,6 +1034,16 @@ export function countsAsTeamBurst(
 /** Signed one-decimal offset, the `attemptedAt` convention. */
 const signedS = (d: number): string => `${d >= 0 ? "+" : ""}${d.toFixed(1)}`;
 
+export const syncPressedAfterText = (spell: string, signed: string, suffix: string) =>
+  `${spell} ${signed}s${suffix}`;
+
+export const syncEnteredNextLockText = (
+  spell: string, at: number | string, from: number | string, to: number | string, lock: string,
+) => `${spell} at ${at} in the ${from}–${to} lock (${lock})`;
+
+export const syncOwnerFollowUpText = (spell: string, offset: string, length: string) =>
+  `${spell} +${offset}s (${length}s)`;
+
 /**
  * The per-CD timing a `missed-sync-window` line cannot show with names
  * alone (triage sync-burst F-S2 / F-S6; facts only — the verdict, the gates
@@ -1097,7 +1107,11 @@ export function syncReadyTimingFacts(
       const refused =
         afterMs === undefined ? undefined : cd.refusedAt?.get(afterMs);
       pressedAfter.push(
-        `${cd.spellName} ${signedS(after.timeSeconds - w.toSeconds)}s${refused ? ` ${refused.marker}` : ""}`,
+        syncPressedAfterText(
+          cd.spellName,
+          signedS(after.timeSeconds - w.toSeconds),
+          refused ? ` ${refused.marker}` : "",
+        ),
       );
     }
     const ret = rawReturnAfter(cd, w.fromSeconds - SYNC_ENTER_LEAD_S);
@@ -1513,7 +1527,13 @@ export function missedSyncWindowEvents(
                 if (!first || afterEnd(first.timeSeconds)) return [];
                 if (!castEntersWindow(cd, first, next)) return [];
                 return [
-                  `${cd.spellName} at ${toRenderSecond(first.timeSeconds)} in the ${toRenderSecond(next.fromSeconds)}–${toRenderSecond(next.toSeconds)} lock (${next.spellName})`,
+                  syncEnteredNextLockText(
+                    cd.spellName,
+                    toRenderSecond(first.timeSeconds),
+                    toRenderSecond(next.fromSeconds),
+                    toRenderSecond(next.toSeconds),
+                    next.spellName,
+                  ),
                 ];
               })
             : [];
@@ -1699,7 +1719,11 @@ export function missedSyncWindowEvents(
             ...(refusedInLock ? { refusedInLock } : {}),
             ...(followUp
               ? {
-                  ownerFollowUpCc: `${followUp.spellName} +${(Math.floor((followUp.fromSeconds - w.toSeconds) * 10 + 1e-9) / 10).toFixed(1)}s (${syncLockLengthFacts(followUp, probes.roundEndS).durationS}s)`,
+                  ownerFollowUpCc: syncOwnerFollowUpText(
+                    followUp.spellName,
+                    (Math.floor((followUp.fromSeconds - w.toSeconds) * 10 + 1e-9) / 10).toFixed(1),
+                    syncLockLengthFacts(followUp, probes.roundEndS).durationS,
+                  ),
                 }
               : {}),
             // Corpus reference (syncWindowPrior.ts) — the gate
@@ -2997,7 +3021,7 @@ export function cdHoardedEvents(
       record();
       kept.push({
         id: `cd-hoarded:${owner.id}:${crisisUnit.id}:${t}`,
-        type: "cd-hoarded",
+        type: MENU_TYPES.hoarded,
         t,
         unitNames: [owner.name, crisisUnit.name],
         // Presentation only (types.ts: "for a multi-spell event only the

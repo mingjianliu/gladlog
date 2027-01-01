@@ -928,7 +928,18 @@ Two consumers inside one screen, not an analysis/gate pair — see **Scope** abo
 | Carrier syntax and discovery | `packages/analysis/src/context/promptCarrierGrammar.ts` → `CARRIER_TAGS` | Prompt quality checks | See rendered carrier grammar |
 | Timed menu types | `packages/analysis/src/context/promptCarrierGrammar.ts` → `MENU_TYPES` | `promptQualityCheck.ts` | Discover before strict decoding |
 | Menu envelope tokens | `packages/analysis/src/context/promptCarrierGrammar.ts` → `MENU_FIELDS` | `promptCarriers.ts` | Reject unknown syntax |
-| Closed per-type fact keys | `packages/analysis/src/context/promptCarrierGrammar.ts` → `MENU_FACT_KEYS` | `promptCarriers.ts`, `kickEatenEvents`, `missedSyncWindowEvents` | `ExactMenuRows` compares inferred producer keys in both directions . findingsPromptParts checks final keys at serialization |
+| Closed per-type fact keys | `packages/analysis/src/context/promptCarrierGrammar.ts` → `MENU_FACT_KEYS` | `promptCarriers.ts`, `kickEatenEvents`, `missedSyncWindowEvents` | Kick and sync also use ExactMenuRows at compile time. All registered types check final keys before serialization. |
+| Before serialization, map the emitted type to its fact vocabulary after every spread. | `packages/analysis/src/context/promptCarrierGrammar.ts` → `MENU_KIND_BY_TYPE` | `buildFindingsPrompt.ts` | `MENU_KIND_BY_TYPE` |
+| Compare a subsequent control with the dispel cooldown window. | `packages/analysis/src/analysis/candidates/backlashDispel.ts` → `BACKLASH_CD_WINDOW_S` | `promptQualityCheck.ts` | `BACKLASH_CD_WINDOW_S` |
+| Use the producer’s kick-priority comparison of death rates. | `packages/analysis/src/analysis/candidates/kickPriority.ts` → `refContrast` | `promptQualityCheck.ts` | `refContrast` |
+| Bound the possible START to SUCCESS interval for a cast entering a lock. | `packages/analysis/src/analysis/candidates/cooldownTiming.ts` → `SYNC_CAST_BAR_MAX_S` | `promptQualityCheck.ts` | `SYNC_CAST_BAR_MAX_S` |
+| Read the spell and signed delay after the lock. | `packages/analysis/src/analysis/candidates/cooldownTiming.ts` → `syncPressedAfterText` | `promptQualityCheck.ts` | `syncPressedAfterText` |
+| Read the next lock and its cooldown press. | `packages/analysis/src/analysis/candidates/cooldownTiming.ts` → `syncEnteredNextLockText` | `promptQualityCheck.ts` | `syncEnteredNextLockText` |
+| Read the owner’s follow-up control. | `packages/analysis/src/analysis/candidates/cooldownTiming.ts` → `syncOwnerFollowUpText` | `promptQualityCheck.ts` | `syncOwnerFollowUpText` |
+| Compare only the tier printed on the opening control of a sync window. | `packages/analysis/src/context/timelineSections/setup.ts` → `renderEnemyCcDrTag` | `promptQualityCheck.ts` | `renderEnemyCcDrTag` |
+| Use the printed stop prefix to count confirmed cancellations. | `packages/analysis/src/context/timelineSections/castStopped.ts` → `CAST_STOPPED_AFTER` | `promptQualityCheck.ts` | `CAST_STOPPED_AFTER` |
+| Read displacement and forced movement from the same span wording. | `packages/analysis/src/utils/positionAnalysis.ts` → `STAYED_MOVE` | `promptQualityCheck.ts` | `STAYED_MOVE` |
+| Check the first death on each side through the printed lock plus the outcome period. | `packages/analysis/src/analysis/kickPressure.ts` → `KICK_OUTCOME_S` | `promptQualityCheck.ts` | `KICK_OUTCOME_S` |
 | Owner credit in a chain | `packages/analysis/src/analysis/candidates/cooldownTiming.ts` → `syncSetupBy` | `promptQualityCheck.ts` | Apply the producer rule to independently read evidence |
 | Control chain run lengths | `packages/analysis/src/analysis/candidates/cooldownTiming.ts` → `lockChainName` | `promptQualityCheck.ts` | Apply the producer rule to independently read evidence |
 | Readiness lead time | `packages/analysis/src/analysis/candidates/cooldownTiming.ts` → `SYNC_ENTER_LEAD_S` | `promptQualityCheck.ts` | Apply the producer rule to independently read evidence |

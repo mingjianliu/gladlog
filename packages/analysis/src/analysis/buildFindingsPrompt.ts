@@ -1,4 +1,4 @@
-import { MENU_FACT_KEYS, MENU_FIELDS, MENU_TYPES } from "../context/promptCarrierGrammar";
+import { MENU_FACT_KEYS, MENU_FIELDS, MENU_KIND_BY_TYPE } from "../context/promptCarrierGrammar";
 import {
   OTHER_REFUSAL_REASONS,
   VISION_OBSCURED_WHY_WORDS,
@@ -284,8 +284,7 @@ export function findingsPromptParts(
     .map((c) => {
       // Check after all spreads and folded-window rewrites. Node runs the
       // evaluator and tests. Desktop must still render on schema drift.
-      const kind = c.type === MENU_TYPES.kick ? "kick"
-        : c.type === MENU_TYPES.sync ? "sync" : undefined;
+      const kind = MENU_KIND_BY_TYPE.get(c.type);
       if (kind) {
         for (const key of Object.keys(c.facts)) {
           if (MENU_FACT_KEYS[kind].has(key)) continue;

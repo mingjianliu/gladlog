@@ -24,6 +24,7 @@
  * The thresholds are hypotheses, not facts (skill: 用户给的数字是假设):
  * the probe reports sensitivity; the product keys on the constants here.
  */
+import { MENU_TYPES } from "../../context/promptCarrierGrammar";
 import { hardcastHealSpell } from "../../data/kickPriorityHealSpells";
 import { getEnglishSpellName } from "../../data/spellEffectData";
 import { MELEE_RANGE_YD, spellRangeYards } from "../../data/spellReach";
@@ -889,7 +890,7 @@ const k = (x: number) => String(Math.round(x / 1000));
  * 63 kick-priority citations inverted the two percentages into "survives
  * 11% vs 32%" — both are DEATH rates and the kicked figure is the higher one,
  * so the producer words it and the legend says to copy it. */
-const refContrast = (ref: KickPriorityRef): string =>
+export const refContrast = (ref: KickPriorityRef): string =>
   `kill target died within 10 s in ${ref.deathInterruptedPct}% of kicked casts vs ${ref.deathCompletedPct}% of completed casts`;
 /** Rendered recipient of a completed cast: the kill target, another unit
  * (with its amount), or nothing (fully overhealed / absorbed). */
@@ -936,7 +937,7 @@ export function kickPriorityMissedEvents(
       probes.ownerBusyWith?.(p.castStartS, p.castEndS) ?? "";
     return {
       id: `kick-priority-missed:${owner.id}:${Math.round(p.castStartS)}`,
-      type: "kick-priority-missed",
+      type: MENU_TYPES.priorityMissed,
       t: p.castStartS,
       unitNames: [p.healerName],
       spell: p.spellName,
@@ -1076,7 +1077,7 @@ export function kickPriorityTeamEvents(
     };
     out.push({
       id: `kick-priority-team:${owner.id}:${Math.round(p.castStartS)}`,
-      type: "kick-priority-team",
+      type: MENU_TYPES.priorityTeam,
       t: p.castStartS,
       unitNames: [p.healerName],
       spell: p.spellName,
