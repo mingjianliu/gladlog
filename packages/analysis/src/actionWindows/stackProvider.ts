@@ -33,6 +33,7 @@ import {
   unitCooldownEntry,
   unitCooldownExactAt,
   unitCooldownLedger,
+  unitLedgerRowsOf,
 } from "../utils/cooldowns";
 import { INTERRUPT_SPELL_IDS } from "../utils/enemyInterrupts";
 import { kickLockoutSecondsFor } from "../utils/kickLockout";
@@ -398,7 +399,8 @@ function lastPressOf(
   if (state.buttons.has(asked)) return state.buttons.get(asked);
   const row = state.casts.get(asked)?.at(-1);
   const own = row && { ms: row.timestamp, id: asked };
-  const entry = unitCooldownEntry(state.unit, combat, asked);
+  // (one button's own row: a cut is read for a few of a player's many)
+  const entry = unitCooldownEntry(state.unit, combat, asked, { singleRead: true });
   // (what the ledger takes for a press and the stack for a doubt is judged as
   // one: `castlessDoubtAt`)
   const doubts = castlessEvidenceMs(state.unit, asked);
@@ -545,8 +547,11 @@ function rechargeTracked(
   if (ids.includes(MEDALLION_SPELL_ID)) return true;
   const names = new Set(ids.map((id) => getEnglishSpellName(id)));
   // a variant's id is not the ledger row's, its name is
-  return unitCooldownLedger(unit, combat).some(
-    (cd) => ids.includes(cd.spellId) || names.has(cd.spellName),
+  const isIt = (cd: { spellId: string; spellName: string }) =>
+    ids.includes(cd.spellId) || names.has(cd.spellName);
+  return (
+    unitLedgerRowsOf(unit, combat, ids[0]!).some(isIt) ||
+    unitCooldownLedger(unit, combat).some(isIt)
   );
 }
 

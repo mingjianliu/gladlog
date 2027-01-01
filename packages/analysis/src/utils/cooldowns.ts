@@ -8084,6 +8084,15 @@ export function unitCooldownLedger(
   return stackOn() ? ledger.map((cd) => heldEntry(cd, unit, combat)) : ledger;
 }
 
+/** The rows of that ledger one button is in, worked out without the others. */
+export function unitLedgerRowsOf(
+  unit: ICombatUnit,
+  combat: AtomicArenaCombat,
+  spellId: string,
+): readonly IMajorCooldownInfo[] {
+  return buildLedgerEntries(unit, combat, spellId);
+}
+
 /**
  * The ONE answer to "what does unit X's cooldown Y look like": its ledger
  * entry when the ledger carries Y (aliases included), otherwise the same
@@ -9558,6 +9567,9 @@ function buildCooldownEntry(
     const recipients = Object.values(combat.units ?? {});
     const existing = [...castRawCasts, ...auraRawCasts, ...hiddenRawCasts, ...effectRawCasts];
     for (const recipient of recipients) {
+      // (a run is of its own rows' id: none without one)
+      if (!recipient.auraEvents?.some((a) => a.spellId === spell.spellId))
+        continue;
       for (const iv of buildAuraIntervals(recipient, combat)) {
         if (
           iv.spellId !== spell.spellId ||
