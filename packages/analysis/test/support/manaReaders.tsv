@@ -1,0 +1,16 @@
+# The mana dimension of the "could they press it" readers: [RES] reads it three
+# ways (can pay / cannot / the samples do not settle it) and leaves the last one
+# out; these say a button is ready or unused beside it and do not. Registered,
+# not moved: 0 crossings in 15 real logs (2027-01-01), behind cooldown and control.
+# where	reads today	should read three ways	when the samples do not settle it
+analysis/src/context/matchTimelineSections.ts#emitFriendlyDeathEntries	none	yes: `Unused` says it could have been pressed	the button leaves `Unused`
+analysis/src/context/timelineHelpers.ts#buildKillSequenceBlock	none	yes: `available but unused`	the button leaves the line
+analysis/src/utils/cooldowns.ts#findCheaperDefensiveAlternatives	none	yes: `cheaper available`	not offered
+analysis/src/utils/killWindowFacts.ts#createKillWindowFactsComputer	none	yes: `team offensive CDs ready`, and the window is accountable on it	the button leaves the list; no other ready one, not accountable
+analysis/src/analysis/momentSnapshot.ts#buildMomentSnapshotItems	none	as [RES], whose word for the same button it repeats in a deep-dive pack	left out
+analysis/src/analysis/candidates/cooldownTiming.ts#evaluateSyncWindow	none	yes: an accusation (`readyCds`)	the button leaves the card; none left, no card
+analysis/src/utils/positionAnalysis.ts#computeOwnerPositionEvents	none	yes: STAYED IN / MISSED PUSH say it was pressable	not named
+analysis/src/analysis/candidateFindings.ts#teamPlayEvents	two ways, this cast not taken off	yes: an accusation	the button leaves the card
+analysis/src/analysis/candidateFindings.ts#externalUnusedInputOf	two ways, this cast not taken off	yes: an accusation	no card
+analysis/src/analysis/candidateFindings.ts#readyDuringHealerControlRuns	two ways, this cast not taken off	yes: a run of ready seconds is one the healer could pay in	the sample ends the run
+analysis/src/utils/deathOutcomeAnalysis.ts#deathWindowFreedom	two ways, this cast not taken off, no raw fallback	yes: a missed option	the option is left out

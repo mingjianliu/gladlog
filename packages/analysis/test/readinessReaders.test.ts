@@ -55,6 +55,22 @@ describe("就绪读者清单", () => {
     expect(both).toEqual([]);
   });
 
+  it("蓝量一列:登记的读者都还在,每行写明该不该读三态", () => {
+    const text = readFileSync(
+      new URL("./support/manaReaders.tsv", import.meta.url),
+      "utf8",
+    );
+    const mana = text.split("\n").filter((l) => l && !l.startsWith("#"));
+    expect(mana.length).toBeGreaterThan(10);
+    for (const row of mana) {
+      const [at, reads, should, then, more] = row.split("\t");
+      const [file, name] = at!.split("#") as [string, string];
+      const src = readFileSync(`${PACKAGES}/${file}`, "utf8");
+      expect([at, new RegExp(`function ${name}\\b|${name} = `).test(src)]).toEqual([at, true]);
+      expect([at, !!reads && !!should && !!then && more === undefined]).toEqual([at, true]);
+    }
+  });
+
   // what the finder must see
   const at = (text: string) =>
     readersIn("x.ts", text).map((r) => `${r.at} ${r.what}`);
