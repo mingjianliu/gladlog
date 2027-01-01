@@ -7,8 +7,13 @@
  *
  * What a mechanism may read:
  * - `combat` is the whole round and `ms` the instant asked about, between two
- *   milliseconds. What the button was at `ms` may be shown by a later row; what
- *   became of the round is no evidence of it.
+ *   milliseconds: no row is on it.
+ * - What HAPPENED by `ms` — a press, a hit that shortens, a stack gained or
+ *   spent — is read through `rowsBy(rows, ms)` and no other way. A row after
+ *   `ms` has not happened yet, and counting one gives the button back early.
+ * - A later row may only say what the button WAS at `ms`: that the player holds
+ *   it at all, or that an earlier row was no press. What became of the round
+ *   says nothing of it.
  * - Raw rows only through `roundLinesOf(combat)`.
  * - It is a function of its query: nothing kept but by `unit` or `combat`.
  * - A place where the log's clock runs back, or a round without its rows, is
@@ -19,6 +24,13 @@ import type {
   ICombatUnit,
   ISpellEvent,
 } from "@gladlog/parser-compat";
+
+/** The rows that had happened by the instant a mechanism, or the stack, is
+ * asked at. */
+export const rowsBy = <R extends { logLine: { timestamp: number } }>(
+  rows: readonly R[] | undefined,
+  ms: number,
+): R[] => (rows ?? []).filter((row) => row.logLine.timestamp < ms);
 
 export interface RechargeQuery {
   readonly combat: AtomicArenaCombat;

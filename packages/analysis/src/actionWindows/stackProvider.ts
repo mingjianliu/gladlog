@@ -80,7 +80,7 @@ import {
   castlessTurns,
 } from "./castlessDoubt";
 import { foeOpeningProof } from "./foeOpening";
-import { RECHARGE_MECHANISMS } from "./rechargeMechanisms";
+import { RECHARGE_MECHANISMS, rowsBy } from "./rechargeMechanisms";
 
 type Replay = ReturnType<typeof makeReplayCooldown>;
 /** One press of a button: when it is first seen, and the id its cast row
@@ -314,19 +314,13 @@ function pressedBy(
   return ids;
 }
 
-/** The rows logged by the instant. */
-const loggedBy = <R extends { logLine: { timestamp: number } }>(
-  { ms }: RoundRead,
-  rows: readonly R[] = [],
-): R[] => rows.filter((row) => row.logLine.timestamp < ms);
-
 /** What the pets without a named owner pressed: the spells themselves, and the
  * owner's save a pet's carries out (`petPressedSaves.ts`). */
 function strayPresses(read: RoundRead): ReadonlySet<string> {
   const { combat } = read;
   const rows = Object.values(combat.units)
     .filter((u) => isControlledPetGuid(u.id) && !u.ownerId)
-    .flatMap((u) => loggedBy(read, u.spellCastEvents));
+    .flatMap((u) => rowsBy(u.spellCastEvents, read.ms));
   const saves = rows.map((r) => {
     const save = ownerSaveOfPetCast(r.spellId ?? "", ENEMY_ONLY_SAVE_IDS);
     return save ? { ...r, spellId: save } : r;
@@ -371,7 +365,7 @@ function unitState(read: RoundRead, id: string): UnitState | undefined {
       )(read.ms, "live"),
       casts,
       buttons: new Map(),
-      petPressed: pressedBy(combat, loggedBy(read, unit.petSpellCastEvents)),
+      petPressed: pressedBy(combat, rowsBy(unit.petSpellCastEvents, read.ms)),
       strayPressed: (read.stray ??= strayPresses(read)),
       foeOpening: once(read, `foe|${id}`, () =>
         foeOpeningProof(combat, unit, read.clock),
