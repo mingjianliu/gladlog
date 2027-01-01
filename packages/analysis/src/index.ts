@@ -4,11 +4,6 @@
 // (a concession from the 4a spec debate).
 export * from "./context/buildMatchContext";
 export { classMetadata } from "./data/classSpells";
-export type { CuratedIdKind, CuratedIdTable } from "./data/curatedIdRegistry";
-export {
-  CURATED_ID_TABLES,
-  OBSERVED_SNAPSHOTS,
-} from "./data/curatedIdRegistry";
 export { spellClassMap } from "./data/drCategories";
 export { analysisDataReady, ensureAnalysisData } from "./data/ensure";
 export {
