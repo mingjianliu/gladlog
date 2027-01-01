@@ -410,7 +410,7 @@ describe("P1-5 反过来说的「没好」:未证时不许印", () => {
         },
       },
     );
-  it("误驱反噬:控制来时群驱没好要有证据,否则撤掉这一段,卡留着", () => {
+  it("误驱反噬:控制来时净化没好要有证据,否则撤掉这一段,卡留着(群驱好没好不问:裁决 37)", () => {
     const combat = backlash();
     const read = () =>
       backlashDispelEvents(
@@ -422,9 +422,9 @@ describe("P1-5 反过来说的「没好」:未证时不许印", () => {
         { id: HERO, name: "H" },
         { lookup: () => ({ n: 9, netK: -200, ccExposureS: 1 }) as never },
       );
-    const mass = (state: StackAnswer["state"]): Force => (id) =>
-      id === "32375" ? state : id === "527" ? "down" : undefined;
-    const open = ruled(mass("unknown"), read, combat);
+    const purify = (state: StackAnswer["state"]): Force => (id) =>
+      id === "527" ? state : id === "32375" ? "ready" : undefined;
+    const open = ruled(purify("unknown"), read, combat);
     expect(open.accuse[0]!.facts).toHaveProperty("cdCcBlockedS");
     expect(Object.keys(open.drop[0]!.facts).filter((k) => k.startsWith("cdCc"))).toEqual([]);
     expect(open.demote[0]).toMatchObject({
@@ -432,7 +432,7 @@ describe("P1-5 反过来说的「没好」:未证时不许印", () => {
     });
     expect(open.demote[0]!.readiness).toBeUndefined();
     expect(open.reports).toEqual([]);
-    const shut = ruled(mass("down"), read, combat);
+    const shut = ruled(purify("down"), read, combat);
     expect(shut.drop).toEqual(shut.accuse);
   });
 
