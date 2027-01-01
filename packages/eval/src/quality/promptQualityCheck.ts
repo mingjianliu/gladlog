@@ -170,6 +170,11 @@ import {
   POSSIBLE_EXPLANATIONS_RE_SRC,
 } from "@gladlog/analysis/src/context/timelineSections/setup";
 import {
+  isShieldOnEnemyLine,
+  SHIELD_ON_ENEMY_LEGEND,
+  SHIELD_ON_ENEMY_TAG,
+} from "@gladlog/analysis/src/context/timelineSections/shieldOnEnemy";
+import {
   BACKLASH_AURA_CC_TYPE,
   backlashCcTag,
 } from "@gladlog/analysis/src/data/backlashCc";
@@ -8829,6 +8834,89 @@ export function checkBareRosterPossessive(lines: string[]): string[] {
 }
 
 /**
+ * `[SHIELD ON ENEMY]` states what the log shows and judges nothing (user
+ * ruling 2026-12-31: a group shield picks nobody, and the log does not say
+ * who the player meant). Every line that carries the tag is the head of the
+ * renderer's own legend, word for word to its end, or one of the renderer's
+ * own forms with a spell name it can print; the legend is printed once, with
+ * the lines and only with them, as the last of the prompt's legend, and the
+ * phrases only these lines and their legend use appear nowhere else. A judgement
+ * in other words, elsewhere in the prompt, is beyond this check.
+ */
+const JUDGING_WORD =
+  /\b(?:mistak\w*|should\w*|wast\w*|wrong\w*|error\w*|misplay\w*|misus\w*|accident\w*|careless\w*|bad|badly|poor\w*|unnecessar\w*|instead|avoid\w*|better|unfortunate\w*|cost)\b/i;
+const SHIELD_ON_ENEMY_TERMS = new RegExp(
+  [
+    "SHIELD ON ENEMY",
+    "group shield",
+    "no target chosen",
+    "no press of its own",
+    "it came when an earlier",
+    "pressed on (?:them|another unit)\\b",
+    "it also landed on",
+    "(?:Mind Control|Dominant Mind) was on them",
+    "was on them when (?:it landed|the shield)",
+    "the shield was pressed",
+    "ate of your team's",
+    "absorbed (?:\\S+|under 1k) of your team's",
+    "used up after",
+    "no end in the log",
+    "(?:dispelled|stolen) after \\d",
+  ].join("|"),
+  "i",
+);
+export function checkShieldOnEnemyLines(lines: string[]): string[] {
+  const failures: string[] = [];
+  let legends = 0;
+  let facts = 0;
+  lines.forEach((line, i) => {
+    const quoted = line.trim().slice(0, 200);
+    if (!line.includes(SHIELD_ON_ENEMY_TAG)) {
+      // its words, anywhere but in its lines and their legend
+      if (
+        SHIELD_ON_ENEMY_TERMS.test(line) &&
+        !SHIELD_ON_ENEMY_LEGEND.includes(line)
+      )
+        failures.push(
+          `line ${i + 1}: words of the [SHIELD ON ENEMY] lines outside them — ${quoted}`,
+        );
+      return;
+    }
+    if (line === SHIELD_ON_ENEMY_LEGEND[0]) {
+      legends++;
+      SHIELD_ON_ENEMY_LEGEND.forEach((l, k) => {
+        if (lines[i + k] !== l)
+          failures.push(
+            `line ${i + k + 1}: the [SHIELD ON ENEMY] legend is not the renderer's — ${(lines[i + k] ?? "").trim().slice(0, 200)}`,
+          );
+      });
+      // it is the last of the prompt's legend: a blank line, the perspective
+      const end = i + SHIELD_ON_ENEMY_LEGEND.length;
+      if (lines[end] !== "" || !lines[end + 1]?.startsWith("[PERSPECTIVE: "))
+        failures.push(
+          `line ${end + 1}: more of the [SHIELD ON ENEMY] legend than the renderer's — ${`${lines[end] ?? ""}${lines[end + 1] ?? ""}`.trim().slice(0, 200)}`,
+        );
+      return;
+    }
+    facts++;
+    const word = JUDGING_WORD.exec(line)?.[0];
+    if (word)
+      failures.push(
+        `line ${i + 1}: [SHIELD ON ENEMY] judges ("${word}") — ${quoted}`,
+      );
+    if (!isShieldOnEnemyLine(line))
+      failures.push(
+        `line ${i + 1}: [SHIELD ON ENEMY] is none of the forms the log supports — ${quoted}`,
+      );
+  });
+  if (legends !== (facts > 0 ? 1 : 0))
+    failures.push(
+      `[SHIELD ON ENEMY]: ${facts} lines and ${legends} legends — the legend goes with the lines, once`,
+    );
+  return failures;
+}
+
+/**
  * A STAYED IN line's "you moved N yd" calls the yards the owner's own only
  * when no forced move lies between the span's two ends
  * (`forcedDisplacement.ts` `forcedMovesInRenderedSpan` — the reading the
@@ -10956,6 +11044,7 @@ export function checkMatch(
   hardFailures.push(...checkFindingsCountFollowsMenu(lines));
   hardFailures.push(...checkBareRosterPossessive(lines));
   hardFailures.push(...checkStayedInForcedMove(lines));
+  hardFailures.push(...checkShieldOnEnemyLines(lines));
   hardFailures.push(...checkKickEatenRefusedForAnotherReason(lines));
   hardFailures.push(...checkKickEatenLowInsideLockout(lines));
   hardFailures.push(...checkKickEatenOwnCdInsideLockout(lines));

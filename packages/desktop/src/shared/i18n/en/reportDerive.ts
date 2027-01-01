@@ -36,6 +36,7 @@ export const enReportDerive = {
   "report.category.interrupts": "Interrupts",
   "report.category.dispels": "Dispels",
   "report.category.offense": "Offense",
+  "report.category.other": "Other",
   "report.findingType.death": "Death",
   "report.findingType.death-setup": "Death setup",
   "report.findingType.cd-waste": "Never used this round",

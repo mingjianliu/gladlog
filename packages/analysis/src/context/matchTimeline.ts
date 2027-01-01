@@ -131,6 +131,7 @@ import { foldMissedPurges } from "./timelineSections/purgeFolding";
 import { emitPurgeEntries } from "./timelineSections/purges";
 import { resolveDeferredSnapshots } from "./timelineSections/resolveSnapshots";
 import { prepareTimelineSetup } from "./timelineSections/setup";
+import { emitShieldOnEnemyEntries } from "./timelineSections/shieldOnEnemy";
 import { emitSilenceEntries } from "./timelineSections/silence";
 import { emitSpellOutcomeEntries } from "./timelineSections/spellOutcomes";
 import { emitStasisEntries } from "./timelineSections/stasis";
@@ -1068,6 +1069,18 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
       disarmLineCount,
     }));
 
+  // ── [SHIELD ON ENEMY]: our absorb shield on an enemy we mind-control ──────
+  const { shieldOnEnemyLineCount } = emitShieldOnEnemyEntries({
+    friends,
+    enemies,
+    allUnits,
+    matchStartMs,
+    roundEndAtMs,
+    actorLabel,
+    enemyPid,
+    addEntry,
+  });
+
   // ── Spell outcomes the log records and the timeline did not state ─────────
   // User ruling 2026-09-26 (reliability round 3 N10 / N18, ASK-batch10 with
   // real examples): a control eaten by a Grounding Totem, a reflected spell
@@ -1372,6 +1385,7 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
     disarmLineCount,
     trinketLastUsedCount,
     gripLineCount,
+    shieldOnEnemyLineCount,
     resOutOfReachRows,
     enemyTrinketCount,
     enemyCdRender,

@@ -392,6 +392,8 @@ export function isStolenAuraAcquisition(
 export interface IAllyShieldCarrierSpan {
   /** the press's cast row */
   pressMs: number;
+  /** its line, when the log has one */
+  pressLine?: number;
   /** the carrier's row on the holder the press put there */
   fromMs: number;
   /** the carrier's REMOVED on the holder plus
@@ -529,6 +531,9 @@ export function allyShieldCarrierSpansMs(
     );
     out.push({
       pressMs,
+      ...(c.logLine.lineIndex !== undefined
+        ? { pressLine: c.logLine.lineIndex }
+        : {}),
       fromMs,
       toMs: endMs + ALLY_SHIELD_CARRIER_END_SLACK_MS,
     });

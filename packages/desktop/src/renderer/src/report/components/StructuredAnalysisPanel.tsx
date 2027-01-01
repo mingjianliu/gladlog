@@ -9,7 +9,14 @@ import {
   ruleAppliesToFinding,
 } from "@gladlog/analysis/src/learning/matchRules";
 import type { LearnedRule } from "@gladlog/analysis/src/learning/types";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import type { GladlogSettings } from "../../../../main/settingsStore";
 import {
@@ -21,8 +28,15 @@ import {
   resolveAiModel,
 } from "../../../../shared/aiModels";
 import type { AnalysisFallbackReason } from "../../../../shared/analysisFallback";
-import type { Language } from "../../../../shared/i18n/index";
+import {
+  type AnalysisStageEvent,
+  type AnalysisStep,
+  withStep,
+} from "../../../../shared/analysisStage";
+import type { Language, MessageKey } from "../../../../shared/i18n/index";
+import { OTHER_CATEGORY } from "../../../../shared/pageFinding";
 import { bridge } from "../../bridge";
+import { aiErrorText, type AiFailure } from "../../i18n/aiErrorText";
 import { useT } from "../../i18n/LangProvider";
 import { DEMO_ANALYSIS, DEMO_ANALYSIS_EN } from "../data/demoAnalysis";
 import { cliWaitHint, fmtElapsed } from "../derive/aiRunStatus";
@@ -55,6 +69,25 @@ type AnalysisResult = {
 };
 
 type State = "idle" | "running" | "done" | "error";
+/** The run in flight, as main reports it (null fields: an old stub). */
+type RunMeta = {
+  since: number;
+  backend: string | null;
+  model: string | null;
+  steps?: AnalysisStep[];
+};
+
+/** What the waiting area shows until main names a step: the same first step. */
+const FIRST_STEP: AnalysisStep[] = [{ stage: "writing", attempt: 1 }];
+
+const stepKey = ({ stage, attempt }: AnalysisStep): MessageKey =>
+  stage === "fixing"
+    ? "report.ai.stepFix"
+    : stage === "reviewing"
+      ? "report.ai.stepReview"
+      : attempt > 1
+        ? "report.ai.stepWriteAgain"
+        : "report.ai.stepWrite";
 
 export function StructuredAnalysisPanel({
   source,
@@ -106,7 +139,7 @@ export function StructuredAnalysisPanel({
   // still the old match's data; the deep-dive trigger must verify ownership,
   // otherwise it writes match A's findings into match B's cache (agy review #1)
   const resultForRef = useRef<string | null>(null);
-  const [error, setError] = useState<string>("");
+  const [error, setError] = useState<AiFailure | null>(null);
   // Multi-model slots (Task 3): slots/activeKey come from the getState summary;
   // selectedSlotKey === null means "follow activeKey" (default behavior, and
   // the behavior after a new analysis completes).
@@ -196,17 +229,10 @@ export function StructuredAnalysisPanel({
   // 用户分不清在跑还是卡死):在跑一轮的起点与实际后端/模型。本地点按钮时
   // 就地填(用户选的 override 或全局默认);重挂载时由 getState 的
   // runningMeta 回填,所以计时是真实已耗时不归零。
-  const [runMeta, setRunMeta] = useState<{
-    since: number;
-    backend: string | null;
-    model: string | null;
-  } | null>(null);
-  // 首轮 bad-json 自动重试中(main 发 gladlog:analysis:retry)——总时长会
-  // 翻倍,状态行必须解释这段额外等待。
-  const [retrying, setRetrying] = useState(false);
-  // 首轮已出结果、正在跑 AI 自查(main 发 gladlog:analysis:reviewing;
-  // 重挂载时由 runningMeta.reviewing 回填)——与 retrying 同一套。
-  const [reviewing, setReviewing] = useState(false);
+  const [runMeta, setRunMeta] = useState<RunMeta | null>(null);
+  // 走过的步骤,末项是当前一步(main 发 gladlog:analysis:stage;重挂载时由
+  // runningMeta.steps 回填)。只有固定的步骤名:没核对过的文字不会到这里。
+  const [steps, setSteps] = useState<AnalysisStep[]>([]);
   const elapsedS = useElapsedSince(
     state === "running" ? (runMeta?.since ?? null) : null,
   );
@@ -313,12 +339,71 @@ export function StructuredAnalysisPanel({
     }
   }, []);
 
+  /** Bumped by everything that settles whether a run is in flight, so a
+   * query sent before it cannot undo it. */
+  const runSeq = useRef(0);
+  /** Main has not said yet whether this match is being analyzed (just opened,
+   * switched match or language): no run can be started from here. */
+  const [checking, setChecking] = useState(true);
+  /** The last analysis was stopped, but main could not see it end: a new one
+   * starts only when the user says so. */
+  const [unstopped, setUnstopped] = useState(false);
+  /** Take the running state of this match from main. `stopped`: main has just
+   * said that its round was cancelled, which holds when the query fails. */
+  const syncRun = useCallback(
+    async (stopped = false) => {
+      /** Nothing runs (any more): back to the result shown, or to none. */
+      const showStopped = () => {
+        setState((s) =>
+          s !== "running"
+            ? s
+            : resultForRef.current === matchId
+              ? "done"
+              : "idle",
+        );
+        setRunMeta(null);
+        setSteps([]);
+      };
+      const seq = ++runSeq.current;
+      try {
+        const {
+          running,
+          runningMeta,
+          unstopped: left,
+        } = (await bridge().analysis.getState(matchId)) as {
+          running: boolean;
+          runningMeta?: RunMeta | null;
+          unstopped?: boolean;
+        };
+        if (seq !== runSeq.current) return;
+        setUnstopped(left === true);
+        if (running) {
+          setState("running");
+          setRunMeta(
+            (shown) =>
+              runningMeta ??
+              shown ?? { since: Date.now(), backend: null, model: null },
+          );
+          // steps heard while the query was on its way go on top
+          setSteps((heard) => heard.reduce(withStep, runningMeta?.steps ?? []));
+          return;
+        }
+        showStopped();
+      } catch {
+        // otherwise keep what is shown (test stub / no bridge facet)
+        if (stopped && seq === runSeq.current) showStopped();
+      }
+    },
+    [matchId],
+  );
+
   useEffect(() => {
     let cancelled = false;
+    const seq = ++runSeq.current;
     setResult(null);
     resultForRef.current = null;
     setState("idle");
-    setError("");
+    setError(null);
     // Match/language switch: back to "follow activeKey"; the slot summary is
     // backfilled by the query below.
     setSelectedSlotKey(null);
@@ -329,8 +414,9 @@ export function StructuredAnalysisPanel({
     setSlots([]);
     setActiveKey(null);
     setRunMeta(null);
-    setRetrying(false);
-    setReviewing(false);
+    setSteps([]);
+    setUnstopped(false);
+    setChecking(true);
     void (async () => {
       try {
         // Single atomic query: the cache and the running flag must be read from
@@ -342,18 +428,14 @@ export function StructuredAnalysisPanel({
           cached,
           running,
           runningMeta,
+          unstopped: left,
           slots: slotSummaries,
           activeKey: docActiveKey,
         } = (await bridge().analysis.getState(matchId)) as {
           cached: AnalysisResult | null;
           running: boolean;
-          runningMeta?: {
-            since: number;
-            backend: string;
-            model: string;
-            retrying?: boolean;
-            reviewing?: boolean;
-          } | null;
+          runningMeta?: RunMeta | null;
+          unstopped?: boolean;
           slots?: Array<{ key: string; createdAt: number; stale: boolean }>;
           activeKey?: string | null;
         };
@@ -377,7 +459,12 @@ export function StructuredAnalysisPanel({
           resultOwnerRef.current = "active";
           setResult(cached);
         }
-        if (!running) {
+        if (seq === runSeq.current) setUnstopped(left === true);
+        if (seq !== runSeq.current) {
+          // A run started, failed or was cancelled since this query was sent:
+          // its running flag is out of date, the saved result is not.
+          if (cached) setState((s) => (s === "idle" ? "done" : s));
+        } else if (!running) {
           if (cached) setState("done");
         } else {
           // On remount (returning via tab/match switch), if a round is still
@@ -386,20 +473,21 @@ export function StructuredAnalysisPanel({
           // run it twice. The done event fills in the result. This holds with
           // cached content too (codex B2#3: e.g. the other language's
           // fallback while its re-analysis runs): the content stays visible
-          // beneath, exactly as runAnalyze leaves it, but the button stays
-          // disabled so a second click cannot supersede the run.
+          // beneath, exactly as runAnalyze leaves it.
           setState("running");
           // meta 缺席(旧 stub)时退化为从现在起计——比不显示强,且只低估
           setRunMeta(
             runningMeta ?? { since: Date.now(), backend: null, model: null },
           );
-          // 重试标注也从 main 回填(agy review #1):重挂载后计时还在涨,
-          // 「为什么翻倍」的解释不能丢
-          setRetrying(runningMeta?.retrying === true);
-          setReviewing(runningMeta?.reviewing === true);
+          // 步骤也从 main 回填(agy review #1):重挂载后计时还在涨,「为什么
+          // 还没好」不能丢。查询在路上时收到的步骤事件叠上去,不被旧快照盖掉。
+          setSteps((heard) => heard.reduce(withStep, runningMeta?.steps ?? []));
         }
       } catch {
         /* test stub / no bridge facet: stay idle */
+      } finally {
+        // a failed query too: main refuses a second round by itself
+        if (!cancelled) setChecking(false);
       }
     })();
     return () => {
@@ -410,20 +498,34 @@ export function StructuredAnalysisPanel({
   useEffect(() => {
     // After persistent mounting this effect runs in every view; a missing
     // bridge facet (test stub) must not make mounting throw.
-    let offRetry: (() => void) | undefined;
-    let offReviewing: (() => void) | undefined;
+    let offStage: (() => void) | undefined;
+    let offCancelled: (() => void) | undefined;
     let offDone: (() => void) | undefined;
     let offError: (() => void) | undefined;
     try {
       const ai = bridge().analysis;
-      offRetry = ai.onRetry?.((d: { matchId: string }) => {
+      offStage = ai.onStage?.((d: AnalysisStageEvent) => {
         if (d.matchId !== matchId) return;
-        setRetrying(true);
+        if (d.stage === "writing" && d.attempt === 1) {
+          // A run starts, perhaps not from this panel (batch mode): same as
+          // pressing the button here, with the clock and model from main.
+          setState("running");
+          setError(null);
+          setDemo(false);
+          setModelMenuOpen(false);
+          setSteps([{ stage: d.stage, attempt: d.attempt }]);
+          void syncRun();
+          return;
+        }
+        setSteps((prev) => withStep(prev, d));
       });
-      offReviewing = ai.onReviewing?.((d: { matchId: string }) => {
-        if (d.matchId !== matchId) return;
-        setReviewing(true);
-      });
+      offCancelled = ai.onCancelled?.(
+        (d: { matchId: string; unstopped?: true }) => {
+          if (d.matchId !== matchId) return;
+          setUnstopped(d.unstopped === true);
+          void syncRun(true);
+        },
+      );
       offDone = ai.onDone(
         (d: {
           matchId: string;
@@ -433,6 +535,7 @@ export function StructuredAnalysisPanel({
           persisted?: false;
         }) => {
           if (d.matchId !== matchId) return;
+          runSeq.current++;
           // A round pinned to another language (started before a language
           // switch) finished: it must not replace what this language shows
           // -- a valid current-language result may be on screen (codex A#7,
@@ -473,10 +576,9 @@ export function StructuredAnalysisPanel({
             ...(d.contentLang ? { contentLang: d.contentLang } : {}),
           });
           setState("done");
-          setError("");
+          setError(null);
           setRunMeta(null);
-          setRetrying(false);
-          setReviewing(false);
+          setSteps([]);
           // New analysis landed: back to "follow activeKey", discarding any
           // in-flight old-slot tab request (otherwise that late getCached
           // response could overwrite the fresh result with the old slot).
@@ -542,24 +644,24 @@ export function StructuredAnalysisPanel({
             });
         },
       );
-      offError = ai.onError((d: { matchId: string; message: string }) => {
+      offError = ai.onError((d: { matchId: string } & AiFailure) => {
         if (d.matchId !== matchId) return;
+        runSeq.current++;
         setState("error");
-        setError(d.message);
+        setError(d);
         setRunMeta(null);
-        setRetrying(false);
-        setReviewing(false);
+        setSteps([]);
       });
     } catch {
       /* test stub / no bridge facet: skip subscribing, mounting must not throw */
     }
     return () => {
-      offRetry?.();
-      offReviewing?.();
+      offStage?.();
+      offCancelled?.();
       offDone?.();
       offError?.();
     };
-  }, [matchId]);
+  }, [matchId, syncRun]);
 
   // The big data tables (spell names / talents) load in the background; the
   // prompt is not allowed to degrade (contract in analysis data/ensure.ts), so
@@ -612,6 +714,8 @@ export function StructuredAnalysisPanel({
     if (rules.length === 0 || !input) return undefined;
     const meta = { enemySpecs: input.enemySpecs };
     return (f: Finding): string | null => {
+      // Two unknown categories are not the same habit
+      if (f.category === OTHER_CATEGORY) return null;
       const hit = rules.find((r) =>
         ruleAppliesToFinding(r, f, input.candidates, meta),
       );
@@ -767,7 +871,9 @@ export function StructuredAnalysisPanel({
             key === activeKeyRef.current ? "active" : "other";
           setResult(cached as AnalysisResult);
           setUnsaved(false);
-          setState("done");
+          // Which result is shown says nothing about a run in flight: only
+          // main's events and syncRun end "running".
+          setState((s) => (s === "running" ? s : "done"));
           setDisplayEmpty(null);
         } else {
           // Review I-2: this slot's cache is missing (e.g. an old slot judged
@@ -869,11 +975,12 @@ export function StructuredAnalysisPanel({
     model: string;
   }) => {
     if (!input) return;
+    const seq = ++runSeq.current;
     setDemo(false);
-    setError("");
+    setError(null);
+    setUnstopped(false);
     setState("running");
-    setRetrying(false);
-    setReviewing(false);
+    setSteps([]);
     // 与 main 侧 run() 的 backend/model 决策同构(override 优先,否则
     // settings 默认);重挂载后会被 getState 的 runningMeta(单源)覆盖回填
     setRunMeta({
@@ -882,22 +989,33 @@ export function StructuredAnalysisPanel({
       model: backendOverride?.model ?? defaultModel,
     });
     onRunAll?.(); // one click also runs the cohort comparison
-    await bridge().analysis.run(
-      backendOverride ? { ...input, backendOverride } : input,
-    );
+    let started: unknown;
+    try {
+      started = await bridge().analysis.run({
+        ...input,
+        ...(backendOverride ? { backendOverride } : {}),
+        ...(unstopped ? { evenIfUnstopped: true } : {}),
+      });
+    } catch {
+      // The round never began, so no error event follows
+      if (seq !== runSeq.current) return;
+      runSeq.current++;
+      setState("error");
+      setError({ message: t("errors.ai.public.unknown", { tool: "AI" }) });
+      setRunMeta(null);
+      setSteps([]);
+      return;
+    }
+    // Refused: a round is on already. Show that one, with its own clock,
+    // model and step -- unless the panel has moved on since: to another match,
+    // or to newer word of this one.
+    if (started === false && seq === runSeq.current) void syncRun();
   };
 
-  // Both entry points close the menu before dispatching (a concurrency hole
-  // found in agy flash review): clicking the primary button while the menu is
-  // open runs the default analysis, and if the menu is not closed its items
-  // remain clickable -- the user can click a menu item after the default
-  // analysis has already gone running, and the main-side nextGen lets the
-  // later request bump the generation and abort the first one mid-flight
-  // (burning a round of tokens for nothing). Close it synchronously here (in
-  // the same event-loop turn as setState("running")) rather than relying on
-  // the "disable the whole split while running" disabled attribute -- that
-  // only blocks "click the arrow to open a new menu", not "the menu is already
-  // open and the button has not re-rendered as disabled yet".
+  // Both entry points close the menu in the same turn as setState("running"):
+  // `disabled` only blocks opening a new menu, and an open one would still
+  // offer its items (found in agy flash review). Main refuses the second round
+  // either way.
   const handleAnalyze = () => {
     setModelMenuOpen(false);
     void runAnalyze();
@@ -922,11 +1040,13 @@ export function StructuredAnalysisPanel({
   const buttonText =
     state === "running"
       ? t("report.common.analyzing")
-      : fallback
-        ? t("report.contentLang.reanalyze")
-        : state === "done"
-          ? t("report.ai.reanalyze")
-          : t("report.view.ai");
+      : unstopped
+        ? t("report.ai.reanalyzeAnyway")
+        : fallback
+          ? t("report.contentLang.reanalyze")
+          : state === "done"
+            ? t("report.ai.reanalyze")
+            : t("report.view.ai");
 
   return (
     <div className="rpt-ai-panel">
@@ -943,7 +1063,7 @@ export function StructuredAnalysisPanel({
           <button
             className="rpt-ai-primary"
             onClick={handleAnalyze}
-            disabled={!input || state === "running"}
+            disabled={!input || checking || state === "running"}
           >
             {inputPending ? t("report.ai.preparing") : buttonText}
           </button>
@@ -961,7 +1081,7 @@ export function StructuredAnalysisPanel({
                 // and when an analysis is actually dispatched runAnalyze still
                 // short-circuits on !input (same guard as the primary button, a
                 // double safeguard).
-                disabled={state === "running"}
+                disabled={checking || state === "running"}
                 onClick={() => {
                   if (!modelMenuOpen) probeCliOnce();
                   setModelMenuOpen((o) => !o);
@@ -1050,7 +1170,13 @@ export function StructuredAnalysisPanel({
             {t("report.ai.staleSlot")}
           </span>
         )}
-        {result && displayEmpty !== "stale" && (
+        {result && displayEmpty !== "stale" && state === "running" && (
+          // the last result stays readable meanwhile; the steps sit below it
+          <span className="rpt-ai-status" data-testid="ai-status">
+            {t("report.ai.rerunning")}
+          </span>
+        )}
+        {result && displayEmpty !== "stale" && state !== "running" && (
           <span className="rpt-ai-status" data-testid="ai-status">
             {t("report.ai.cached", { n: result.findings.length })}
             {result.findings[0]?.severity
@@ -1098,7 +1224,12 @@ export function StructuredAnalysisPanel({
           ))}
         </div>
       )}
-      {error && <div className="rpt-ai-error">{error}</div>}
+      {unstopped && state !== "running" && (
+        <div className="rpt-ai-error" role="status" data-testid="ai-unstopped">
+          {t("report.ai.unstopped")}
+        </div>
+      )}
+      {error && <div className="rpt-ai-error">{aiErrorText(error, lang)}</div>}
 
       {demo && !result && (
         <div className="rpt-ai-body rpt-ai-demo">
@@ -1266,19 +1397,19 @@ export function StructuredAnalysisPanel({
                 : t("report.ai.running")}
             </p>
             <ol className="rpt-ai-wait-steps">
-              <li className={reviewing ? "done" : "now"}>
-                {t("report.ai.stepFirst")}
-              </li>
-              {reviewing && (
-                <li className="now">{t("report.ai.stepReview")}</li>
-              )}
+              {(steps.length > 0 ? steps : FIRST_STEP).map((s, i, all) => {
+                const now = i === all.length - 1;
+                return (
+                  <li
+                    key={s.stage}
+                    className={now ? "now" : "done"}
+                    aria-current={now ? "step" : undefined}
+                  >
+                    {t(stepKey(s))}
+                  </li>
+                );
+              })}
             </ol>
-            {retrying && (
-              <p className="rpt-ai-wait-note">{t("report.ai.retrying")}</p>
-            )}
-            {reviewing && (
-              <p className="rpt-ai-wait-note">{t("report.ai.reviewing")}</p>
-            )}
             {cliWaitHint(runMeta?.backend, lang) && (
               <p className="rpt-ai-wait-note">
                 {cliWaitHint(runMeta?.backend, lang)}

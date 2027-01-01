@@ -3,20 +3,23 @@ import type {
   Finding,
   FindingCategory,
 } from "@gladlog/analysis";
-import { normalizeFindingCategory } from "@gladlog/analysis";
 
 import {
   type Language,
   type MessageKey,
   translate,
 } from "../../../../shared/i18n";
+import {
+  OTHER_CATEGORY,
+  pageCategory,
+  pageSeverity,
+} from "../../../../shared/pageFinding";
 
 /**
  * Render labels for findings/candidates (P0-2):
  * - severity is a closed enum, mapped to the UI language through the
- *   dictionary (`report.severity.*`); category is a free-form model string AND the
- *   mistakes-notebook aggregation key, so no vocabulary is built on the render
- *   side (turning it into an enum is a separate task, gated by an eval A/B).
+ *   dictionary (`report.severity.*`), and so is category (`report.category.*`);
+ *   main hands the page known words only (shared/pageFinding.ts).
  * - the evidence chip's short label is derived the same way as the deep-dive
  *   pack chips: spell name first, otherwise the event type.
  */
@@ -31,16 +34,16 @@ export const severityLabel = (
   sev: Finding["severity"],
   lang: Language,
 ): string => {
-  // A severity outside the enum (stale cache, model drift) is shown verbatim.
-  const key = SEVERITY_KEY[sev] as MessageKey | undefined;
-  return key ? translate(lang, key) : sev;
+  return translate(lang, SEVERITY_KEY[pageSeverity(sev)]);
 };
 
 /** category slug (single-sourced from the analysis enum) → display label.
- * Anything outside the vocabulary (free-form words in legacy caches, or a model
- * ignoring instructions) is first normalized through normalizeFindingCategory;
- * if it is still unknown it is displayed verbatim (en: the normalized slug). */
-const CATEGORY_KEY: Record<FindingCategory, MessageKey> = {
+ * Aliases are normalized first; a word that is still unknown is never shown
+ * (nobody checked it), it reads "other". */
+const CATEGORY_KEY: Record<
+  FindingCategory | typeof OTHER_CATEGORY,
+  MessageKey
+> = {
   survival: "report.category.survival",
   cooldowns: "report.category.cooldowns",
   positioning: "report.category.positioning",
@@ -49,13 +52,12 @@ const CATEGORY_KEY: Record<FindingCategory, MessageKey> = {
   interrupts: "report.category.interrupts",
   dispels: "report.category.dispels",
   offense: "report.category.offense",
+  [OTHER_CATEGORY]: "report.category.other",
 };
 
 export function categoryLabel(cat: string, lang: Language): string {
-  const slug = normalizeFindingCategory(cat);
-  const key = (CATEGORY_KEY as Record<string, MessageKey | undefined>)[slug];
-  if (key) return translate(lang, key);
-  return lang === "en" ? slug : cat;
+  const slug = pageCategory(cat) as keyof typeof CATEGORY_KEY;
+  return translate(lang, CATEGORY_KEY[slug]);
 }
 
 /** The full set of candidateFindings.ts types (UI fallback text; a new type

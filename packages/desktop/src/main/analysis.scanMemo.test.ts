@@ -138,7 +138,7 @@ describe("whole-library scan memo (T574)", () => {
     await s.notebook();
     await s.setFlag("a", findingKey(f("生存", "a1", "e1")), "done");
     const nb = await s.notebook();
-    expect(nb.find((g) => g.category === "生存")!.done).toBe(1);
+    expect(nb.find((g) => g.category === "survival")!.done).toBe(1);
     // and after a flags file written by someone else, replaced by rename
     const tmp = join(dir, "b", "findingFlags.json.tmp");
     put(
@@ -149,7 +149,7 @@ describe("whole-library scan memo (T574)", () => {
     const aged = Date.now() / 1000 - 60;
     utimesSync(join(dir, "b", "findingFlags.json"), aged, aged);
     expect(
-      (await s.notebook()).find((g) => g.category === "打断")!.recurring,
+      (await s.notebook()).find((g) => g.category === "interrupts")!.recurring,
     ).toBe(1);
   });
 
@@ -323,7 +323,7 @@ describe("whole-library scan memo (T574)", () => {
       },
     );
     const done = async () =>
-      (await s.notebook()).find((g) => g.category === "生存")!.done;
+      (await s.notebook()).find((g) => g.category === "survival")!.done;
     expect(await done()).toBe(0);
     expect(busyServed).toBe(true);
     expect(await done()).toBe(1);

@@ -93,7 +93,7 @@ A root-cause pass over three weeks of fixes (299, none caught by a unit test, 86
 
 ## Corpus verification (`packages/eval/scripts/verify/`)
 
-A fix to the fact layer is measured over two corpora: the 605 (605 logs, 3,519 owner views) and the wide corpus (728 logs, 10,039 views). `verify/cycle.ts` is the one command: capture, gates, family diff against a base, every scan, the check-by-check comparison.
+A fix to the fact layer is measured over two corpora: the 605 (605 logs, 3,519 owner views) and the wide corpus (728 logs, 10,039 views). `verify/cycle.ts` is the one command: the damage-id gate (no id that hit inside a round may be unknown to the damage class table; seconds), capture, gates, family diff against a base, every scan, the check-by-check comparison.
 
 ```
 npx tsx packages/eval/scripts/verify/cycle.ts --manifest <list> --out <dir> [--base <earlier pass>] [--ledger <file>]

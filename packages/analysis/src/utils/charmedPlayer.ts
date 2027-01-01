@@ -5,6 +5,10 @@ import {
   LogEvent,
 } from "@gladlog/parser-compat";
 
+import {
+  AURA_REBROADCAST_GAP_MS,
+  dropAuraRebroadcasts,
+} from "./auraRebroadcast";
 import { coveredMsWithin } from "./cannotCastIntervals";
 import { ccMechanicOf, CHARMED_MECHANIC } from "./spellMechanics";
 
@@ -105,6 +109,78 @@ export function charmedAt(unit: ICombatUnit, ms: number): boolean {
     charmedSpansMemo.set(unit, spans);
   }
   return spans.some((sp) => sp.from <= ms && ms <= sp.to);
+}
+
+type LogRow = { timestamp: number; logLine: { lineIndex?: number } };
+/** In one ms by the line number; without one, no order is known: false. */
+const loggedBefore = (a: LogRow, b: LogRow): boolean =>
+  a.timestamp !== b.timestamp
+    ? a.timestamp < b.timestamp
+    : a.logLine.lineIndex !== undefined &&
+      b.logLine.lineIndex !== undefined &&
+      a.logLine.lineIndex < b.logLine.lineIndex;
+
+/**
+ * The charm aura (DB2 SpellMechanic charmed: Mind Control, Dominant Mind)
+ * that held `unit` when `row`, one of its own aura rows, was pressed
+ * (`press`, the cast row) or, failing that, when it went up — and which of the
+ * two the log shows: the charm's APPLIED, for who cast it.
+ *
+ * What ends a channelled Mind Control is its caster's next press, and that
+ * press's aura goes up on a unit still flagged as the charmer's in the end's
+ * own millisecond, or the next (17e20fe0 r3 2:39, 0x11111; 69df5434 r0: cast,
+ * Mind Control's REMOVED 1 ms on, the shield 1 ms after that, 0x1112). So a
+ * REMOVED logged after the press leaves it held at the press; held when
+ * the aura went up needs a REMOVED logged after the row. The row itself must
+ * flag the unit as controlled: a row later it may be its own again (0x548).
+ * A charm removed over `AURA_REBROADCAST_GAP_MS` before the row does not
+ * count, whatever the flags still say, and neither does one applied after it.
+ *
+ * In one ms the log's line order decides (codex t4r3 P1-2: cast, then Mind
+ * Control in its ms, then the shield 1 s on is held at the landing only); rows
+ * without a line number show no order, so nothing held at the press. A cast
+ * row can be logged after its aura's (`AURA_BEFORE_CAST_ROW_MAX_MS`): the
+ * press is then no later than `row`, and stands where `row` does — so a charm
+ * removed before `row` is not shown to have held at that press (codex t4r4
+ * P1-1), however close the two rows are.
+ */
+export function charmHolderAt(
+  unit: ICombatUnit,
+  row: ICombatUnit["auraEvents"][number],
+  press?: LogRow,
+):
+  | { charm: ICombatUnit["auraEvents"][number]; at: "press" | "landing" }
+  | undefined {
+  if (!isControlledPlayerFlags(row.destUnitId, row.destUnitFlags))
+    return undefined;
+  const events = unit.auraEvents ?? [];
+  let landing: ICombatUnit["auraEvents"][number] | undefined;
+  let atPress: ICombatUnit["auraEvents"][number] | undefined;
+  for (const a of dropAuraRebroadcasts(
+    events
+      .slice(0, events.indexOf(row))
+      .filter(
+        (x) =>
+          x.destUnitId === unit.id &&
+          !!x.spellId &&
+          ccMechanicOf(x.spellId) === CHARMED_MECHANIC,
+      ),
+  )) {
+    if (a.logLine.event === LogEvent.SPELL_AURA_APPLIED) {
+      landing = a;
+      if (press && loggedBefore(a, press)) atPress = a;
+    } else if (a.logLine.event === LogEvent.SPELL_AURA_REMOVED) {
+      if (a.srcUnitId === landing?.srcUnitId) landing = undefined;
+      if (
+        a.srcUnitId === atPress?.srcUnitId &&
+        (!loggedBefore(press!, a) ||
+          row.timestamp - a.timestamp > AURA_REBROADCAST_GAP_MS)
+      )
+        atPress = undefined;
+    }
+  }
+  if (atPress) return { charm: atPress, at: "press" };
+  return landing && { charm: landing, at: "landing" };
 }
 
 /**

@@ -97,7 +97,7 @@ lint 警告数有棘轮：`npm run lint` 带着当前计数跑 `--max-warnings`�
 
 ## 语料验证(`packages/eval/scripts/verify/`)
 
-事实层的修复在两份语料上量:605(605 个日志、3,519 个视角)和 wide(728 个日志、10,039 个视角)。`verify/cycle.ts` 是唯一入口:采集、门规、对基线的 family diff、全部扫描、逐条检查对比。
+事实层的修复在两份语料上量:605(605 个日志、3,519 个视角)和 wide(728 个日志、10,039 个视角)。`verify/cycle.ts` 是唯一入口:伤害 id 门(回合内命中过的 id,伤害类别表一个都不能没问过;几秒)、采集、门规、对基线的 family diff、全部扫描、逐条检查对比。
 
 ```
 npx tsx packages/eval/scripts/verify/cycle.ts --manifest <list> --out <dir> [--base <earlier pass>] [--ledger <file>]

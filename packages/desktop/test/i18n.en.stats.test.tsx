@@ -4,6 +4,7 @@
 // the DOM is UI copy that missed the dictionary.
 import { CJK_LEAK } from "@gladlog/analysis/src/utils/localizedText";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -155,6 +156,26 @@ describe("英文模式:统计页不漏中文", () => {
     );
     fireEvent.click(await screen.findByText("View example"));
     expect(open).toHaveBeenCalledWith("lobby", 4);
+  });
+
+  it("a failed distillation says when the quota is back", async () => {
+    install(async () => [meta({ id: "lobby" })]);
+    let done: ((d: unknown) => void) | undefined;
+    window.__gladlogFixture!.learning.onDone = (cb) => {
+      done = cb as typeof done;
+      return () => {};
+    };
+    render(
+      <LangProvider>
+        <StatsDashboard />
+      </LangProvider>,
+    );
+    await screen.findByText("View example");
+    const resetAt = new Date(2027, 0, 5, 9, 0).getTime();
+    act(() => done!({ distillError: { message: "Out of quota.", resetAt } }));
+    expect(screen.getByTestId("dash-learning").textContent).toContain(
+      "Out of quota. The quota should be back Jan 5, 9:00 AM.",
+    );
   });
 
   it("refreshes examples after delayed round indexing without a consolidation", async () => {

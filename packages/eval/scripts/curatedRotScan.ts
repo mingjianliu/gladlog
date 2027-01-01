@@ -9,7 +9,7 @@
  *
  * Usage:
  *   tsx packages/eval/scripts/curatedRotScan.ts --observed <ids.json>
- *        [--baseline <ids.json>] [--md <out.md>]
+ *        [--baseline <ids.json>] [--observed-damage <ids.json>] [--md <out.md>]
  *
  *   --observed  the corpus-observed id set to judge against (output of
  *               observedSpellIds.ts over the corpus you care about, e.g. the
@@ -21,6 +21,11 @@
  *               one, or a passive/talent id that never logs as an event);
  *               absent from --observed only = was live once, gone now →
  *               the renumber signature.
+ *   --observed-damage  optional: the season's own damage ids
+ *               (`observedDamageSpellIds.ts --manifest <season>`, no --from).
+ *               Judges the snapshots that only grow (`OBSERVED_SNAPSHOTS`):
+ *               an id it lacks is retired — listed, never to be deleted.
+ *               Without it the report says they were not checked.
  *
  * Not every zero is a bug: talent ids, passive auras and aura ids that only
  * appear via SPELL_AURA_APPLIED on rare specs legitimately sit at 0 in a
@@ -31,6 +36,7 @@ import {
   AURA_ONLY_ACTIVATION_IDS,
   CURATED_ID_TABLES,
   getEnglishSpellName,
+  OBSERVED_SNAPSHOTS,
 } from "@gladlog/analysis";
 import { readFileSync, writeFileSync } from "fs";
 
@@ -40,7 +46,7 @@ function arg(flag: string): string | undefined {
 }
 const observedPath = arg("--observed");
 if (!observedPath) {
-  console.error("Usage: curatedRotScan --observed <ids.json> [--baseline <ids.json>] [--md <out.md>]");
+  console.error("Usage: curatedRotScan --observed <ids.json> [--baseline <ids.json>] [--observed-damage <ids.json>] [--md <out.md>]");
   process.exit(1);
 }
 const load = (p: string) => new Set((JSON.parse(readFileSync(p, "utf8")) as Array<number | string>).map(String));
@@ -116,6 +122,21 @@ lines.push(`|---|---|---:|---|---|`);
 const order = { gone: 0, never: 1, "?": 2 } as const;
 for (const r of [...rows].sort((a, b) => order[a.status] - order[b.status] || a.table.localeCompare(b.table) || Number(a.id) - Number(b.id))) {
   lines.push(`| ${r.status} | ${r.table} | ${r.id} | ${r.name} | ${r.file} |`);
+}
+lines.push(``);
+lines.push(`## Snapshots that only grow (retired ids stay; nothing to delete)`);
+lines.push(``);
+const damagePath = arg("--observed-damage");
+const damage = damagePath ? load(damagePath) : undefined;
+for (const t of OBSERVED_SNAPSHOTS) {
+  const ids = t.ids();
+  if (!damage) {
+    lines.push(`- ${t.name}: ${ids.length} ids, NOT CHECKED (needs --observed-damage)`);
+    continue;
+  }
+  const retired = ids.filter((id) => !damage.has(id));
+  lines.push(`- ${t.name}: ${ids.length} ids, not in \`${damagePath}\` (${damage.size} ids): ${retired.length}`);
+  for (const id of retired) lines.push(`  - ${id} ${getEnglishSpellName(id) ?? ""}`.trimEnd());
 }
 const md = lines.join("\n") + "\n";
 const out = arg("--md");

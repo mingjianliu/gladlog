@@ -37,6 +37,10 @@ import {
 import { join } from "path";
 
 import { type AiModelSelection, resolveAiModel } from "../shared/aiModels";
+import {
+  type CompareDroppedReason,
+  compareDroppedReason,
+} from "../shared/compareDropped";
 import type { Language } from "../shared/i18n/index";
 import {
   type AiBackend,
@@ -46,6 +50,9 @@ import {
 } from "./ai";
 import { API_MAX_TOKENS } from "./aiBudgets";
 import { recordAiDebug } from "./aiDebugLog";
+import { AiError, aiErrorDetail, publicAiError } from "./aiErrors";
+import { asAiJob, cliCallsEnding } from "./localAiBackends";
+import { quietEmit } from "./page";
 
 type CompareInput = {
   matchId: string;
@@ -66,10 +73,10 @@ type CompareInput = {
    * 重挂载后不丢(agy review #2)。 */
   autoTriggered?: boolean;
 };
-type CompareResult = {
+export type CompareResult = {
   verifiedComparison: VerifiedComparison;
   report: string | null;
-  droppedReason: string | null;
+  droppedReason: CompareDroppedReason | null;
   cellMeta: {
     spec: string;
     bracket: string;
@@ -98,11 +105,13 @@ type CompareResult = {
  * 读侧也用这个谓词,是为了**自愈存量**:老版本已经写在用户盘上的
  * `NO_API_KEY` 缓存必须判为未命中,否则只修写侧对存量用户等于没修。
  *
- * 留在缓存里的边界情况:`claimChecker:` 开头的解说被拒 —— 它虽然与模型输出
+ * 留在缓存里的边界情况:解说两稿都被拒(`CLAIM_CHECK_FAILED`) —— 它虽然与模型输出
  * 有关,但那是一次**跑完了**的对比(实测表 `verifiedComparison` 完整可用),
  * 不缓存就意味着每次重启后为同一场再烧一次模型调用,代价方向反了。
  */
-const UNCACHEABLE_DROPPED_REASONS = new Set(["NO_API_KEY"]);
+const UNCACHEABLE_DROPPED_REASONS = new Set<CompareDroppedReason>([
+  "NO_API_KEY",
+]);
 function isCacheableCompareResult(result: CompareResult): boolean {
   return !(
     result.droppedReason &&
@@ -137,7 +146,7 @@ type CompareState =
    * 「在跑」而不是「卡死」。autoTriggered 见 CompareInput。 */
   | { phase: "running"; startedAt: number; autoTriggered: boolean }
   | { phase: "done"; result: CompareResult }
-  | { phase: "error"; message: string };
+  | { phase: "error"; message: string; resetAt?: number };
 
 /** A terminal state as kept in memory: tagged with the language its run
  * pinned (spec §6.13, codex A#3), so getState never hands back another
@@ -172,6 +181,7 @@ export function createCompareService(deps: {
   matchesDir: string;
   emit: (channel: string, payload: unknown) => void;
 }) {
+  const emit = quietEmit(deps.emit);
   /**
    * The generation counter is bucketed **per matchId** (fixed 2026-08-02). It
    * used to be one counter for the whole service, so "match A's comparison is
@@ -201,15 +211,34 @@ export function createCompareService(deps: {
     contentLang: Language,
   ) => {
     states.set(matchId, { phase: "done", result, contentLang });
-    deps.emit("gladlog:compare:done", { matchId, result, contentLang });
+    emit("gladlog:compare:done", { matchId, result, contentLang });
   };
   const emitError = (
     matchId: string,
-    message: string,
-    contentLang: Language,
+    err: unknown,
+    settings: ReturnType<typeof deps.getSettings>,
   ) => {
-    states.set(matchId, { phase: "error", message, contentLang });
-    deps.emit("gladlog:compare:error", { matchId, message, contentLang });
+    const contentLang: Language = settings.language ?? "zh";
+    recordAiDebug({
+      kind: "compare",
+      matchId,
+      at: Date.now(),
+      model: resolveAiModel(settings),
+      prompt: "",
+      raw: aiErrorDetail(err),
+    });
+    const { code, ...shown } = publicAiError(
+      err,
+      settings.aiBackend ?? "anthropic",
+      contentLang,
+    );
+    states.set(matchId, { phase: "error", ...shown, contentLang });
+    emit("gladlog:compare:error", {
+      matchId,
+      code,
+      ...shown,
+      contentLang,
+    });
   };
 
   async function run(input: CompareInput): Promise<void> {
@@ -218,7 +247,8 @@ export function createCompareService(deps: {
     const superseded = () => generations.get(input.matchId) !== myGen;
     // The commentary language is pinned once, here: the cache write, the
     // in-memory terminal state and the done event all carry this one value.
-    const lang: Language = deps.getSettings().language ?? "zh";
+    const settings = deps.getSettings();
+    const lang: Language = settings.language ?? "zh";
     states.set(input.matchId, {
       phase: "running",
       startedAt: Date.now(),
@@ -230,11 +260,7 @@ export function createCompareService(deps: {
       // Superseded by a later run of the same match: stay silent (that run
       // emits and records its own state).
       if (superseded()) return;
-      emitError(
-        input.matchId,
-        err instanceof Error ? err.message : String(err),
-        lang,
-      );
+      emitError(input.matchId, err, settings);
     }
   }
 
@@ -252,11 +278,8 @@ export function createCompareService(deps: {
     lang: Language,
   ): Promise<void> {
     const corpus = deps.loadCorpus();
-    if (!corpus) {
-      // 环境缺件(没装/没载到语料),不是这场对局的结论 → 不落盘,重启后重试。
-      emitError(input.matchId, "NO_CORPUS", lang);
-      return;
-    }
+    // 环境缺件(没装/没载到语料),不是这场对局的结论 → 不落盘,重启后重试。
+    if (!corpus) throw new AiError("NO_CORPUS", "noCorpus");
     const settings = deps.getSettings();
     /** 磁盘缓存的唯一写入口(读侧是 getCached,判据共用
      *  isCacheableCompareResult)。best-effort:写不进去也还有内存终态兜着。 */
@@ -386,7 +409,10 @@ export function createCompareService(deps: {
       sampleN: cell.sampleN,
       fellBackTo,
     };
-    const finish = (report: string | null, droppedReason: string | null) => {
+    const finish = (
+      report: string | null,
+      droppedReason: CompareDroppedReason | null,
+    ) => {
       const result: CompareResult = {
         verifiedComparison: vc,
         report,
@@ -408,15 +434,13 @@ export function createCompareService(deps: {
     }
 
     const prompt = buildExemplarLedPrompt(vc, cell, input.spec);
-    /** One attempt: stream, optionally forwarding deltas to the renderer.
-     * Returns null when superseded (caller must bail silently). The retry
-     * attempt does NOT stream deltas — the renderer has already shown the
-     * first draft's text, and interleaving a second stream into the same
-     * accumulator would render garbage; `done` replaces the whole text. */
-    const attempt = async (
-      p: string,
-      emitDeltas: boolean,
-    ): Promise<string | null> => {
+    // nothing stops a comparison; its two calls are one piece of work
+    const { signal } = new AbortController();
+    /** One attempt. Returns null when superseded (caller must bail silently).
+     * `delta` only says the run is alive: the text stays in main until
+     * claimChecker has passed it, and `done` carries it (user ruling
+     * 2026-12-30). */
+    const attempt = async (p: string): Promise<string | null> => {
       let raw = "";
       const stream = client.stream({
         model: resolveAiModel(settings),
@@ -425,16 +449,13 @@ export function createCompareService(deps: {
         // (the system prompt used to be missed here, so it was always English)
         system: buildCoachSystemPrompt(lang),
         messages: [{ role: "user", content: p }],
+        signal,
       });
       for await (const ev of stream) {
         if (superseded()) return null;
-        if (ev.delta) {
-          raw += ev.delta;
-          if (emitDeltas)
-            deps.emit("gladlog:compare:delta", {
-              matchId: input.matchId,
-              text: interpolate(ev.delta, vc.facts),
-            });
+        raw += ev.delta ?? "";
+        if (ev.delta || ev.preview) {
+          emit("gladlog:compare:delta", { matchId: input.matchId });
         }
       }
       if (superseded()) return null;
@@ -448,19 +469,16 @@ export function createCompareService(deps: {
       });
       return raw;
     };
-    let raw = await attempt(prompt, true);
+    let raw = await attempt(prompt);
     if (raw == null) return;
     let check = claimChecker(raw, vc.facts);
-    if (!check.ok) {
+    if (!check.ok && !cliCallsEnding([signal])) {
       // One repair round with the violations fed back (2026-08-12 probe:
       // 27/36 narrations died at this gate; the residual class the scrubbed
       // prompt can't prevent is model-authored numbers, which the retry
       // reliably reaches). Still hard-fail after the second strike — the gate
-      // itself is never loosened.
-      raw = await attempt(
-        buildRetryPrompt(prompt, raw, check.violations),
-        false,
-      );
+      // itself is never loosened. Not beside a CLI that still runs.
+      raw = await attempt(buildRetryPrompt(prompt, raw, check.violations));
       if (raw == null) return;
       check = claimChecker(raw, vc.facts);
     }
@@ -476,12 +494,22 @@ export function createCompareService(deps: {
             ]),
           )
         : vc.facts;
-    if (!check.ok) finish(null, `claimChecker: ${check.violations.join("; ")}`);
-    else finish(interpolate(raw, displayFacts), null);
+    if (!check.ok) {
+      // The violations quote the rejected draft: diagnostics only.
+      recordAiDebug({
+        kind: "compare",
+        matchId: input.matchId,
+        at: Date.now(),
+        model: resolveAiModel(settings),
+        prompt: "",
+        raw: `claimChecker: ${check.violations.join("; ")}`,
+      });
+      finish(null, "CLAIM_CHECK_FAILED");
+    } else finish(interpolate(raw, displayFacts), null);
   }
 
   return {
-    run,
+    run: asAiJob(run),
     async cancel(): Promise<void> {
       // Argument-less cancel (that is the preload signature): bump the
       // generation of every known matchId, so each in-flight run bails quietly
@@ -508,7 +536,11 @@ export function createCompareService(deps: {
         if (live.phase === "running") return live;
         return live.phase === "done"
           ? { phase: "done", result: live.result }
-          : { phase: "error", message: live.message };
+          : {
+              phase: "error",
+              message: live.message,
+              ...(live.resetAt ? { resetAt: live.resetAt } : {}),
+            };
       }
       const cached = await this.getCached(matchId);
       return cached ? { phase: "done", result: cached } : { phase: "idle" };
@@ -531,7 +563,10 @@ export function createCompareService(deps: {
         // and it regenerates (older caches have no language field → invalid)
         const lang = deps.getSettings().language ?? "zh";
         if (doc.language !== lang) return null;
-        const result = doc.result as CompareResult;
+        const result: CompareResult = {
+          ...doc.result,
+          droppedReason: compareDroppedReason(doc.result.droppedReason),
+        };
         // The metrics are recounted between two builds of one game version
         // (`METRIC_REVISIONS`); a cache from before the key has none, which is
         // right for every spec with no revised metric.

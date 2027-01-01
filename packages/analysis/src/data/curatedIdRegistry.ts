@@ -11,7 +11,8 @@
  *
  * Generated tables (official DB2 mining) are deliberately NOT here — they are
  * refreshed by datagen, not hand-kept, and their universe is the whole game.
- * Mixed tables (generated ∪ hand layer) list only the hand layer.
+ * Mixed tables (generated ∪ hand layer) list only the hand layer. A corpus
+ * snapshot that only ever grows is neither: `OBSERVED_SNAPSHOTS` below.
  *
  * Consumers: `packages/eval/scripts/curatedRotScan.ts` (report) and
  * `test/curatedIdRegistry.test.ts` (shape). When you add a new hand table of
@@ -384,6 +385,7 @@ import {
 import { MITIGATION_OVERRIDES, NO_MITIGATION_IDS } from "./mitigationData";
 import { MITIGATION_VERDICTS } from "./mitigationVerdicts";
 import { NO_COOLDOWN_ROW_BUTTON_IDS } from "./noCooldownRowButtons";
+import { OBSERVED_DAMAGE_SPELL_IDS } from "./observedDamageSpellIds";
 import {
   CHANNEL_PROXY_IDS,
   DRINK_AURA_IDS,
@@ -486,7 +488,7 @@ import {
 import { WARLOCK_PET_CAST_FUNCTION } from "./warlockPets";
 
 /** What kind of id the list holds — decides which corpus event stream can vouch for it. */
-export type CuratedIdKind = "cast" | "aura" | "talent" | "mixed";
+export type CuratedIdKind = "cast" | "aura" | "talent" | "mixed" | "hit";
 
 export interface CuratedIdTable {
   /** Export name, unique. */
@@ -517,6 +519,24 @@ const t = (
     ),
   ],
 });
+
+/**
+ * The corpus snapshots a script writes and a refresh only adds to: the
+ * universe a generator asks DB2 about. Not hand tables — no entry claims the
+ * spell is live, so the readers of `CURATED_ID_TABLES` (which talents our
+ * code names, …) do not see them. The reverse pass still applies, read the
+ * other way: an id this season's logs no longer hold is a retired spell whose
+ * answer in the generated table costs nothing, and it stays — deleting it
+ * would turn "DB2 says no weapon class" into "never asked" for the older logs
+ * that hold it. `curatedRotScan --observed-damage` lists them against a
+ * snapshot of the season made the same way; the shared observed set cannot
+ * judge them (a hit's id is often in no cast or aura row).
+ */
+export const OBSERVED_SNAPSHOTS: readonly CuratedIdTable[] = [
+  t("OBSERVED_DAMAGE_SPELL_IDS", "data/observedDamageSpellIds.ts", "hit", () =>
+    set(OBSERVED_DAMAGE_SPELL_IDS),
+  ),
+];
 
 export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   // scripts/datagen/

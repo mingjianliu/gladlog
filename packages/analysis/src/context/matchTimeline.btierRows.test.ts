@@ -29,6 +29,10 @@ import { ensureAnalysisData } from "../data/ensure";
 import { jukedByFakeLegend, KICK_HIT_NOTHING_LEGEND } from "../utils/kickAudit";
 import { buildMatchTimeline, BuildMatchTimelineParams } from "./matchTimeline";
 import { isResRowLine } from "./resRow";
+import {
+  isShieldOnEnemyLine,
+  SHIELD_ON_ENEMY_LEGEND,
+} from "./timelineSections/shieldOnEnemy";
 
 beforeAll(async () => {
   await ensureAnalysisData();
@@ -403,6 +407,40 @@ describe("[IMMUNE] says why (B17a)", () => {
     expect(run(cyclone(25))).toContain("[IMMUNE — Cyclone was up]");
     // gone before the heal: no cause
     expect(run(cyclone(21))).toContain("[IMMUNE]");
+  });
+});
+
+describe("[SHIELD ON ENEMY]: our shield on an enemy we mind-control (user ruling 2026-12-31)", () => {
+  const charmed = { destUnitFlags: 0x1112 };
+  const foe = (shieldAtS: number) =>
+    mkUnit("Player-2-F", "Enemy-Realm", {
+      reaction: CombatUnitReaction.Hostile,
+      auraEvents: [
+        ev(LogEvent.SPELL_AURA_APPLIED, "605", "Mind Control", 37, ME, ["Player-2-F", "Enemy-Realm"], charmed),
+        ev(LogEvent.SPELL_AURA_REMOVED, "605", "Mind Control", 40, ME, ["Player-2-F", "Enemy-Realm"], charmed),
+        ev(LogEvent.SPELL_AURA_APPLIED, "17", "Power Word: Shield", shieldAtS, ME, ["Player-2-F", "Enemy-Realm"], { ...(shieldAtS <= 40 ? charmed : { destUnitFlags: 0x548 }), amount: 49_973 }),
+      ] as never,
+    });
+  const ids = {
+    playerIdMap: new Map([["Me-Realm", 1]]),
+    enemyIdMap: new Map([["Enemy-Realm", 4]]),
+  };
+  const owner = () =>
+    mkUnit("o", "Me-Realm", {
+      spellCastEvents: [
+        ev(LogEvent.SPELL_CAST_SUCCESS, "17", "Power Word: Shield", 39.998, ME, ["Player-2-F", "Enemy-Realm"]),
+      ] as never,
+    });
+
+  it("one line in a form the gate knows, and the legend only then", () => {
+    const text = buildMatchTimeline(params(owner(), foe(40), ids));
+    const line = text.split("\n").find((l) => l.includes("[SHIELD ON ENEMY]   "))!;
+    expect(isShieldOnEnemyLine(line)).toBe(true);
+    expect(line).toMatch(/^0:40 .* ← Power Word: Shield \(by .* \| pressed while /);
+    expect(text).toContain(SHIELD_ON_ENEMY_LEGEND.join("\n"));
+    expect(buildMatchTimeline(params(owner(), foe(41), ids))).not.toContain(
+      "[SHIELD ON ENEMY]",
+    );
   });
 });
 

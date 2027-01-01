@@ -19,8 +19,13 @@ import {
   type AiModelSelection,
   resolveAiModel,
 } from "../../../../shared/aiModels";
-import type { Language } from "../../../../shared/i18n/index";
+import {
+  type CompareDroppedReason,
+  compareDroppedReason,
+} from "../../../../shared/compareDropped";
+import type { Language, MessageKey } from "../../../../shared/i18n/index";
 import { bridge } from "../../bridge";
+import { aiErrorText } from "../../i18n/aiErrorText";
 import { useT } from "../../i18n/LangProvider";
 import { SPEC_NAMES_ZH } from "../data/specNames";
 import { cliWaitHint, fmtElapsed } from "../derive/aiRunStatus";
@@ -63,6 +68,13 @@ type CompareResult = {
   } | null;
 };
 type State = "idle" | "running" | "done" | "error";
+
+const DROPPED_KEY: Record<CompareDroppedReason, MessageKey> = {
+  NO_COHORT: "report.pro.notEnough",
+  NO_DIMS: "report.pro.dropped.noDims",
+  NO_API_KEY: "report.pro.dropped.noBackend",
+  CLAIM_CHECK_FAILED: "report.pro.dropped.claimCheck",
+};
 
 const specZh = (spec: string): string => SPEC_NAMES_ZH[spec] ?? spec;
 
@@ -167,7 +179,7 @@ export function ProComparisonVerified({
           setResult(st.result as CompareResult);
           setState("done");
         } else if (st.phase === "error") {
-          setError(st.message);
+          setError(aiErrorText(st, lang));
           setState("error");
         } else {
           setState("running");
@@ -201,9 +213,8 @@ export function ProComparisonVerified({
     };
   }, [matchId, lang, resync]);
 
-  // Subscribe to the (verified) done + error events. We deliberately do NOT
-  // display onDelta text: streamed deltas are interpolated but not yet
-  // claim-checked, so only the final claimChecked result is rendered.
+  // Subscribe to the (verified) done + error events. onDelta only says the
+  // run is alive and carries no text: the claim-checked result comes with done.
   useEffect(() => {
     const offDelta = bridge().compare.onDelta((d) => {
       if (d.matchId === matchId) setState("running");
@@ -231,7 +242,7 @@ export function ProComparisonVerified({
         return;
       }
       setState("error");
-      setError(d.message);
+      setError(aiErrorText(d, langRef.current));
       setStartedAt(null);
     });
     return () => {
@@ -406,6 +417,8 @@ export function ProComparisonVerified({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [emptyChecked, state, result, input, matchId, lang]);
 
+  const dropped = compareDroppedReason(result?.droppedReason);
+
   const buttonText =
     state === "running"
       ? t("report.pro.running")
@@ -470,10 +483,10 @@ export function ProComparisonVerified({
               >
                 {t("report.pro.measuredOnly")}
               </p>
-              {result.droppedReason && (
+              {dropped && (
                 <p style={{ color: "var(--mute)", fontSize: "11px" }}>
                   {t("report.pro.reason")}
-                  {result.droppedReason}
+                  {t(DROPPED_KEY[dropped])}
                 </p>
               )}
             </div>

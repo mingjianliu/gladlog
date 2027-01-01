@@ -1,9 +1,8 @@
 // @vitest-environment jsdom
 import { ensureAnalysisData } from "@gladlog/analysis";
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, test, vi } from "vitest";
 
-import type { ReportSource } from "../derive/types";
 import { ProComparisonVerified } from "./ProComparisonVerified";
 
 const result = {
@@ -62,8 +61,40 @@ describe("ProComparisonVerified", () => {
     expect(screen.getByText(/offensive build/i)).toBeTruthy(); // build group in meta
   });
 
+  it.each([
+    [
+      "CLAIM_CHECK_FAILED",
+      "原因:AI 写的解说里有核对不上的内容,两次都没通过核对",
+    ],
+    ["NO_API_KEY", "原因:还没有设置可用的 AI 后端"],
+    ["NO_DIMS", "原因:这一局没有可以比较的指标"],
+    // never shown as it stands, whatever main hands over
+    ["claimChecker: ZZ 83%", null],
+  ])("没有解说时按原因码说明:%s", async (code, text) => {
+    (
+      window as unknown as {
+        __gladlogFixture: { compare: { getCached: unknown } };
+      }
+    ).__gladlogFixture.compare.getCached = vi
+      .fn()
+      .mockResolvedValue({ ...result, report: null, droppedReason: code });
+    render(
+      <ProComparisonVerified
+        source={
+          { units: {}, startInfo: {} } as unknown as Parameters<
+            typeof ProComparisonVerified
+          >[0]["source"]
+        }
+        matchId="m1"
+      />,
+    );
+    await screen.findByText(/仅展示实测数据/);
+    if (text) expect(screen.getByText(text)).toBeTruthy();
+    expect(document.body.textContent).not.toContain(code);
+  });
+
   it("没有排名的一项:面板把那句说明带出来;旧缓存没有这个字段也不出错", async () => {
-    window.__gladlogFixture!.compare.getCached = vi
+    (window as any).__gladlogFixture.compare.getCached = vi
       .fn()
       .mockResolvedValue({
         ...result,
@@ -74,7 +105,7 @@ describe("ProComparisonVerified", () => {
       });
     render(
       <ProComparisonVerified
-        source={{ units: {}, startInfo: {} } as unknown as ReportSource}
+        source={{ units: {}, startInfo: {} } as any}
         matchId="m1"
       />,
     );
@@ -171,10 +202,20 @@ describe("空态(无缓存/未跑过对比)", () => {
     ).not.toHaveBeenCalled();
   });
 
-  it("getState 报 error:显示错误而不是空白", async () => {
-    (window as any).__gladlogFixture.compare.getState = vi
+  it("getState 和 error 事件报错:显示错误和额度恢复时间,而不是空白", async () => {
+    const failure = (message: string, hour: number) => ({
+      message,
+      resetAt: new Date(2027, 0, 5, hour, 0).getTime(),
+    });
+    const { compare } = window.__gladlogFixture!;
+    compare.getState = vi
       .fn()
-      .mockResolvedValue({ phase: "error", message: "NO_CORPUS" });
+      .mockResolvedValue({ phase: "error", ...failure("NO_CORPUS。", 9) });
+    let fail = (_d: unknown) => {};
+    compare.onError = (cb) => {
+      fail = cb as typeof fail;
+      return () => {};
+    };
     render(
       <ProComparisonVerified
         source={{ units: {}, startInfo: {} } as any}
@@ -182,7 +223,13 @@ describe("空态(无缓存/未跑过对比)", () => {
         hideActions
       />,
     );
-    expect(await screen.findByText(/NO_CORPUS/)).toBeTruthy();
+    expect(
+      await screen.findByText(/NO_CORPUS。额度预计 1月5日 9:00 恢复。/),
+    ).toBeTruthy();
+    act(() => fail({ matchId: "m1", ...failure("又失败。", 21) }));
+    expect(
+      screen.getByText(/又失败。额度预计 1月5日 21:00 恢复。/),
+    ).toBeTruthy();
   });
 
   it("桩缺 getState 面时回退 getCached(旧调用方/测试桩平滑降级)", async () => {

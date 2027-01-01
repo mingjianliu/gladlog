@@ -52,7 +52,7 @@ The arena is on the left (real minimap, movement trails, obstacles), the GCD swi
 ## AI analysis view (optional)
 
 1. Pick a backend on the settings page: an API key (Anthropic or DeepSeek), or a local CLI you already have (Claude Code, agy, or Codex) which needs no key.
-2. Click **Structured analysis** — you get a live preview while it generates, and the result is a set of findings graded by severity.
+2. Click **Structured analysis** — while it runs you see the current step and the elapsed time; the text appears only after it has been checked. The result is a set of findings graded by severity.
 
 **Every finding is verifiable**: "Evidence" highlights the events it cites on the timeline, and "▶ replay this moment" jumps straight to that second in the replay. The AI is only allowed to cite events that actually occurred in the match; findings with citations that don't check out are discarded automatically.
 

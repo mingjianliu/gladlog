@@ -101,7 +101,7 @@ export function cancelBatch(): void {
   // F1).
   for (const mid of inFlight) {
     try {
-      void bridge().analysis.cancel(mid);
+      void bridge().analysis.cancel(mid, true);
     } catch {
       /* the test stub has no such surface */
     }
@@ -115,6 +115,10 @@ export function dismissBatchSummary(): void {
   status.finishedAt = null;
   notify();
 }
+
+/** cancelled = the batch was cancelled before this unit's round started: not
+ * counted, like a match the batch never got to. */
+type UnitOutcome = "ok" | "skipped" | "failed" | "cancelled";
 
 /**
  * Run one source (a whole match, or a single shuffle round) through the full
@@ -136,7 +140,7 @@ async function processSource(
    * MatchReport.tsx's UI path, where a user always takes seconds to click
    * "Analyze" after the report opens. */
   storageId: string,
-): Promise<"ok" | "skipped" | "failed"> {
+): Promise<UnitOutcome> {
   const ai = bridge().analysis;
   const {
     cached: anyLangCached,
@@ -162,6 +166,8 @@ async function processSource(
   if (skipAnalyzed && cached) return "skipped";
 
   await ensureRawStreams(source, storageId);
+  // Reading the raw log can take seconds: the batch may be over by now.
+  if (status.cancelled) return "cancelled";
   const input = buildAnalysisInput(source, matchId);
   if (!input) return "failed";
   inFlight.add(matchId);
@@ -192,7 +198,8 @@ async function processSource(
   try {
     // invoke only resolves once the whole round is done (including the disk
     // write and the done emit)
-    await ai.run(input);
+    // false: main refused, the user ran this match while it was prepared
+    if ((await ai.run(input, { skipAnalyzed })) === false) return "skipped";
   } catch {
     return "failed";
   } finally {
@@ -245,6 +252,8 @@ async function processSource(
   }
   if (!result) return "failed";
 
+  // The round is saved; a batch cancelled since starts no deep dive.
+  if (status.cancelled) return "ok";
   // Deep-dive round: same trigger conditions as the panel (narration present,
   // findings present, not yet deepened)
   if (result.hadNarration && result.findings.length > 0 && !result.deepened) {
@@ -260,15 +269,18 @@ async function processSource(
       resultLang,
     );
     try {
-      await ai.deepen({
-        matchId,
-        findings: result.findings,
-        // main refuses the deep dive when this is not its current language
-        contentLang: resultLang,
-        packs,
-        spec: input.spec,
-        ownerName: input.ownerName,
-      });
+      await ai.deepen(
+        {
+          matchId,
+          findings: result.findings,
+          // main refuses the deep dive when this is not its current language
+          contentLang: resultLang,
+          packs,
+          spec: input.spec,
+          ownerName: input.ownerName,
+        },
+        true,
+      );
     } catch {
       /* a failed deep dive isn't fatal; keep the first round */
     }
@@ -412,7 +424,7 @@ export async function startBatch(
       activeItems.add(u.st.item);
       updateLabel();
       notify();
-      let r: "ok" | "skipped" | "failed";
+      let r: UnitOutcome;
       try {
         r = await processSource(u.source, u.mid, skipAnalyzed, u.st.item.id);
       } catch {
@@ -424,6 +436,7 @@ export async function startBatch(
       }
       if (r === "ok") u.st.anyOk = true;
       else if (r === "failed") u.st.anyFailed = true;
+      if (r === "cancelled") return; // its match is settled below if any ran
       if (--u.st.pendingUnits === 0) settleItem(u.st);
       else notify();
     }

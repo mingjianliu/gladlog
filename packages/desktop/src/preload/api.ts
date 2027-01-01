@@ -11,12 +11,13 @@ import type { ObsInstallProgress } from "../main/obsAssets";
 import type { RecorderStatus } from "../main/recorder";
 import type { GladlogSettings } from "../main/settingsStore";
 import type { UpdateState } from "../main/updater";
+import type { AnalysisStageEvent, AnalysisStep } from "../shared/analysisStage";
 import type { ChatEvidence } from "../shared/chatProtocol";
 import type { Language } from "../shared/i18n/index";
 import type { ManagedObsPrefs } from "../shared/managedObsPrefs";
 import type { OpenTraceIo, OpenTraceRecord } from "../shared/openTrace";
 import type { LazyDocPayload } from "../shared/parseLazyDoc";
-import type { AnalysisInput, FileStatus } from "../shared/protocol";
+import type { AnalysisInput, BatchRun, FileStatus } from "../shared/protocol";
 import type {
   SpecRadarConfig,
   SpecTimingQuery,
@@ -85,7 +86,11 @@ export interface GladlogApi {
      * is missing/stale — the caller re-opens via get() then. */
     getRound(id: string, roundIndex: number): Promise<unknown | null>;
     /** Rebuild one archived round off-thread and return its structured action windows. */
-    getActionReview(storageId: string, roundId: string, startMs: number): Promise<ActionReview | null>;
+    getActionReview(
+      storageId: string,
+      roundId: string,
+      startMs: number,
+    ): Promise<ActionReview | null>;
     /** T93: getLazy / getRound without the parse - the page parses the bytes
      * itself (shared/parseLazyDoc), which spares the object-by-object copy a
      * parsed doc pays crossing the context bridge. */
@@ -196,9 +201,10 @@ export interface GladlogApi {
       | { phase: "idle" }
       | { phase: "running"; startedAt: number; autoTriggered: boolean }
       | { phase: "done"; result: unknown }
-      | { phase: "error"; message: string }
+      | { phase: "error"; message: string; resetAt?: number }
     >;
-    onDelta(cb: (d: { matchId: string; text: string }) => void): () => void;
+    /** The run is alive. Carries no text: nothing unchecked leaves main. */
+    onDelta(cb: (d: { matchId: string }) => void): () => void;
     /** contentLang: the language the run pinned (spec §6.13); the panel
      * drops a completion that is not in its current language. */
     onDone(
@@ -208,19 +214,28 @@ export interface GladlogApi {
         contentLang?: Language;
       }) => void,
     ): () => void;
+    /** `message` is one of main's fixed public texts (main/aiErrors.ts),
+     * never the backend's own; `code` names it. */
     onError(
       cb: (d: {
         matchId: string;
+        code: string;
         message: string;
+        /** When the quota is back (ms), if the backend gave a readable time. */
+        resetAt?: number;
         contentLang?: Language;
       }) => void,
     ): () => void;
   };
   analysis: {
-    run(input: AnalysisInput): Promise<void>;
+    /** Resolves when the round is over; false = main refused it, nothing was
+     * started (the match is being analyzed, or `backendOverride` names no
+     * model this app offers; for `batch`, the batch's own round, also when
+     * the match is being deepened or has a result). */
+    run(input: AnalysisInput, batch?: BatchRun): Promise<boolean>;
     /** No argument = cancel everything; with matchId = invalidate only that
-     * match's in-flight run/deepen (used by batch analysis). */
-    cancel(matchId?: string): Promise<void>;
+     * match's in-flight run/deepen; with `batch`, only one the batch started. */
+    cancel(matchId?: string, batch?: boolean): Promise<void>;
     /** A single atomic query used on remount: cache + running flag + summaries
      * of all slots. Asking in two separate calls would miss the run that
      * finished right in between. */
@@ -231,17 +246,18 @@ export interface GladlogApi {
       /** The current effective language the state was resolved for. */
       lang: Language;
       running: boolean;
-      /** 在跑一轮的起跑时间与实际后端/模型(含 backendOverride)+ 是否已进
-       * bad-json 重试轮;不在跑时 null。renderer 用它在重挂载后仍显示真实
-       * 已耗时与重试标注。 */
+      /** 在跑一轮的起跑时间、实际后端/模型(含 backendOverride)和走过的步骤
+       * (末项是当前一步);不在跑时 null。renderer 用它在重挂载后仍显示真实
+       * 已耗时与步骤。 */
       runningMeta: {
         since: number;
         backend: string;
         model: string;
-        retrying: boolean;
-        /** 首轮已出结果、正在跑 AI 自查。 */
-        reviewing: boolean;
+        steps: AnalysisStep[];
       } | null;
+      /** The last analysis was stopped, but its CLI is not known to be over:
+       * main starts only a round with `evenIfUnstopped`. */
+      unstopped?: true;
       /** Summaries of all of this match's slots (without the result body),
        * ascending by createdAt. */
       slots: Array<{ key: string; createdAt: number; stale: boolean }>;
@@ -306,16 +322,19 @@ export interface GladlogApi {
     /** Deep-dive round (automatic follow-up): triggered by the renderer once
      * the first round is done; the evidence pack is built deterministically in
      * the renderer. */
-    deepen(input: {
-      matchId: string;
-      findings: unknown[];
-      packs: unknown[];
-      spec: string;
-      ownerName?: string;
-      /** Language the findings were generated in; main refuses the deep dive
-       * when it is missing or differs from the current language (spec §6.13). */
-      contentLang: Language;
-    }): Promise<void>;
+    deepen(
+      input: {
+        matchId: string;
+        findings: unknown[];
+        packs: unknown[];
+        spec: string;
+        ownerName?: string;
+        /** Language the findings were generated in; main refuses the deep dive
+         * when it is missing or differs from the current language (spec §6.13). */
+        contentLang: Language;
+      },
+      batch?: boolean,
+    ): Promise<void>;
     /** Window analysis (#16): the pack is built deterministically in the
      * renderer; single request-response, no emit.
      * force (added in #21 item11): pass true on an explicit retry to bypass the
@@ -365,11 +384,14 @@ export interface GladlogApi {
       key: string,
       flag: "done" | "recurring" | null,
     ): Promise<Record<string, string>>;
-    /** 首轮输出解析失败、正在自动重试(bad-json retry):CLI 后端单发分钟级,
-     * 重试让总时长翻倍,必须让面板能解释这段等待。 */
-    onRetry(cb: (d: { matchId: string }) => void): () => void;
-    /** 首轮已出结果、正在跑 AI 自查(设置 aiSelfReview)那一次调用。 */
-    onReviewing(cb: (d: { matchId: string }) => void): () => void;
+    /** A step of the running analysis started (writing, fixing one sentence,
+     * self-review). Never carries reply text. */
+    onStage(cb: (d: AnalysisStageEvent) => void): () => void;
+    /** What runs on the match changed with no done or error: its analysis was
+     * cancelled, or `unstopped` was set or cleared. Ask getState. */
+    onCancelled(
+      cb: (d: { matchId: string; unstopped?: true }) => void,
+    ): () => void;
     /** slotKey: the slot this round wrote (run = the effective slot after
      * backendOverride is applied; deepen = lastSlotKey). Invariant on the main
      * side — the slot that just finished is necessarily the new activeKey; this
@@ -389,7 +411,15 @@ export interface GladlogApi {
         persisted?: false;
       }) => void,
     ): () => void;
-    onError(cb: (d: { matchId: string; message: string }) => void): () => void;
+    /** As compare.onError: a fixed public text and its code. */
+    onError(
+      cb: (d: {
+        matchId: string;
+        code: string;
+        message: string;
+        resetAt?: number;
+      }) => void,
+    ): () => void;
   };
   /** Coach chat (spec 2026-08-02): continue the conversation on top of this
    * round's analysis session. */
@@ -427,7 +457,7 @@ export interface GladlogApi {
         rules: number;
         distilled: number;
         dropped: number;
-        distillError?: string;
+        distillError?: { message: string; resetAt?: number };
       }) => void,
     ): () => void;
     onError(cb: (d: { message: string }) => void): () => void;

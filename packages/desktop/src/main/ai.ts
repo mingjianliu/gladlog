@@ -1,3 +1,4 @@
+import { aiQuitSignal, refuseWhenQuitting } from "./aiQuit";
 import {
   abortAllDeepSeekStreams,
   deepseekClientFactory,
@@ -7,7 +8,7 @@ import {
   claudeCliClientFactory,
   codebuddyClientFactory,
   codexClientFactory,
-  killAllCliChildren,
+  stopAllCliCalls,
 } from "./localAiBackends";
 
 /**
@@ -16,12 +17,15 @@ import {
  * would die or be orphaned and reaped by the OS anyway): tears down the
  * in-flight local CLI child processes (claude/agy/codex) together with the
  * DeepSeek fetches instead of each side remembering its own list. Each
- * backend's own tracking set (activeChildren/activeControllers) stays in its
- * own module -- this is only the aggregate entry point.
+ * backend's own tracking set (cliCalls/activeControllers) stays in its
+ * own module -- this is only the aggregate entry point. `stopAllCliCalls` also
+ * sets the flag every backend reads before a request (aiQuit.ts), and that
+ * ends the Anthropic ones. Resolves when the CLI processes are gone.
  */
-export function stopAllAiActivity(): void {
-  killAllCliChildren();
+export async function stopAllAiActivity(): Promise<void> {
+  const cli = stopAllCliCalls();
   abortAllDeepSeekStreams();
+  await cli;
 }
 
 export { PROMPT_VERSION } from "../shared/promptVersion";
@@ -42,17 +46,19 @@ export interface AnthropicLike {
      * the session id can be captured and yields {sessionId}. A failed capture
      * does not throw, it just means no sessionId event. */
     captureSession?: boolean;
-    /** Seed-phase stop fix (final review F1): coach chat's new-session seeding
-     * (seedNewSession in coachChat.ts) used to accept an AbortSignal but never
-     * pass it down, so pressing "stop" could not kill the local CLI child
-     * process that was seeding. The three local CLI factories
-     * (claudeCliClientFactory/agyClientFactory/codexClientFactory) forward it
-     * to defaultRun via the Runner's 4th parameter for a real SIGKILL;
-     * realClientFactory (the Anthropic API) and deepseek may ignore this
-     * parameter -- they each have their own cancellation path and are out of
-     * scope for this fix. */
+    /** Aborting it stops the call for real: a local CLI is killed, an API
+     * request is aborted. A backend may take its time over it, so a caller
+     * that must not wait races it (`replyOf` in analysis.ts). */
     signal?: AbortSignal;
-  }): AsyncIterable<{ delta?: string; sessionId?: string }>;
+  }): AsyncIterable<{
+    /** The answer, or the next piece of it. */
+    delta?: string;
+    sessionId?: string;
+    /** Text as it is being written, from a backend that gives the answer whole
+     * at the end: it shows that the call is alive, and may not be part of the
+     * answer. Never to be kept. */
+    preview?: string;
+  }>;
 }
 
 /** Alias of the UI language: the coach replies in the language the UI shows. */
@@ -145,6 +151,8 @@ export function realClientFactory(key: string): AnthropicLike {
       // `signal` aborts the HTTP request itself: a consumer that gives up on a
       // stalled read (the self-review deadline) cannot reach the `finally`
       // below while next() is still pending (codex review 50-SR-01 #2).
+      // The quit's signal too: the SDK repeats a failed request by itself.
+      refuseWhenQuitting();
       const stream = await client.messages.stream(
         {
           model: params.model,
@@ -152,7 +160,11 @@ export function realClientFactory(key: string): AnthropicLike {
           ...(params.system ? { system: params.system } : {}),
           messages: params.messages,
         },
-        params.signal ? { signal: params.signal } : undefined,
+        {
+          signal: params.signal
+            ? AbortSignal.any([params.signal, aiQuitSignal()])
+            : aiQuitSignal(),
+        },
       );
 
       try {

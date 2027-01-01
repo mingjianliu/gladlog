@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { CURATED_ID_TABLES } from "../src/data/curatedIdRegistry";
+import {
+  CURATED_ID_TABLES,
+  OBSERVED_SNAPSHOTS,
+} from "../src/data/curatedIdRegistry";
+import { damageClassAsked } from "../src/data/spellDamageClass";
 
 // The registry is the index the Curated-List Completeness Rule's reverse pass
 // runs over. A table that yields nothing, or yields non-ids, would be silently
@@ -49,5 +53,17 @@ describe("CURATED_ID_TABLES", () => {
         CURATED_ID_TABLES.some((t) => t.name === n),
         n,
       ).toBe(true);
+  });
+});
+
+describe("OBSERVED_SNAPSHOTS", () => {
+  it("只增不减的快照单独登记:直接命中的 id 都在,手工表的读者看不到它", () => {
+    const damage = OBSERVED_SNAPSHOTS.find(
+      (t) => t.name === "OBSERVED_DAMAGE_SPELL_IDS",
+    )!;
+    expect(damage.ids().length).toBeGreaterThan(2_000);
+    expect(damage.ids().every(damageClassAsked)).toBe(true);
+    for (const t of OBSERVED_SNAPSHOTS)
+      expect(CURATED_ID_TABLES.some((c) => c.name === t.name)).toBe(false);
   });
 });

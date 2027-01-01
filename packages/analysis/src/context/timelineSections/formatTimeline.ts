@@ -117,6 +117,7 @@ import {
   NO_CC_AURA_LOGGED_TAG,
   POSSIBLE_EXPLANATIONS_LEAD,
 } from "./setup";
+import { SHIELD_ON_ENEMY_LEGEND } from "./shieldOnEnemy";
 
 /** A [STATE] tick carrying a `unit:ghost` token (`state.ts`). */
 const STATE_GHOST_TOKEN_RE = /\[STATE\].*:ghost\b/;
@@ -215,6 +216,7 @@ export function formatTimeline(
     | "disarmLineCount"
     | "trinketLastUsedCount"
     | "gripLineCount"
+    | "shieldOnEnemyLineCount"
     | "resOutOfReachRows"
     | "enemyTrinketCount"
     | "enemyCdRender"
@@ -263,6 +265,7 @@ export function formatTimeline(
     disarmLineCount,
     trinketLastUsedCount,
     gripLineCount,
+    shieldOnEnemyLineCount,
     resOutOfReachRows,
     enemyTrinketCount,
     enemyCdRender,
@@ -1038,6 +1041,8 @@ export function formatTimeline(
     )
       ? [HEAL_PROC_LEGEND]
       : []),
+    // last: its gate holds what may follow it
+    ...(shieldOnEnemyLineCount > 0 ? SHIELD_ON_ENEMY_LEGEND : []),
     "",
     `[PERSPECTIVE: Log Owner - ${ownerSpec}]`,
     ownerPerspectiveNote(ownerSpec, pid(owner.name)),

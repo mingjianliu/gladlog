@@ -327,8 +327,9 @@ npx tsx packages/analysis/scripts/datagen/genSpellParry.ts
 #      target procs (SpellMisc Attributes_3 bit 17). Observed universe. What a "taken melee / ranged attack" proc
 #      reads, whatever the school (`isWeaponClassAttackRow`, `hostileTakenTriggers`; Impish Instincts, T266), and what
 #      lands through Cloak of Shadows (`cloakLandedThroughRows`). Its universe is the shared list plus the ids direct
-#      hits were logged under; refresh those first, on logs of the build being refreshed to. `--from` keeps the ids
-#      already there. The `--check` run is the forward check: read it on logs the ids did NOT come from, 0 is the aim.
+#      hits were logged under inside an arena round; refresh those first, on logs of the build being refreshed to
+#      (all three standing corpora: 605, 1215, wide). `--from` keeps the ids already there. The `--check` run is a
+#      gate (§7b 3a'): read it on logs the ids did NOT come from.
 npx tsx packages/eval/scripts/observedDamageSpellIds.ts --check --manifest <fresh manifest>
 npx tsx packages/eval/scripts/observedDamageSpellIds.ts --manifest <manifest> \
   --from packages/analysis/src/data/observedDamageSpellIdsGenerated.json > /tmp/observedDamage.json \
@@ -559,7 +560,11 @@ npx tsx packages/eval/scripts/observedSpellIds.ts \
 npx tsx packages/eval/scripts/curatedRotScan.ts \
   --observed $GLADLOG_EVAL_HOME/corpus/observedSpellIds-S<n>-archive-<date>.json \
   --baseline packages/analysis/src/data/observedSpellIdsGenerated.json \
+  --observed-damage /tmp/season-damage.json \
   --md $GLADLOG_EVAL_HOME/reports/curated-rot-<date>.md
+#    The damage snapshot (`OBSERVED_SNAPSHOTS`) only grows; it is judged by the season's own damage ids, not by the
+#    shared observed set: `observedDamageSpellIds.ts --manifest <season> > /tmp/season-damage.json` first (no --from).
+#    What the report lists there is retired spells. They stay in the snapshot: older logs still hold them.
 # 3. Forward checks with the same observed set: CC ids the official DR table has and the corpus shows, but
 #    SPELL_CATEGORIES doesn't classify (→ [CC] labels / cc-cooldown candidates blind); and the dispel
 #    ground truth vs getDispelType (the awk extraction from the Notes below, over .gz via gzip -dc).
@@ -570,6 +575,14 @@ npx tsx packages/eval/scripts/dispelCompletenessScan.ts <dispel-counts.txt>
 #    the 08-19 skip / timing gates. Corpus leg always; the archive leg (--manifest) counts their windows and menu
 #    items. After A41-签: 22 unsigned ids (Earthgrab ×11,359 first) — the next drafting batch.
 npx tsx packages/eval/scripts/dispelVerdictForwardScan.ts --manifest <newseason manifest> --every 30
+# 3a'. Damage ids the class table was never asked about (2026-12-31): a direct hit inside an arena round whose id is
+#    in neither observed list reads as "no weapon class" (Divine Arbiter 1306923 through Cloak of Shadows). GATE: the
+#    number of such ids must be 0, exit 1 otherwise; so must a log that cannot be read, holds no round that ends in it,
+#    or has a match the parser cannot build or an arena boundary it cannot read. The rounds and hits are the parser's
+#    own (`GladLogParser`); what is outside them (dungeons, the open world) is not counted. Run it on every standing
+#    corpus and on the season's fresh logs (2 min for 126 logs, 20 for the wide corpus: a tenth of its capture);
+#    `verify/cycle.ts --manifest` runs it before each capture. Not 0: add the ids and regenerate the table (6f1-2).
+npx tsx packages/eval/scripts/observedDamageSpellIds.ts --check --manifest <605> --manifest <1215> --manifest <wide>
 #    Purger roster (2026-09-30, triage missed-cleanse F-P5): specs that removed an enemy buff in the corpus but
 #    canOffensivePurge rejects (the Devourer DH and all Hunters were missing). Since 2026-10-01 (ruling P-P5b = C)
 #    it is per removal: explained by the Magic-purge roster, by a scoped tool covering the removed aura

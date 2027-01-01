@@ -52,8 +52,9 @@ export interface AnalysisCacheDocV2<T> {
 /**
  * Single entry point on the read side: v2 passes through unchanged; a v1 or
  * unversioned legacy single result is lazily wrapped into one slot (in memory
- * only, never written back). Garbage input (no slots, no result) returns null.
- * null in, null out.
+ * only, never written back). Garbage input (no slots, no result) returns null,
+ * and a slot that is no record (a damaged file) is left out, so no reader has
+ * to ask. null in, null out.
  */
 export function toSlottedDoc<T>(
   raw: unknown,
@@ -62,7 +63,17 @@ export function toSlottedDoc<T>(
   if (raw == null || typeof raw !== "object") return null;
   const obj = raw as Record<string, unknown>;
   if (obj.schemaVersion === 2 && obj.slots && obj.lastSlotKey) {
-    return raw as AnalysisCacheDocV2<T>;
+    const doc = raw as AnalysisCacheDocV2<T>;
+    const isRecord = (slot: unknown) =>
+      typeof slot === "object" && slot !== null;
+    return Object.values(doc.slots).every(isRecord)
+      ? doc
+      : {
+          ...doc,
+          slots: Object.fromEntries(
+            Object.entries(doc.slots).filter(([, slot]) => isRecord(slot)),
+          ),
+        };
   }
   if ("result" in obj) {
     const legacy = obj as Partial<AnalysisCacheDoc<T>>;

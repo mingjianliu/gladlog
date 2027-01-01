@@ -48,6 +48,7 @@ import { installNavigationGuard } from "./navigationGuard";
 import { createObsAssets, type ObsInstallProgress } from "./obsAssets";
 import { realObsClient } from "./obsClient";
 import { clearSentinels, writeObsConfig } from "./obsConfigWriter";
+import { liveWindow } from "./page";
 import { createQuitLifecycleHandler } from "./quitLifecycle";
 import {
   createRecorderService,
@@ -91,6 +92,8 @@ process.on("unhandledRejection", (e) =>
 );
 
 let win: BrowserWindow | null = null;
+/** The window to send to: none once it is closed, though main may still work. */
+const page = () => liveWindow(win);
 let lastStatus: LogsStatusSnapshot | null = null;
 let quitting = false;
 const quarantined: string[] = [];
@@ -237,7 +240,7 @@ async function ensureManagedAssembly(): Promise<void> {
     onWowUp: () => recorder?.onWowUp(),
     onWowDown: () => recorder?.onWowDown(),
     emitStatus: (status) =>
-      win?.webContents.send("gladlog:recorder:status", status),
+      page()?.webContents.send("gladlog:recorder:status", status),
   });
 }
 
@@ -255,7 +258,7 @@ async function ensureManagedTeardown(): Promise<void> {
     },
     recordingEnabled: settings.get().recordingEnabled,
     emitStatus: (status) =>
-      win?.webContents.send("gladlog:recorder:status", status),
+      page()?.webContents.send("gladlog:recorder:status", status),
   });
 }
 
@@ -383,7 +386,7 @@ let updaterService: UpdaterService | null = macUpdates
   : null;
 
 function pushUpdateState(state: UpdateState): void {
-  win?.webContents.send("gladlog:update:state", state);
+  page()?.webContents.send("gladlog:update:state", state);
 }
 
 /** IPC-facing facade: valid before initUpdater() has finished loading
@@ -517,6 +520,9 @@ function createWindow(): BrowserWindow {
       maximized: w.isMaximized(),
     });
   });
+  w.on("closed", () => {
+    if (win === w) win = null;
+  });
   w.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   const rendererFile = join(import.meta.dirname, "../renderer/index.html");
   // T578: the window only ever shows the app document; any other navigation
@@ -561,7 +567,7 @@ const onWorkerMessage = createWorkerMessageHandler({
     onSegmentOpen: (o) => recorder?.onSegmentOpen(o),
     onSegmentClose: (o) => recorder?.onSegmentClose(o),
   },
-  emit: (ch, payload) => win?.webContents.send(ch, payload),
+  emit: (ch, payload) => page()?.webContents.send(ch, payload),
   setStatus: (s) => {
     lastStatus = s;
   },
@@ -575,6 +581,8 @@ function startMonitoring(s: GladlogSettings): void {
     watchWowDir(dir);
     return;
   }
+  // An end-to-end run must not find this machine's real logs.
+  if (process.env["GLADLOG_E2E"] === "1") return;
   // No folder yet: look for an install (T577). The drive letters are probed
   // off the main thread with a timeout first — a disconnected mapped drive
   // must not stall startup — and a folder the player picks meanwhile wins.
@@ -676,7 +684,7 @@ else {
       ),
       gameBuild: () =>
         gameBuildFromManifest(datagenManifest as { build?: string }),
-      emit: (ch, payload) => win?.webContents.send(ch, payload),
+      emit: (ch, payload) => page()?.webContents.send(ch, payload),
     });
     const learning = createLearningService({
       getSettings: effectiveSettings,
@@ -684,18 +692,18 @@ else {
       learningDir: join(userData(), "learning"),
       roundLobbies: () => store.roundLobbyMap(),
       clientFactory: realClientFactory,
-      emit: (ch, payload) => win?.webContents.send(ch, payload),
+      emit: (ch, payload) => page()?.webContents.send(ch, payload),
     });
     store.onRoundsIndexed = () => {
       if (quitting) return;
       if (learning.hasPendingRounds()) learning.refreshRounds();
-      else win?.webContents.send("gladlog:learning:rounds-ready");
+      else page()?.webContents.send("gladlog:learning:rounds-ready");
     };
     const analysis = createAnalysisService({
       getSettings: effectiveSettings,
       matchesDir: join(userData(), "matches"),
       clientFactory: realClientFactory,
-      emit: (ch, payload) => win?.webContents.send(ch, payload),
+      emit: (ch, payload) => page()?.webContents.send(ch, payload),
       roundLobbies: () => store.roundLobbyMap(),
       onFindings: (e) => learning.recordAnalysis(e),
     });
@@ -721,7 +729,7 @@ else {
       emit: (ch, payload) => {
         if (ch === "gladlog:recorder:status")
           managedRestart.onRecorderStatus(payload as RecorderStatus);
-        win?.webContents.send(ch, payload);
+        page()?.webContents.send(ch, payload);
       },
       // Task-5b: read fresh from managedRefs on every access (never cached)
       // -- the assembly layer mutates managedRefs across repeated runtime
@@ -746,7 +754,7 @@ else {
       store,
       recorder,
       emit: (ch, payload) => {
-        const wc = win?.webContents;
+        const wc = page()?.webContents;
         if (!wc) return;
         if (wc.isLoading())
           wc.once("did-finish-load", () => wc.send(ch, payload));
@@ -775,7 +783,7 @@ else {
       store,
       settings,
       getStatus: () => lastStatus,
-      getWindow: () => win,
+      getWindow: page,
       onWowDirectoryChanged: (s) => startMonitoring(s),
       onSettingsSaved: (prev, next) => onManagedActiveMaybeChanged(prev, next),
       installObs,
@@ -798,7 +806,7 @@ else {
           rendererFile: join(import.meta.dirname, "../renderer/index.html"),
         }),
     });
-    // Must come after registerIpc: pushUpdateState writes to win.webContents,
+    // Must come after registerIpc: pushUpdateState writes to the page,
     // and win is created above in this same block.
     void initUpdater().catch((e) => log.error("[updater] init failed:", e));
     learning.init();

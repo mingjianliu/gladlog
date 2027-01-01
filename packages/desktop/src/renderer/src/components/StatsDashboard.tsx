@@ -18,6 +18,7 @@ import type { LearningState } from "../../../main/learning";
 import type { StoredMatchMeta } from "../../../main/matchStore";
 import type { Language, MessageKey } from "../../../shared/i18n";
 import { bridge } from "../bridge";
+import { aiErrorText, type AiFailure } from "../i18n/aiErrorText";
 import { formatDateTime } from "../i18n/format";
 import { useT } from "../i18n/LangProvider";
 import { ContentLangBadge } from "../report/components/ContentLangBadge";
@@ -322,7 +323,7 @@ export function StatsDashboard({
   const [openCats, setOpenCats] = useState<Record<string, boolean>>({});
   const [rulesDoc, setRulesDoc] = useState<RulesDoc | null>(null);
   const [learnState, setLearnState] = useState<LearningState | null>(null);
-  const [distillError, setDistillError] = useState<string | null>(null);
+  const [distillError, setDistillError] = useState<AiFailure | null>(null);
   const [learnError, setLearnError] = useState<string | null>(null);
   // Full rating-curve modal (1e): opened from the sparkline
   const [curveOpen, setCurveOpen] = useState(false);
@@ -398,7 +399,9 @@ export function StatsDashboard({
       const api = (
         bridge() as unknown as {
           learning?: {
-            onDone(cb: (d: { distillError?: string }) => void): () => void;
+            onDone(
+              cb: (d: { distillError?: AiFailure }) => void,
+            ): () => void;
             onRoundsReady?(cb:()=>void):()=>void;
             onProgress(
               cb: (p: { scanned: number; total: number }) => void,
@@ -647,7 +650,7 @@ export function StatsDashboard({
                     : ""}
                   {distillError
                     ? t("stats.learning.distillFailed", {
-                        error: distillError,
+                        error: aiErrorText(distillError, lang),
                       })
                     : ""}
                   {learnError

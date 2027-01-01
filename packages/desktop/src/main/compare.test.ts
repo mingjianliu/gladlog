@@ -13,7 +13,15 @@ import { join } from "path";
 import { describe, expect, it } from "vitest";
 
 import { PROMPT_VERSION } from "./ai";
-import { createCompareService } from "./compare";
+import { listAiDebug } from "./aiDebugLog";
+import { type CompareResult, createCompareService } from "./compare";
+
+/** What these tests read of the payloads the service sends. */
+type Sent = {
+  matchId: string;
+  contentLang?: string;
+  result: CompareResult;
+};
 
 const corpus: ReferenceCorpus = {
   wowPatchVersion: "12.1.0.68629",
@@ -63,7 +71,7 @@ function svc(
     corpus?: ReferenceCorpus | null;
   },
 ) {
-  const emitted: Array<{ ch: string; p: any }> = [];
+  const emitted: Array<{ ch: string; p: Sent }> = [];
   const s = createCompareService({
     getSettings: () => ({
       // respect an explicit null (nullish `??` would coerce it back to "k")
@@ -78,7 +86,7 @@ function svc(
     loadCorpus: () => (opts?.corpus === undefined ? corpus : opts.corpus),
     gameBuild: () => opts?.build ?? "12.1.0.68629",
     matchesDir: opts?.dir ?? "/tmp/nonexistent-" + Math.random(),
-    emit: (ch, p) => emitted.push({ ch, p }),
+    emit: (ch, p) => emitted.push({ ch, p: p as Sent }),
   });
   return { s, emitted };
 }
@@ -211,7 +219,7 @@ describe("createCompareService", () => {
     const done = emitted.find((e) => e.ch === "gladlog:compare:done")!;
     expect(done.p.result.report).toBe("You hit 0.31 vs 0.49.");
     expect(done.p.result.droppedReason).toBeNull();
-    expect(done.p.result.cellMeta.buildGroup).toBe("offensive");
+    expect(done.p.result.cellMeta!.buildGroup).toBe("offensive");
   });
 
   // 用户裁定 2026-09-11: hero tree outranks the keystone gate. The corpus on
@@ -239,7 +247,7 @@ describe("createCompareService", () => {
     });
     await s.run({ ...input, heroGroup: "Oracle" });
     const done = emitted.find((e) => e.ch === "gladlog:compare:done")!;
-    expect(done.p.result.cellMeta.buildGroup).toBe("Oracle");
+    expect(done.p.result.cellMeta!.buildGroup).toBe("Oracle");
   });
 
   it("a corpus built before the ruling keeps its gate group instead of degrading", async () => {
@@ -249,7 +257,7 @@ describe("createCompareService", () => {
     const { s, emitted } = svc("{{offensiveIndex.cohortMedian}}");
     await s.run({ ...input, heroGroup: "Oracle" });
     const done = emitted.find((e) => e.ch === "gladlog:compare:done")!;
-    expect(done.p.result.cellMeta.buildGroup).toBe("offensive");
+    expect(done.p.result.cellMeta!.buildGroup).toBe("offensive");
   });
   it("drops prose and returns numbers-only when BOTH attempts violate claimChecker", async () => {
     // svc 的 stream 每次都吐同一段违规文本 → 首次失败、重试同样失败
@@ -257,11 +265,11 @@ describe("createCompareService", () => {
     await s.run(input);
     const done = emitted.find((e) => e.ch === "gladlog:compare:done")!;
     expect(done.p.result.report).toBeNull();
-    expect(done.p.result.droppedReason).toMatch(/claim/i);
+    expect(done.p.result.droppedReason).toBe("CLAIM_CHECK_FAILED");
     expect(done.p.result.verifiedComparison.dims.length).toBeGreaterThan(0);
   });
-  it("claimChecker 违规后带清单重试一次:第二稿干净则采纳,重试不外发 delta", async () => {
-    const emitted: Array<{ ch: string; p: any }> = [];
+  it("claimChecker 违规后带清单重试一次:第二稿干净则采纳,两稿的文字都不外发", async () => {
+    const emitted: Array<{ ch: string; p: Sent }> = [];
     let calls = 0;
     const prompts: string[] = [];
     const s = createCompareService({
@@ -281,7 +289,7 @@ describe("createCompareService", () => {
       loadCorpus: () => corpus,
       gameBuild: () => "12.1.0.68629",
       matchesDir: "/tmp/nonexistent-" + Math.random(),
-      emit: (ch, p) => emitted.push({ ch, p }),
+      emit: (ch, p) => emitted.push({ ch, p: p as Sent }),
     });
     await s.run(input);
     expect(calls).toBe(2);
@@ -291,9 +299,138 @@ describe("createCompareService", () => {
     const done = emitted.find((e) => e.ch === "gladlog:compare:done")!;
     expect(done.p.result.report).toBe("You hit 0.31 vs 0.49.");
     expect(done.p.result.droppedReason).toBeNull();
-    // 第二稿不外发 delta(renderer 已显示首稿,done 整体替换)
-    const deltas = emitted.filter((e) => e.ch === "gladlog:compare:delta");
-    expect(deltas.every((d) => !/\{\{|0\.31/.test(d.p.text))).toBe(true);
+    // 两稿的文字都不随事件出主进程,事件只说「还在跑」
+    expect(emitted.filter((e) => e.ch !== "gladlog:compare:done")).toEqual([
+      { ch: "gladlog:compare:delta", p: { matchId: input.matchId } },
+      { ch: "gladlog:compare:delta", p: { matchId: input.matchId } },
+    ]);
+  });
+  it("后端只给了进度文字:也说「还在跑」,文字不出去、也不算进答案", async () => {
+    const emitted: Array<{ ch: string; p: Sent }> = [];
+    const s = createCompareService({
+      getSettings: () => ({ anthropicApiKey: "k", wowDirectory: null }),
+      clientFactory: () => ({
+        async *stream() {
+          yield { preview: "Checking..." };
+          yield { delta: "You hit {{offensiveIndex}}." };
+        },
+      }),
+      loadCorpus: () => corpus,
+      gameBuild: () => "12.1.0.68629",
+      matchesDir: "/tmp/nonexistent-" + Math.random(),
+      emit: (ch, p) => emitted.push({ ch, p: p as Sent }),
+    });
+    await s.run(input);
+    const alive = {
+      ch: "gladlog:compare:delta",
+      p: { matchId: input.matchId },
+    };
+    expect(emitted.slice(0, 2)).toEqual([alive, alive]);
+    expect(emitted[2]!.p.result.report).toBe("You hit 0.31.");
+  });
+  it("未核对的文字不出主进程:两稿都埋标记,事件和 getState 都没有(用户裁决 2026-12-30)", async () => {
+    const MARK = "ZZ-UNCHECKED-ZZ";
+    for (const second of [
+      `You hit {{offensiveIndex}} ${MARK}.`, // passes the check
+      `Your index of 0.85 is great ${MARK}.`, // dropped again
+    ]) {
+      const emitted: Array<{ ch: string; p: Sent }> = [];
+      const states: unknown[] = [];
+      let calls = 0;
+      const s = createCompareService({
+        getSettings: () => ({ anthropicApiKey: "k", wowDirectory: null }),
+        clientFactory: () => ({
+          async *stream() {
+            const text =
+              ++calls === 1 ? `Your index of 0.85 is great ${MARK}.` : second;
+            for (let i = 0; i < text.length; i += 10) {
+              yield { delta: text.slice(i, i + 10) };
+              states.push(await s.getState(input.matchId));
+            }
+          },
+        }),
+        loadCorpus: () => corpus,
+        gameBuild: () => "12.1.0.68629",
+        matchesDir: "/tmp/nonexistent-" + Math.random(),
+        emit: (ch, p) => emitted.push({ ch, p: p as Sent }),
+      });
+      await s.run(input);
+      expect(calls).toBe(2);
+      const before = emitted.filter((e) => e.ch !== "gladlog:compare:done");
+      expect(before.length).toBe(states.length);
+      for (const e of before)
+        expect(e).toEqual({
+          ch: "gladlog:compare:delta",
+          p: { matchId: input.matchId },
+        });
+      for (const st of states) {
+        expect(st).toMatchObject({ phase: "running" });
+        expect(JSON.stringify(st)).not.toMatch(/ZZ|0\.85/);
+      }
+      const done = emitted.find((e) => e.ch === "gladlog:compare:done")!;
+      // the checked draft does carry the marker, so the test can see it
+      expect(String(done.p.result.report).includes(MARK)).toBe(
+        second.includes("{{"),
+      );
+    }
+  });
+  describe("被拒的解说:只给原因码,被拒的字不出主进程(复审 A1)", () => {
+    const MARK = "UNCHECKED_MARKER";
+    const LEAK = /UNCHECKED_MARKER|83%|0\.85|claimChecker:/;
+    const REJECTED = [
+      `Use {{${MARK}}} at 83%.`,
+      `Your index of 0.85 is great ${MARK}.`,
+    ];
+
+    it.each(REJECTED)("两稿都被拒:%s", async (text) => {
+      const dir = mkdtempSync(join(tmpdir(), "cmp-"));
+      const { s, emitted } = svc(text, { dir });
+      await s.run(input);
+      const done = emitted.find((e) => e.ch === "gladlog:compare:done")!;
+      expect(done.p.result.droppedReason).toBe("CLAIM_CHECK_FAILED");
+      // every payload in full, the completion included
+      const out = [
+        ...emitted.map((e) => e.p),
+        await s.getState("m1"),
+        await s.getCached("m1"),
+        await svc("", { dir }).s.getState("m1"), // after a restart
+      ];
+      expect(out.at(-1)).toMatchObject({ phase: "done" });
+      for (const p of out) expect(JSON.stringify(p)).not.toMatch(LEAK);
+      expect(
+        readFileSync(join(dir, "m1", "compare.json"), "utf-8"),
+      ).not.toMatch(LEAK);
+      // the details stay in the diagnostics, under the match's own id (the
+      // bug report picks its entries by it)
+      expect(
+        listAiDebug().some(
+          (e) => e.matchId === "m1" && /claimChecker: /.test(e.raw),
+        ),
+      ).toBe(true);
+    });
+
+    it("以前落盘的原因文字:读出来只剩原因码,其余已知的码不动", async () => {
+      const dir = mkdtempSync(join(tmpdir(), "cmp-"));
+      const { s } = svc(REJECTED[0]!, { dir });
+      await s.run(input);
+      const file = join(dir, "m1", "compare.json");
+      const doc = JSON.parse(readFileSync(file, "utf-8"));
+      for (const [stored, read] of [
+        [
+          `claimChecker: unknown placeholder {{${MARK}}}; raw percentage outside placeholder: "83%"`,
+          "CLAIM_CHECK_FAILED",
+        ],
+        [MARK, "CLAIM_CHECK_FAILED"],
+        ["NO_DIMS", "NO_DIMS"],
+        [null, null],
+      ]) {
+        doc.result.droppedReason = stored;
+        writeFileSync(file, JSON.stringify(doc));
+        const later = svc("", { dir }).s;
+        expect((await later.getCached("m1"))!.droppedReason).toBe(read);
+        expect(JSON.stringify(await later.getState("m1"))).not.toMatch(LEAK);
+      }
+    });
   });
   it("fail-open: a stale corpus major version forces buildGroup='*'", async () => {
     const { s, emitted } = svc("ok {{offensiveIndex}}", {
@@ -301,7 +438,7 @@ describe("createCompareService", () => {
     });
     await s.run(input);
     const done = emitted.find((e) => e.ch === "gladlog:compare:done")!;
-    expect(done.p.result.cellMeta.buildGroup).toBe("*");
+    expect(done.p.result.cellMeta!.buildGroup).toBe("*");
   });
   it("no API key: returns numbers-only without error", async () => {
     const { s, emitted } = svc("unused", { apiKey: null });
@@ -324,7 +461,7 @@ describe("createCompareService", () => {
   // previous one (the new result overwrites it), different matches must not
   // interfere.
   it("跨 matchId 不互相腰斩:A 在飞时 B 起跑,A 仍会 emit done", async () => {
-    const emitted: Array<{ ch: string; p: any }> = [];
+    const emitted: Array<{ ch: string; p: Sent }> = [];
     let releaseA: (() => void) | null = null;
     const gate = new Promise<void>((r) => {
       releaseA = r;
@@ -343,7 +480,7 @@ describe("createCompareService", () => {
       loadCorpus: () => corpus,
       gameBuild: () => "12.1.0.68629",
       matchesDir: mkdtempSync(join(tmpdir(), "cmp-gen-")),
-      emit: (ch, p) => emitted.push({ ch, p }),
+      emit: (ch, p) => emitted.push({ ch, p: p as Sent }),
     });
     const runA = s.run({ ...input, matchId: "__A__" });
     const runB = s.run({ ...input, matchId: "mB" });
@@ -358,7 +495,7 @@ describe("createCompareService", () => {
   });
 
   it("同一 matchId 重跑:旧的那次被腰斩,新的照常 emit done(只有一条)", async () => {
-    const emitted: Array<{ ch: string; p: any }> = [];
+    const emitted: Array<{ ch: string; p: Sent }> = [];
     let release: (() => void) | null = null;
     const gate = new Promise<void>((r) => {
       release = r;
@@ -378,7 +515,7 @@ describe("createCompareService", () => {
       loadCorpus: () => corpus,
       gameBuild: () => "12.1.0.68629",
       matchesDir: mkdtempSync(join(tmpdir(), "cmp-same-")),
-      emit: (ch, p) => emitted.push({ ch, p }),
+      emit: (ch, p) => emitted.push({ ch, p: p as Sent }),
     });
     const r1 = s.run(input);
     const r2 = s.run(input);
@@ -413,7 +550,7 @@ describe("createCompareService", () => {
   });
 
   it("getState:错误终态同样可拉取(而不是只发一次 error 事件)", async () => {
-    const emitted: Array<{ ch: string; p: any }> = [];
+    const emitted: Array<{ ch: string; p: Sent }> = [];
     const s = createCompareService({
       getSettings: () => ({ anthropicApiKey: "k", wowDirectory: null }),
       clientFactory: () => ({
@@ -424,12 +561,14 @@ describe("createCompareService", () => {
       loadCorpus: () => null,
       gameBuild: () => "12.1.0.68629",
       matchesDir: mkdtempSync(join(tmpdir(), "cmp-state-")),
-      emit: (ch, p) => emitted.push({ ch, p }),
+      emit: (ch, p) => emitted.push({ ch, p: p as Sent }),
     });
     await s.run(input);
     const st = await s.getState(input.matchId);
     expect(st.phase).toBe("error");
-    expect(st.phase === "error" && st.message).toBe("NO_CORPUS");
+    expect(st.phase === "error" && st.message).toBe(
+      "没有载入高手参照数据,暂时不能对比。请重启应用后再试。",
+    );
   });
 
   it("getState:在跑时带 startedAt(2026-08-05:CLI 后端假流式分钟级,重挂载后计时不归零的数据源)", async () => {
@@ -504,7 +643,7 @@ describe("createCompareService", () => {
   // as "the panel didn't show up". Every throw has to become a compare:error
   // event.
   it("前半段抛出也 emit compare:error(不是让 invoke reject)", async () => {
-    const emitted: Array<{ ch: string; p: any }> = [];
+    const emitted: Array<{ ch: string; p: Sent }> = [];
     const s = createCompareService({
       getSettings: () => ({ anthropicApiKey: "k", wowDirectory: null }),
       clientFactory: () => ({
@@ -517,7 +656,7 @@ describe("createCompareService", () => {
         ({ ...corpus, buildGroups: undefined }) as unknown as ReferenceCorpus,
       gameBuild: () => "12.1.0.68629",
       matchesDir: mkdtempSync(join(tmpdir(), "cmp-throw-")),
-      emit: (ch, p) => emitted.push({ ch, p }),
+      emit: (ch, p) => emitted.push({ ch, p: p as Sent }),
     });
     await expect(s.run(input)).resolves.toBeUndefined();
     expect(emitted.find((e) => e.ch === "gladlog:compare:error")).toBeTruthy();
@@ -599,7 +738,7 @@ describe("createCompareService", () => {
   it("内存终态按语言:zh 跑完、设置换成 en → getState 不把 zh 结果当当前结果(codex A#3);done 事件带 contentLang", async () => {
     const dir = mkdtempSync(join(tmpdir(), "cmp-lang-"));
     const settings: { language: "zh" | "en" } = { language: "zh" };
-    const emitted: Array<{ ch: string; p: any }> = [];
+    const emitted: Array<{ ch: string; p: Sent }> = [];
     const s = createCompareService({
       getSettings: () => ({
         anthropicApiKey: "k",
@@ -614,7 +753,7 @@ describe("createCompareService", () => {
       loadCorpus: () => corpus,
       gameBuild: () => "12.1.0.68629",
       matchesDir: dir,
-      emit: (ch, p) => emitted.push({ ch, p }),
+      emit: (ch, p) => emitted.push({ ch, p: p as Sent }),
     });
     await s.run(input);
     const done = emitted.find((e) => e.ch === "gladlog:compare:done")!;
@@ -723,8 +862,10 @@ describe("createCompareService", () => {
       }
     });
     it("两张表都载不进来时,口径照样要核:旧口径的恢复萨满结论不再给出", async () => {
-      type CacheDoc = { metricRevisions?: string };
-      const cached = async (spec: string, edit: (doc: CacheDoc) => void) => {
+      const cached = async (
+        spec: string,
+        edit: (doc: { metricRevisions?: string }) => void,
+      ) => {
         const dir = mkdtempSync(join(tmpdir(), "cmp-nocorpus-"));
         await run(corpusOf(), spec, dir);
         const fp = join(dir, "m1", "compare.json");
@@ -734,7 +875,8 @@ describe("createCompareService", () => {
         const { s } = svc("", { corpus: null, dir });
         return (await s.getState("m1")).phase;
       };
-      const unstamped = (doc: CacheDoc) => delete doc.metricRevisions;
+      const unstamped = (doc: { metricRevisions?: string }) =>
+        delete doc.metricRevisions;
       expect(await cached(RESTO, unstamped)).toBe("idle");
       expect(
         await cached(RESTO, (d) => (d.metricRevisions = "ccAvoidanceRate:1/1")),

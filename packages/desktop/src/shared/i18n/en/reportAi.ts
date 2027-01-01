@@ -205,6 +205,10 @@ export const enReportAi = {
   "report.pro.firstKill": " · {pct}% kill {spec} first",
   "report.pro.measuredOnly": "Showing measured numbers only",
   "report.pro.reason": "Reason: ",
+  "report.pro.dropped.noDims": "this match has no metric to compare",
+  "report.pro.dropped.noBackend": "no AI backend is set up yet",
+  "report.pro.dropped.claimCheck":
+    "the AI commentary failed fact-checking twice, so it is not shown",
   "report.pro.notEnough": "Not enough cohort data for this build and comp yet.",
   "report.pro.comparing": "Comparing against your cohort…",
   "report.pro.elapsed": "{t} elapsed",
@@ -216,6 +220,9 @@ export const enReportAi = {
 
   // ── StructuredAnalysisPanel.tsx ──
   "report.ai.reanalyze": "Re-analyze",
+  "report.ai.reanalyzeAnyway": "Re-analyze anyway",
+  "report.ai.unstopped":
+    "Couldn't confirm that the previous analysis has stopped. It may still be running and using your quota.",
   "report.ai.preparing": "Preparing analysis data…",
   "report.ai.pickModel": "Analyze with another model",
   "report.ai.codexSetup": "Codex · Set up in Settings → AI analysis",
@@ -228,6 +235,7 @@ export const enReportAi = {
   "report.ai.noAiBody":
     "The timeline, death recaps, stats table, burst ledger and replay all come from the combat log. To add coaching text, set up an API key or a local CLI in Settings → AI analysis.",
   "report.ai.staleSlot": "Old-version slot · no usable result",
+  "report.ai.rerunning": "Re-analyzing · an earlier result is shown below",
   "report.ai.cached": (p: MessageParams) =>
     `Cached · ${p.n} ${plural(p.n, "finding", "findings")}`,
   "report.ai.maxSeverity": " · highest severity {sev}",
@@ -241,13 +249,11 @@ export const enReportAi = {
     "This slot holds an old-version analysis (the prompt was upgraded, or the AI self-review setting changed); re-analyze to see it",
   "report.ai.wholeRound": "Whole-match observations",
   "report.ai.runningWith": "Analyzing with {model}",
-  "report.ai.retrying":
-    "Part of the reply needs correction. Retrying automatically.",
-  "report.ai.reviewing":
-    "First results are in; running the AI self-review (one more AI call)",
 
   // ── StructuredAnalysisPanel.tsx (running status) ──
-  "report.ai.stepFirst": "First pass",
+  "report.ai.stepWrite": "Writing the analysis",
+  "report.ai.stepWriteAgain": "Writing the analysis (2nd try)",
+  "report.ai.stepFix": "Checking and fixing",
   "report.ai.stepReview": "AI self-review",
   "report.ai.waitElsewhere":
     "This runs in the background — read the report or the replay meanwhile; coming back does not interrupt it.",

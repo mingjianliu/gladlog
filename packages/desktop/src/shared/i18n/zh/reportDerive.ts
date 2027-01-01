@@ -21,6 +21,7 @@ export const zhReportDerive = {
   "report.category.interrupts": "打断",
   "report.category.dispels": "驱散",
   "report.category.offense": "进攻",
+  "report.category.other": "其他",
   "report.findingType.death": "死亡",
   "report.findingType.death-setup": "死亡铺垫",
   "report.findingType.cd-waste": "整场未用",

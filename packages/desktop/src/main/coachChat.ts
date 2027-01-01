@@ -6,6 +6,7 @@ import {
   type AiBackend,
   type AiModelSelection,
   isCliAiBackend,
+  isKnownModel,
   resolveAiModel,
 } from "../shared/aiModels";
 import {
@@ -35,11 +36,13 @@ import {
 } from "./coachChatAnalysis";
 import {
   agyClientFactory,
+  asAiJob,
   claudeCliClientFactory,
   type CliChatBackend,
   codebuddyClientFactory,
   codexClientFactory,
   continueCliChat,
+  mayStillRun,
 } from "./localAiBackends";
 import { appendMatchTurn } from "./matchRecord";
 
@@ -340,7 +343,7 @@ export function createCoachChatService(deps: {
       };
     },
 
-    async send(input: {
+    send: asAiJob(async function (input: {
       matchId: string;
       question: string;
       lang: Language;
@@ -382,6 +385,18 @@ export function createCoachChatService(deps: {
           messages: [],
         };
       }
+      // The stored name goes on a command line. One this app does not offer
+      // (retired, or a damaged file) is not resumed: a new session starts, on
+      // the model in the settings, with the messages so far.
+      if (!isKnownModel(backend, thread.model))
+        thread = {
+          ...thread,
+          sessionId: "",
+          model: resolveAiModel({
+            aiBackend: backend as AiBackend,
+            aiModels: deps.getSettings().aiModels,
+          }),
+        };
       const ac = new AbortController();
       inFlight.set(input.matchId, ac);
       try {
@@ -417,9 +432,11 @@ export function createCoachChatService(deps: {
               signal: ac.signal,
               lang,
             });
-          } catch {
+          } catch (err) {
             if (ac.signal.aborted)
               return { status: "error", message: CHAT_STOPPED_MESSAGE };
+            // a new session would be a second call beside this one
+            if (mayStillRun(err)) throw err;
             return { status: "need-reseed" }; // the renderer builds a seed and calls again
           }
         }
@@ -464,7 +481,7 @@ export function createCoachChatService(deps: {
       } finally {
         inFlight.delete(input.matchId);
       }
-    },
+    }),
 
     async cancel(matchId: string): Promise<void> {
       inFlight.get(matchId)?.abort();

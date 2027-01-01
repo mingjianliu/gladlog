@@ -82,6 +82,7 @@ import * as timelineKick from "@gladlog/analysis/src/context/timelineSections/ki
 import * as minorDispelsSection from "@gladlog/analysis/src/context/timelineSections/minorDispels";
 import * as offListPressSection from "@gladlog/analysis/src/context/timelineSections/offListPress";
 import * as timelineSetup from "@gladlog/analysis/src/context/timelineSections/setup";
+import * as shieldOnEnemy from "@gladlog/analysis/src/context/timelineSections/shieldOnEnemy";
 import * as stasisSection from "@gladlog/analysis/src/context/timelineSections/stasis";
 import * as trinketCcOnTeam from "@gladlog/analysis/src/context/timelineSections/trinketCcOnTeam";
 import * as unitLabel from "@gladlog/analysis/src/context/unitLabel";
@@ -254,6 +255,7 @@ import * as roundEnd from "@gladlog/analysis/src/utils/roundEnd";
 import * as roundSamples from "@gladlog/analysis/src/utils/roundSamples";
 import * as sanctuaryRemovalsMod from "@gladlog/analysis/src/utils/sanctuaryRemovals";
 import * as selfDefensiveMechanismMod from "@gladlog/analysis/src/utils/selfDefensiveMechanism";
+import * as shieldOnCharmedEnemy from "@gladlog/analysis/src/utils/shieldOnCharmedEnemy";
 import * as specBaselines from "@gladlog/analysis/src/utils/specBaselines";
 import * as spellDanger from "@gladlog/analysis/src/utils/spellDanger";
 import * as spellMechanics from "@gladlog/analysis/src/utils/spellMechanics";
@@ -5019,6 +5021,42 @@ const INDEX_B: PredicateRow[] = [
     file: `${A}/utils/charmedPlayer.ts`,
     symbol: "charmedAt",
     mod: charmedPlayer,
+  },
+  // [SHIELD ON ENEMY] (user ruling 2026-12-31)
+  {
+    file: `${A}/utils/charmedPlayer.ts`,
+    symbol: "charmHolderAt",
+    mod: charmedPlayer,
+  },
+  {
+    file: `${A}/utils/shieldOnCharmedEnemy.ts`,
+    symbol: "shieldsOnCharmedEnemies",
+    mod: shieldOnCharmedEnemy,
+  },
+  {
+    file: `${A}/utils/shieldOnCharmedEnemy.ts`,
+    symbol: "isShieldSpellAura",
+    mod: shieldOnCharmedEnemy,
+  },
+  {
+    file: `${A}/context/timelineSections/shieldOnEnemy.ts`,
+    symbol: "isShieldOnEnemyLine",
+    mod: shieldOnEnemy,
+  },
+  {
+    file: `${A}/context/timelineSections/shieldOnEnemy.ts`,
+    symbol: "SHIELD_ON_ENEMY_LEGEND",
+    mod: shieldOnEnemy,
+  },
+  {
+    file: `${A}/data/castEffectAuras.ts`,
+    symbol: "castsNominatingAuraByName",
+    mod: castEffectAuras,
+  },
+  {
+    file: `${E}/quality/promptQualityCheck.ts`,
+    symbol: "checkShieldOnEnemyLines",
+    mod: promptQualityCheck,
   },
   {
     file: `${A}/utils/warlockPet.ts`,

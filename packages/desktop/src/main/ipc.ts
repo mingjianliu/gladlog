@@ -359,11 +359,13 @@ export function registerIpc(deps: {
   ipcMain.handle("gladlog:compare:getState", (_e, matchId: string) =>
     deps.compare.getState(matchId),
   );
-  ipcMain.handle("gladlog:analysis:run", (_e, input) =>
-    deps.analysis.run(input),
+  ipcMain.handle("gladlog:analysis:run", (_e, input, batch) =>
+    deps.analysis.run(input, batch),
   );
-  ipcMain.handle("gladlog:analysis:cancel", (_e, matchId?: string) =>
-    deps.analysis.cancel(matchId),
+  ipcMain.handle(
+    "gladlog:analysis:cancel",
+    (_e, matchId?: string, batch?: boolean) =>
+      deps.analysis.cancel(matchId, batch),
   );
   ipcMain.handle("gladlog:analysis:getState", (_e, matchId: string) =>
     deps.analysis.getState(matchId),
@@ -385,8 +387,8 @@ export function registerIpc(deps: {
     detectCliForBackend(String(backend)),
   );
   ipcMain.handle("gladlog:analysis:notebook", () => deps.analysis.notebook());
-  ipcMain.handle("gladlog:analysis:deepen", (_e, input) =>
-    deps.analysis.deepen(input),
+  ipcMain.handle("gladlog:analysis:deepen", (_e, input, batch) =>
+    deps.analysis.deepen(input, batch),
   );
   ipcMain.handle("gladlog:analysis:analyzeWindow", (_e, input) =>
     deps.analysis.analyzeWindow(input),

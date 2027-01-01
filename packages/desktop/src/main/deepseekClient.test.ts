@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { __resetAiQuit, beginAiQuit } from "./aiQuit";
 import {
   abortAllDeepSeekStreams,
   deepseekClientFactory,
@@ -468,6 +469,18 @@ describe("abortAllDeepSeekStreams(#21 item9:quitLifecycle 完整性收尾)", () 
     ac.abort();
     expect(capturedSignal?.aborted).toBe(true);
     await expect(pending).rejects.toThrow(/aborted/);
+  });
+
+  it("退出开始后不再发新的请求", async () => {
+    const fetchImpl = vi.fn();
+    beginAiQuit();
+    const next = deepseekClientFactory("k", fetchImpl)
+      .stream({ model: "m", max_tokens: 1, messages: [] })
+      [Symbol.asyncIterator]()
+      .next();
+    await expect(next).rejects.toThrow(/^aborted$/);
+    expect(fetchImpl).not.toHaveBeenCalled();
+    __resetAiQuit();
   });
 
   it("没有飞行中的请求时调用不报错(idempotent/no-op)", () => {
