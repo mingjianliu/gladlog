@@ -173,7 +173,11 @@ export function CoachPanel({
   };
   const pick = async (id: string) => {
     try {
-      show((await api()?.get(id)) ?? null);
+      const c = (await api()?.get(id)) ?? null;
+      show(c);
+      // going on with it is about what it was last about
+      const last = c?.turns.at(-1)?.scope;
+      if (last) setScope(last);
     } catch {
       void refresh();
     }

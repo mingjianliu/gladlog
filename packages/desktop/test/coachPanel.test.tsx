@@ -233,6 +233,15 @@ describe("提问", () => {
 });
 
 describe("对话列表", () => {
+  it("从列表打开一段对话:范围换成它最后问的那个,接着问不会问到别的轮", async () => {
+    const scope = { kind: "round" as const, matchId: "s1", roundIndex: 2 };
+    await showAnswer(conversation({ turns: [turn(), turn({ id: "t2", scope })] }));
+    expect(screen.getByRole<HTMLSelectElement>("combobox", { name: "范围" }).value).toBe("round:s1:2");
+    fireEvent.change(input(), { target: { value: "然后呢" } });
+    fireEvent.keyDown(input(), { key: "Enter" });
+    await waitFor(() => expect(coach.asked.at(-1)?.scope).toEqual(scope));
+  });
+
   it("按日期分组,能搜,删除要再点一次", async () => {
     coach.stored.set("c1", conversation());
     coach.stored.set("c2", conversation({ id: "c2", title: "防御交早了吗", updatedAt: Date.now() - 3 * 86_400_000 }));
