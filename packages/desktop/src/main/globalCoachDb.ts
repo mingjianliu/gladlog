@@ -330,14 +330,14 @@ export function openCoachDb(o: {
     if (need.length > 0) load(need);
     const statement = db.prepare(sql);
     const columns = statement.columns().map((c) => c.name);
-    if (new Set(columns).size < columns.length)
-      throw new Error("two columns have the same name: rename one with AS");
+    // rows as arrays: as objects, two columns of one name would become one
+    statement.setReturnArrays(true);
     const rows: unknown[][] = [];
     let total = 0;
-    for (const row of statement.iterate()) {
+    for (const row of statement.iterate() as Iterable<unknown>) {
       if (++total > MAX_SCANNED)
         throw new Error("too many rows: check the join, or aggregate");
-      if (rows.length < keep) rows.push(Object.values(row as object));
+      if (rows.length < keep) rows.push(row as unknown[]);
     }
     return { columns, rows, total };
   };

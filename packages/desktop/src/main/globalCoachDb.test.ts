@@ -210,12 +210,19 @@ describe("跨对局查询库", () => {
     "ATTACH 'a' AS b",
     "PRAGMA query_only=OFF",
     "SELECT 1 AS a; SELECT 2 AS b",
-    "SELECT 1 AS a, 2 AS a",
   ])("只准一条读查询:%s", (sql) => {
     const lib = library();
     const d = open(lib, [shuffle(lib)]);
     expect(() => d.query(sql)).toThrow();
     expect(d.query("SELECT ';' AS a; -- ok").rows).toEqual([[";"]]);
+  });
+
+  it("两列同名也照样给,不白费一步", () => {
+    const lib = library();
+    const d = open(lib, [shuffle(lib)]);
+    expect(
+      d.query("SELECT b.spell, d.spell FROM cc_breaks b JOIN damage d ON d.r=b.r LIMIT 1"),
+    ).toEqual({ columns: ["spell", "spell"], rows: [["Polymorph", "Smite"]], total: 1 });
   });
 
   it("最多给 200 行,总行数照实说", () => {
