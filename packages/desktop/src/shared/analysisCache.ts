@@ -18,6 +18,10 @@ import { join } from "path";
  */
 export * from "./analysisSlots";
 
+/** A stored result's `diveAudit` when its deep dives passed their audit; the
+ * page shows no others. Here for the seeding side too. */
+export const DIVE_AUDIT = 1;
+
 /**
  * Path of the analysis cache file. A single-source predicate — if the filename
  * were spread across the write side, the read side and the seeding side, missing
