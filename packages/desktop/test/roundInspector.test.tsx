@@ -2,7 +2,6 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import { CoachChatCard } from "../src/renderer/src/report/components/CoachChatCard";
 import { ReplayView } from "../src/renderer/src/report/components/ReplayView";
 import { RoundInspector } from "../src/renderer/src/report/components/RoundInspector";
 import { loadRealMatchFixture } from "./fixtures/loadFixture";
@@ -125,39 +124,6 @@ it("switches player at the selected time and explicitly enables later evidence",
   expect(sheet().getByText("#17")).toBeTruthy();
   fireEvent.click(sheet().getByRole("checkbox", { name: /赛后复核/ }));
   expect(sheet().queryByText("#17")).toBeNull();
-});
-
-it("adds selected evidence to the existing AI draft without sending it", async () => {
-  const send = vi.fn();
-  vi.stubGlobal("__gladlogFixture", {
-    chat: {
-      getState: async () => ({
-        status: "ready",
-        backend: "claudeCli",
-        model: "sonnet",
-        messages: [],
-        busy: false,
-      }),
-      send,
-      cancel: async () => {},
-    },
-    analysis: { getCached: async () => ({ findings: [] }) },
-  });
-  render(<CoachChatCard source={source} matchId="round-state-m1" />);
-  const input = (await screen.findByRole("textbox")) as HTMLTextAreaElement;
-  fireEvent.change(input, { target: { value: "已有的问题" } });
-  open();
-  fireEvent.change(await sheet().findByRole("combobox"), {
-    target: { value: "1" },
-  });
-  fireEvent.change(sheet().getByRole("slider"), { target: { value: "12.5" } });
-  fireEvent.click(sheet().getByRole("checkbox", { name: /赛后复核/ }));
-  fireEvent.click(sheet().getByTestId("append-state"));
-  expect(input.value).toMatch(/^已有的问题\n/);
-  expect(input.value).toContain("治疗 · 12.50s · 赛后复核");
-  expect(input.value).toContain("后续证据控制");
-  expect(send).not.toHaveBeenCalled();
-  expect(screen.queryByRole("dialog")).toBeNull();
 });
 
 it("shows unavailable state and loads again on a fresh open", async () => {

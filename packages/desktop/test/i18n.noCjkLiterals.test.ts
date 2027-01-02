@@ -204,11 +204,12 @@ describe("i18n: 源码里不许写死中文(§6.9 第 1 条)", () => {
 
 describe("allowlist 精确匹配的变异测试", () => {
   it("整条字面量相同才放行;只是包含已登记文本的新字面量不放行", () => {
-    const f = "packages/desktop/src/shared/chatProtocol.ts";
-    expect(isAllowlisted(f, "已停止")).toBe(true);
-    expect(isAllowlisted(f, "已停止了")).toBe(false);
-    expect(isAllowlisted(f, "（已停止）")).toBe(false);
-    expect(isAllowlisted("packages/desktop/src/main/ai.ts", "已停止")).toBe(
+    const f = "packages/desktop/src/renderer/src/report/data/demoAnalysis.ts";
+    const known = "防御 CD 留手:Tranquility 未使用";
+    expect(isAllowlisted(f, known)).toBe(true);
+    expect(isAllowlisted(f, `${known}了`)).toBe(false);
+    expect(isAllowlisted(f, `（${known}）`)).toBe(false);
+    expect(isAllowlisted("packages/desktop/src/main/ai.ts", known)).toBe(
       false,
     );
   });

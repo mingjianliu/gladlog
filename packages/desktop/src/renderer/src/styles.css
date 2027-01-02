@@ -827,83 +827,6 @@ pre {
 }
 
 /* ── 教练追问卡(coach chat,spec 2026-08-02)── */
-.coach-chat-card {
-  margin-top: 14px;
-  border: 1px solid var(--hairline);
-  border-radius: 8px;
-  padding: 10px 12px;
-}
-.coach-chat-empty {
-  font-size: 12px;
-  color: var(--ink-2);
-  padding: 6px 0;
-}
-/* Before an analysis exists the chat is only a hint: a bordered empty box
-   sitting above the AI 分析 button read as a broken panel. */
-.coach-chat-card:has(> .coach-chat-empty:only-child) {
-  border: none;
-  padding: 0;
-  text-align: center;
-}
-.coach-chat-head {
-  font-size: 12px;
-  color: var(--ink-2);
-  letter-spacing: 0.06em;
-  margin-bottom: 6px;
-}
-.coach-chat-msgs {
-  max-height: 320px;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 4px 2px;
-}
-/* 另一种语言的聊天记录(spec §6.13):只读,带语言标签,和当前语言的对话隔开 */
-.coach-chat-history {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding-bottom: 6px;
-  border-bottom: 1px dashed var(--ink-2);
-  opacity: 0.8;
-}
-.coach-chat-history .rpt-content-lang {
-  align-self: flex-start;
-}
-.coach-chat-msg {
-  max-width: 80%;
-  padding: 6px 10px;
-  border-radius: 8px;
-  font-size: 12px;
-  line-height: 1.5;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-.coach-chat-msg--user {
-  align-self: flex-end;
-  background: var(--surface-2);
-}
-.coach-chat-msg--coach {
-  align-self: flex-start;
-  background: transparent;
-  border: 1px solid var(--hairline);
-}
-.coach-chat-thinking {
-  color: var(--ink-2);
-}
-.coach-chat-failed {
-  border: 1px solid var(--danger, #c0392b);
-}
-.coach-chat-fail-text {
-  color: var(--danger, #c0392b);
-  font-size: 12px;
-  margin-left: 6px;
-}
-.coach-chat-retry {
-  font-size: 12px;
-  padding: 2px 8px;
-}
 /* Markdown 渲染容器(derive/markdown):气泡本身已是 pre-wrap,块级元素只需
    收紧间距、让标题/代码/表格在 12px 的聊天字号里不显突兀 */
 .coach-chat-md {
@@ -974,25 +897,6 @@ pre {
 }
 .coach-chat-md .coach-md-table th {
   font-weight: 600;
-}
-.coach-chat-input-row {
-  display: flex;
-  gap: 8px;
-  margin-top: 8px;
-  align-items: flex-end;
-}
-.coach-chat-input-row textarea {
-  flex: 1;
-  min-height: 32px;
-  max-height: 96px;
-  resize: vertical;
-  font-size: 12px;
-  padding: 6px 8px;
-}
-.coach-chat-disclaimer {
-  margin-top: 6px;
-  font-size: 11px;
-  color: var(--ink-2);
 }
 .rpt-ai-full .rpt-ai-body {
   max-height: none;
@@ -5772,17 +5676,11 @@ button.rpt-mistakes-showminor:hover {
 /* Side-column tab panes (回顾 / 问教练). The panes flip with the `hidden`
    attribute rather than unmounting, so the chat draft survives a peek at the
    mistake list — [hidden] must therefore win over the flex display below. */
-.rpt-side-seg {
-  align-self: flex-start;
-}
 .rpt-side-pane {
   display: flex;
   flex-direction: column;
   gap: 14px;
   min-width: 0;
-}
-.rpt-side-pane[hidden] {
-  display: none;
 }
 @media (min-width: 1440px) {
   .rpt-report-grid {

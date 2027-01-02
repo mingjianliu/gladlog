@@ -97,4 +97,8 @@ export const zhCoach = {
   "coach.share.death": "阵亡",
   "coach.share.hp": "{who} 血量 {from}% 到 {to}%",
   "coach.share.none": "这场的数据已经不在了。",
+  "coach.me": "我",
+  "coach.pet": "{owner}的{name}",
+  "coach.askRound": "问教练这一轮",
+  "coach.askMatch": "问教练这一场",
 };

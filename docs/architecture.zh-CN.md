@@ -234,7 +234,7 @@ analysis 的函数要的是旧的 `ICombatUnit` 形状。`parser-compat` 导出�
 
 ### 查询状态与综合复盘
 
-战报页的「综合复盘」初次打开时定位可分析范围内首个玩家死亡前一秒。范围内没有死亡时从开局开始。回放页打开查询时停在当前播放时点，已就绪的教练对话也可打开同一个查询窗口。可以跳转至回放或附近事件，也可以把选中的证据加入草稿。发送草稿仍需用户操作。 [战报入口](../packages/desktop/src/renderer/src/report/components/MatchReport.tsx) · [状态查询窗口](../packages/desktop/src/renderer/src/report/components/RoundInspector.tsx)
+战报页的「综合复盘」初次打开时定位可分析范围内首个玩家死亡前一秒。范围内没有死亡时从开局开始。回放页打开查询时停在当前播放时点。可以跳转至回放或附近事件，也可以把选中的证据加入教练对话的草稿。发送草稿仍需用户操作。 [战报入口](../packages/desktop/src/renderer/src/report/components/MatchReport.tsx) · [状态查询窗口](../packages/desktop/src/renderer/src/report/components/RoundInspector.tsx)
 
 ```mermaid
 flowchart TD
@@ -578,11 +578,13 @@ interface AnalysisSlot<T> {
 
 缓存失效由 `PROMPT_VERSION` 加语言决定。文件名是 `analysis-v2.<lang>.json`;旧的 `analysis-v2.json`(语言分键之前写的,那时输出恒为英文)只在请求英文时才会被读。
 
-`matchRecord.json` 是每场唯一一份不分语言、后端、模型的文档(`shared/matchRecord.ts`、`main/matchRecord.ts`):`{schemaVersion, matchId, audit, turns[]}`。`audit` 是最新一次成功的报告(`auditedAt`、`backend`、`model`、最终展示的 findings,空报告带 `fallbackReason`);成功的一轮覆盖它,不管之前是哪个模型跑的,失败或取消的一轮不动它。教练每答完一个问题追加一条 turn(`turnId`、`askedAt`、实际回答的后端和模型、`question`、`analysis[]`、`answer`)。分析步骤来自模型附在回复末尾的一个块(`main/coachChatAnalysis.ts`):main 把这个块从玩家看到的文字里去掉,引用——事件 id,或对象加相对比赛开始的起止秒数——只有本场能核对上才保留。回复里没有可读的块时,存 `analysis: []`。
+`matchRecord.json` 是每场唯一一份不分语言、后端、模型的文档(`shared/matchRecord.ts`、`main/matchRecord.ts`):`{schemaVersion, matchId, audit, turns[]}`。`audit` 是最新一次成功的报告(`auditedAt`、`backend`、`model`、最终展示的 findings,空报告带 `fallbackReason`);成功的一轮覆盖它,不管之前是哪个模型跑的,失败或取消的一轮不动它。教练每答完一个问题追加一条 turn(`turnId`、`askedAt`、实际回答的后端和模型、`question`、`analysis[]`、`answer`)。现在由跨对局的教练写入,只在问题问的是这一轮时,`analysis` 为 `[]`;0.4.0 之前单场聊天写下的带有分析步骤和引用。
 
 页首和每条 turn 还各存一份它们引用的事件(`cited`:事件连同当时的事实)和 `promptVersion`,因为以后的版本可能改写或去掉某个事件。
 
 `facts.json.gz` 供跨对局提问读取,不必再解析每份日志(`shared/matchFacts.ts`,各表见 analysis 的 `matchFacts/types.ts`)。每轮存:报告所用的候选和事实文本;算出的表(控制、递减、打断、冷却及每次按下时的血量);日志解码后的行(伤害、护盾、治疗、施法与光环、每秒一次的血量和位置、被拒绝的按键)。它只从 `raw.txt` 算出,所以只整份替换,从不合并:schema、`PROMPT_VERSION` 或应用版本不同即为过期,后台重算,算好之前旧的仍可读。算失败的每个版本试三次。无法重算的东西不放在这里。每轮约 0.2 MB。
+
+跨对局的教练(`main/globalCoach*.ts`、`renderer/src/coach/`)没有给模型接工具:模型在回复里写 `<query>`,应用执行后把结果作为下一条消息发回,直到某条回复不含查询,那条就是答案;交给玩家之前再核对一遍数字(`globalCoachProtocol.ts`)。所以各个后端走的是同一套,只有谁记住前文不同:CLI 续自己的会话,API 每次都收到全部前文(`globalCoachModel.ts`)。库是内存 SQLite,放在一个 utility process 里,写坏的查询可以连进程一起结束(`globalCoachDb*.ts`);玩家名在装库时就换成 `{p12}` 这样的代号,显示时再换回来。对话存在 `<userData>/coach/<id>.json`。答案里的时刻是应用自己执行的一条查询,界面上的处数来自它,不来自正文。
 
 `windowAnalysis.<lang>.json` 是至多 20 条选段分析的 LRU,每条各自带 `promptVersion` 戳 —— 按条不按文件,因为一个文件里装着许多互不相干的窗口,一次版本 bump 不该把它们全炸掉。
 

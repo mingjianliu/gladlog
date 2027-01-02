@@ -41,8 +41,6 @@ export const API_MAX_TOKENS = {
   deepDive: 32_000,
   /** Window analysis (one pack) and its audit-repair retry. */
   window: 32_000,
-  /** Coach chat seeding reply. */
-  coachChat: 32_000,
   /** One reply of the coach across matches: queries, or the answer. */
   globalCoach: 32_000,
   /** Self-learning rule distillation. */

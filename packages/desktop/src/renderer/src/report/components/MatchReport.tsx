@@ -2,9 +2,12 @@ import type { RawStreams } from "@gladlog/analysis";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { EXPORT_NO_DATA } from "../../../../shared/exportPage";
+import type { CoachScope } from "../../../../shared/globalCoach";
 import type { Language, MessageKey } from "../../../../shared/i18n";
 import { AnalysisDataError, loadAnalysisData } from "../../analysisData";
 import { bridge } from "../../bridge";
+import { AskCoachButton } from "../../coach/AskCoachButton";
+import { useCoach } from "../../coach/coachContext";
 import { useT } from "../../i18n/LangProvider";
 import {
   endOpen,
@@ -62,7 +65,6 @@ import { deriveUncoveredHighlights } from "../derive/uncoveredHighlights";
 import { deriveVulnBands } from "../derive/vulnWindows";
 import { AnalysisDataNotice, ReloadWindowButton } from "./AnalysisDataNotice";
 import { BurstLedgerCard } from "./BurstLedgerCard";
-import { CoachChatCard } from "./CoachChatCard";
 import { DeathRecapCard } from "./DeathRecapCard";
 import { EngagementPanel } from "./EngagementPanel";
 import { EventsPanel } from "./EventsPanel";
@@ -165,6 +167,7 @@ export function MatchReport({
   autoReview = false,
   initialTimeRange = null,
   externalSeek = null,
+  coachScope,
   staged = false,
   skeletonTeamSizes = DEFAULT_TEAM_SIZES,
   coachMarks = false,
@@ -193,6 +196,9 @@ export function MatchReport({
    * in production — nothing in product code passes this). Consumed via
    * handleSeekEvent below, keyed on nonce so it can re-fire the same
    * (tSeconds, unitNames) pair. */
+  /** What "ask the coach" in this report asks about; without it the report
+   * has no such button. */
+  coachScope?: CoachScope;
   externalSeek?: {
     tSeconds: number;
     unitNames: string[];
@@ -378,20 +384,7 @@ export function MatchReport({
   const [engageTab, setEngageTab] = useState<
     "kick" | "dispel" | "aura" | "cc" | "break"
   >("kick");
-  // Right side column of the report view (user request 2026-08-04): a second
-  // tab hosts the coach chat, so you can ask about the match while looking at
-  // the curves — without leaving for the AI view. The chat card in the AI view
-  // stays (its top pinning is the user's 2026-08-02 call); the two are never
-  // mounted at once (only one view renders), and the transcript lives in main,
-  // so both read the same conversation.
-  const [sideTab, setSideTab] = useState<"recap" | "chat">("recap");
-  const [draftWriter, setWriter] = useState<((text: string) => void) | null>(
-    null,
-  );
-  const registerDraft = useMemo(
-    () => (writer: ((text: string) => void) | null) => setWriter(() => writer),
-    [],
-  );
+  const { open: openCoach } = useCoach();
   const [view, setView] = useState<View>(initialView);
   // Time-window linkage (phase 4 ①): null = whole match. Aggregate panels honor
   // the window; HP curve / window list / death recap / burst ledger / replay
@@ -1126,9 +1119,6 @@ export function MatchReport({
     if (hit) {
       setRecap(hit);
       setView("report");
-      // A recap opened while the sidebar sits on 问教练 would be invisible —
-      // the click promised a death review, so the tab follows.
-      setSideTab("recap");
     }
   };
 
@@ -1219,13 +1209,8 @@ export function MatchReport({
               autoReview={autoReview}
               seek={(s) => handleSeekEvent(s, [])}
               nearby={(s, name) => handleInspectEvents(s, [name])}
-              draftReady={!!draftWriter}
-              append={(text) => {
-                if (draftWriter) {
-                  draftWriter(text);
-                  setSideTab("chat");
-                }
-              }}
+              draftReady={!!coachScope}
+              append={(text) => openCoach({ scope: coachScope, draft: text })}
             />
           </div>
           {level < FILL_DONE && (
@@ -1271,10 +1256,7 @@ export function MatchReport({
               {verdictRecap && (
                 <VerdictLine
                   recap={verdictRecap}
-                  onOpen={() => {
-                    setRecap(verdictRecap);
-                    setSideTab("recap");
-                  }}
+                  onOpen={() => setRecap(verdictRecap)}
                 />
               )}
               <div className="rpt-hero-curve">
@@ -1449,30 +1431,8 @@ export function MatchReport({
               </div>
               {/* Right column: persistent death recap + mistake list (1a) */}
               <div className="rpt-col-side">
-                <div className="rpt-mode-seg rpt-side-seg">
-                  {(
-                    [
-                      ["recap", t("report.side.recap")],
-                      ["chat", t("report.side.chat")],
-                    ] as const
-                  ).map(([k, label]) => (
-                    <button
-                      key={k}
-                      data-testid={`side-tab-${k}`}
-                      className={sideTab === k ? "active" : ""}
-                      onClick={() => setSideTab(k)}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-                {/* hidden, not unmounted: flipping to 回顾 mid-question must
-                    not eat the chat draft. */}
-                <div
-                  className="rpt-side-pane"
-                  hidden={sideTab !== "recap"}
-                  data-testid="side-pane-recap"
-                >
+                {coachScope && <AskCoachButton scope={coachScope} />}
+                <div className="rpt-side-pane" data-testid="side-pane-recap">
                   {!deathRecaps ? (
                     <SkelRecap />
                   ) : (
@@ -1513,18 +1473,6 @@ export function MatchReport({
                       lines={2}
                     />
                   ) : null}
-                </div>
-                <div
-                  className="rpt-side-pane"
-                  hidden={sideTab !== "chat"}
-                  data-testid="side-pane-chat"
-                >
-                  <CoachChatCard
-                    registerDraft={registerDraft}
-                    source={source}
-                    matchId={resolvedMatchId}
-                    rich={rich}
-                  />
                 </div>
               </div>
             </div>
@@ -1573,25 +1521,7 @@ export function MatchReport({
         {view === "ai" && (
           <div className="rpt-ai-full">
             <div className="rpt-ai-main">
-              {/* Chat card pinned to the top (user's call, 2026-08-02). Its
-                position is also part of "the cohort panel sometimes doesn't
-                show up": the production shell has a single scroll container
-                (.app-main) with no scrollTop compensation, and this card's
-                height jumps asynchronously (not rendered while unresolved → 51px
-                empty state → ~430px once there is history, capped by
-                coach-chat-msgs' max-height:320). Sitting directly above the
-                cohort block, that jump shoves the cohort the user is reading
-                clean out of the viewport. Pinned to the top, both jumps (the
-                chat.getState fetch on mount, and sending a message) happen while
-                the user is already looking at the top, so nothing below is
-                yanked away. */}
-              {!aiFallback && (
-                <CoachChatCard
-                  source={source}
-                  matchId={resolvedMatchId}
-                  rich={rich}
-                />
-              )}
+              {coachScope && <AskCoachButton scope={coachScope} />}
               <StructuredAnalysisPanel
                 source={source}
                 matchId={resolvedMatchId}

@@ -27,7 +27,7 @@ import { type Language, translate } from "../shared/i18n/index";
 import { PROMPT_VERSION } from "../shared/promptVersion";
 import type { AiClientSettings } from "./ai";
 import { aiErrorDetail, publicAiError } from "./aiErrors";
-import { byClick } from "./aiQuit";
+import { aiQuitting, byClick } from "./aiQuit";
 import type { FactsSource } from "./globalCoachDb";
 import type { CoachDbClient, QueryResult } from "./globalCoachDbClient";
 import { openTalk as realOpenTalk, trimTranscript } from "./globalCoachModel";
@@ -293,7 +293,14 @@ export function createGlobalCoach(deps: {
     let limit = MAX_REPLIES;
     let draft: { text: string; moments: CoachMoment[] | null } | null = null;
     for (;;) {
-      const reply = await say(message, phase);
+      let reply: Awaited<ReturnType<typeof say>>;
+      try {
+        reply = await say(message, phase);
+      } catch (e) {
+        // the app is closing: an unchecked answer is better than none
+        if (draft && aiQuitting() && !signal.aborted) break;
+        throw e;
+      }
       signal.throwIfAborted();
       if (reply.kind === "queries") {
         if (step >= limit) break;
@@ -336,6 +343,8 @@ export function createGlobalCoach(deps: {
           signal.throwIfAborted();
           if (turn.status === "pending") turn.status = "done";
         } catch (e) {
+          // closing: stays as stored, and is offered again next time
+          if (aiQuitting() && !signal.aborted) return;
           turn.status = signal.aborted ? "stopped" : "failed";
           if (!signal.aborted) {
             deps.log(`[coach] ${aiErrorDetail(e)}`);

@@ -99,4 +99,8 @@ export const enCoach = {
   "coach.share.death": "died",
   "coach.share.hp": "{who} from {from}% to {to}% HP",
   "coach.share.none": "The data of this match is gone.",
+  "coach.me": "me",
+  "coach.pet": "{owner}'s {name}",
+  "coach.askRound": "Ask the coach about this round",
+  "coach.askMatch": "Ask the coach about this match",
 };

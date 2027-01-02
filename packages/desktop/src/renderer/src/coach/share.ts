@@ -3,7 +3,7 @@ import type {
   CoachLedger,
   CoachTurn,
 } from "../../../shared/globalCoach";
-import { shortName } from "../../../shared/globalCoach";
+import { shortName, unitsInWords } from "../../../shared/globalCoach";
 import type { Language, MessageKey, MessageParams } from "../../../shared/i18n";
 import { formatDateTime } from "../i18n/format";
 import { SPEC_NAMES_ZH } from "../report/data/specNames";
@@ -53,7 +53,9 @@ export function shareText(o: {
   const text = (s: string) =>
     // the tags last: a name is not a spell, whatever it is called
     plainSpellNames(
-      s.replace(/(\{p\d+\}|\bme)\(([^()\n]{3,40})\)/g, (_, who: string, spec: string) =>
+      unitsInWords(s, t("coach.me"), (owner, name) =>
+        t("coach.pet", { owner, name }),
+      ).replace(/(\{p\d+\}|[^\s()]+)\(([^()\n]{3,40})\)/g, (_, who: string, spec: string) =>
         `${who}(${(lang === "zh" && SPEC_NAMES_ZH[spec]) || spec})`,
       ),
       lang,

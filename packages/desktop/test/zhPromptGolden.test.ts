@@ -114,6 +114,8 @@
 // User ruling 2026-12-31 ("not pressed" → "no successful cast logged"): in
 // the same two goldens `Absent = not pressed.` reworded in place and
 // `KIT_UNUSED_LEGEND` added above the refused-presses legend — nothing else.
+// 2027-01-02: the single-match coach chat is gone (it moved into the coach across
+// matches, globalCoachProtocol.ts), and its two goldens (coach.*) with it.
 import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -122,7 +124,6 @@ import { ensureAnalysisData } from "@gladlog/analysis";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { createAnalysisService } from "../src/main/analysis";
-import { createCoachChatService } from "../src/main/coachChat";
 import {
   buildAnalysisInput,
   buildWindowAnalysisRequest,
@@ -234,37 +235,6 @@ async function captureZhPrompts(): Promise<Record<string, string>> {
     record("window", sent[0]!);
   }
 
-  // coach chat seeding turn
-  {
-    const sent: Sent[] = [];
-    const svc = createCoachChatService({
-      getSettings: () => ({
-        aiBackend: "claudeCli" as const,
-        aiBackendCommand: null,
-        ...ZH_SETTINGS,
-      }),
-      matchesDir: mkdtempSync(join(tmpdir(), "gl-zh-golden-chat-")),
-      seedClient: (() => ({
-        async *stream(p: Sent & { sessionIdHint?: string }) {
-          sent.push(p);
-          yield { delta: "ok" };
-          yield { sessionId: p.sessionIdHint ?? "sid" };
-        },
-      })) as never,
-    });
-    await svc.send({
-      matchId: "golden-1",
-      question: "我这场为什么输了?",
-      lang: "zh",
-      seed: {
-        richContext: input.richContext,
-        spec: input.spec,
-        ownerName: input.ownerName,
-        findingsSummary: "1. [high] survival: Death at 0:30",
-      },
-    });
-    record("coach", sent[0]!);
-  }
   return out;
 }
 
@@ -273,7 +243,7 @@ beforeAll(async () => {
 });
 
 describe("zh prompt 金样:与 i18n 之前(4f59acca5)逐字节相同(spec §7)", () => {
-  it("findings / 选段 / 问教练 的系统指令与用户 prompt 与金样逐字节一致", async () => {
+  it("findings / 选段 的系统指令与用户 prompt 与金样逐字节一致", async () => {
     const now = await captureZhPrompts();
     const goldenNames = readdirSync(GOLDEN_DIR)
       .filter((f) => f.endsWith(".txt"))
@@ -291,7 +261,6 @@ describe("zh prompt 金样:与 i18n 之前(4f59acca5)逐字节相同(spec §7)",
     }
     // the capture is not vacuous: zh instruction present, real context sent
     expect(now["findings.system.txt"]).toContain("Simplified Chinese");
-    expect(now["coach.system.txt"]).toContain("Markdown");
     expect(now["window.user.txt"]).toContain("SELECTED WINDOW");
     expect(now["findings.user.txt"].length).toBeGreaterThan(5000);
   });

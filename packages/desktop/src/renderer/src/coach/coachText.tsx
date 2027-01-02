@@ -1,6 +1,10 @@
 import { type ReactNode, useMemo } from "react";
 
-import { type CoachLedger, shortName } from "../../../shared/globalCoach";
+import {
+  type CoachLedger,
+  shortName,
+  unitsInWords,
+} from "../../../shared/globalCoach";
 import { useT } from "../i18n/LangProvider";
 import { useAnalysisDataEpoch } from "../report/components/useAnalysisData";
 import { SPEC_NAMES_ZH } from "../report/data/specNames";
@@ -22,8 +26,10 @@ export function useCoachText(ledger: CoachLedger) {
     const rich = makeRichText(NO_MATCH, lang);
     return (text?: string | null): ReactNode => {
       if (!text) return text ?? null;
-      const parts = text.split(TAG);
-      if (parts.length === 1) return rich(text);
+      const parts = unitsInWords(text, t("coach.me"), (owner, name) =>
+        t("coach.pet", { owner, name }),
+      ).split(TAG);
+      if (parts.length === 1) return rich(parts[0]);
       return parts.map((part, i) => {
         if (i % 2 === 0) return <span key={i}>{rich(part)}</span>;
         const [, n, spec] = /^\{p(\d+)\}(?:\((.*)\))?$/.exec(part)!;

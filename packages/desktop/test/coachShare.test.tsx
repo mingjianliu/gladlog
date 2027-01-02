@@ -35,7 +35,7 @@ const c: CoachConversationView = {
 };
 const t = (k: MessageKey, p?: MessageParams) => translate("zh", k, p);
 const DETAIL: CoachMomentDetail = {
-  rows: [{ tS: 90, who: "me(Holy Priest)", what: "cast", spell: "Smite", target: "{p2}(Survival Hunter)" }, { tS: 92, who: "{p2}(Survival Hunter)", what: "death", spell: null, target: null }],
+  rows: [{ tS: 90, who: "me(Holy Priest)", what: "cast", spell: "Smite", target: "Felhunter[of {p2}]" }, { tS: 92, who: "{p2}(Survival Hunter)", what: "death", spell: null, target: null }],
   hp: [{ who: "{p1}(Fire Mage)", from: 80, to: 20 }],
 };
 const noNames = (s: string) => {
@@ -69,6 +69,7 @@ describe("分享的文字", () => {
     noNames(s);
     expect(s).toContain("## 玩家A 的控制被我打破了几次？");
     expect(s).toContain("玩家B(火焰法师) 的 变形术 和 玩家A(生存猎人) 的 冰冻陷阱");
+    expect(s).toContain("你是 我(神圣牧师)");
     expect(s).toContain("玩家D 和 玩家B");
   });
   it("不隐藏时用短名;名字恰好是法术名也不翻译", () => {
@@ -113,7 +114,7 @@ describe("分享窗口", () => {
     ]);
     // the details come in the answer's order, which is not the page's
     expect(details[0]!.textContent).toContain("这场的数据已经不在了");
-    expect(details[1]!.textContent).toContain("施放 惩击");
+    expect(details[1]!.textContent).toContain("我(神圣牧师)施放 惩击玩家A的Felhunter");
     expect(details[1]!.textContent).toContain("玩家B(火焰法师) 血量 80% 到 20%");
     expect(await screen.findByText("已保存。")).toBeTruthy();
   });

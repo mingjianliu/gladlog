@@ -17,11 +17,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SentPayload } from "../../test/support/sentPayload";
 import { stopAllAiActivity } from "./ai";
 import { listAiDebug } from "./aiDebugLog";
-import { __letStrangersAsk } from "./aiQuit";
+import { __letStrangersAsk,aiQuitting } from "./aiQuit";
 import { createAnalysisService } from "./analysis";
 import { createBatchOwnership } from "./batchOwnership";
-import { createCoachChatService } from "./coachChat";
 import { createCompareService } from "./compare";
+import { createGlobalCoach } from "./globalCoach";
 import { createLearningService } from "./learning";
 import {
   __resetCliQuit,
@@ -1195,22 +1195,51 @@ describe("答好了、留下了工作进程:每一种会存结果的功能", () 
       good: "You hit {{offensiveIndex}}. SAVED.",
       bad: "You hit 83% of it.",
     },
-    教练对话: {
-      ask: (dir) =>
-        createCoachChatService(deps(dir)).send({
-          matchId: "m1",
-          question: "问",
-          lang: "zh",
-          seed: {
-            spec: "Frost Mage",
-            findingsSummary: "f",
-            richContext: "c",
-          },
-        } as never),
-      file: "m1/coachChat.zh.json",
+    教练: {
+      ask: (dir) => coachAsk(dir),
+      file: "coach/c.json",
       good: "SAVED.",
     },
   };
+  /** Resolves when the question is over, or stays as it is for the next start. */
+  function coachAsk(dir: string): Promise<unknown> {
+    let over = () => {};
+    const done = new Promise<void>((r) => (over = r));
+    const coach = createGlobalCoach({
+      getSettings: () => ({ ...settings, anthropicApiKey: null }) as never,
+      matchesDir: dir,
+      matches: () => [{ id: "m1", startTime: 1 }],
+      dirOf: (id) => join(dir, id),
+      store: {
+        list: () => [],
+        get: () => null,
+        remove: () => {},
+        save: (c) => {
+          mkdirSync(join(dir, "coach"), { recursive: true });
+          writeFileSync(join(dir, "coach/c.json"), JSON.stringify(c));
+        },
+      },
+      db: {
+        open: async () => ({
+          ledger: { rounds: [], players: [], me: [] },
+          coverage: { matches: 1, rounds: 1, logMatches: 1, missing: 0 },
+          schema: "",
+        }),
+        query: async () => ({ columns: [], rows: [], total: 0 }),
+      } as never,
+      log: () => {},
+      onProgress: () => {},
+      onChange: (c) => {
+        if (c.turns[0]!.status !== "pending") over();
+      },
+    });
+    void coach.ask({ id: null, question: "问", scope: { kind: "all" } });
+    // closing: the question stays as stored, and nobody is told
+    const closing = setInterval(() => {
+      if (aiQuitting()) over();
+    }, 20);
+    return done.finally(() => clearInterval(closing));
+  }
   async function answered(kind: Kind, text: string) {
     const dir = mkdtempSync(join(tmpdir(), "gl-left-"));
     mkdirSync(join(dir, "m1"));

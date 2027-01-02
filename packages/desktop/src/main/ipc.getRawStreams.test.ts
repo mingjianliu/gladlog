@@ -34,7 +34,6 @@ function minimalDeps(readRawText: (id: string) => Promise<string | null>) {
     learning: {} as never,
     recorder: {} as never,
     updater: {} as never,
-    chat: {} as never,
     coach: {} as never,
     exportCoachImage: vi.fn(),
     installObs: vi.fn(),

@@ -2,7 +2,6 @@ import type { ActionReview } from "@gladlog/analysis";
 import type { RulesDoc } from "@gladlog/analysis/src/learning/types";
 import type { RawStreams } from "@gladlog/analysis/src/utils/rawStreams";
 
-import type { ChatSendResult, ChatState } from "../main/coachChat";
 import type { LearningState } from "../main/learning";
 import type { CleanupSummary } from "../main/libraryCleanup";
 import type { ObsAudioDevice } from "../main/managedObsBackend";
@@ -12,7 +11,6 @@ import type { RecorderStatus } from "../main/recorder";
 import type { GladlogSettings } from "../main/settingsStore";
 import type { UpdateState } from "../main/updater";
 import type { AnalysisStageEvent, AnalysisStep } from "../shared/analysisStage";
-import type { ChatEvidence } from "../shared/chatProtocol";
 import type {
   CoachAsk,
   CoachAskResult,
@@ -463,29 +461,6 @@ export interface GladlogApi {
         resetAt?: number;
       }) => void,
     ): () => void;
-  };
-  /** Coach chat (spec 2026-08-02): continue the conversation on top of this
-   * round's analysis session. */
-  chat: {
-    getState(matchId: string): Promise<ChatState>;
-    send(input: {
-      matchId: string;
-      question: string;
-      /** UI language pinned when the user sent (reused by the need-reseed
-       * retry); main answers lang-mismatch when it is not the thread's. */
-      lang: Language;
-      seed?: {
-        richContext: string;
-        spec: string;
-        ownerName?: string;
-        findingsSummary: string;
-      };
-      /** What the answer may cite in this match (GH #262,
-       * derive/chatEvidence.ts); main checks the answer's citations against
-       * it before storing the turn. */
-      evidence?: ChatEvidence;
-    }): Promise<ChatSendResult>;
-    cancel(matchId: string): Promise<void>;
   };
   /** The coach that answers across matches. */
   coach: {

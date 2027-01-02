@@ -1,7 +1,6 @@
 import {
   chmodSync,
   existsSync,
-  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -22,9 +21,8 @@ import {
 } from "vitest";
 
 import { __letStrangersAsk } from "./aiQuit";
-import { PROMPT_VERSION } from "../shared/promptVersion";
 import { createAnalysisService } from "./analysis";
-import { createCoachChatService } from "./coachChat";
+import { openTalk } from "./globalCoachModel";
 import {
   __resetCliQuit,
   asAiJob,
@@ -415,39 +413,24 @@ describe.skipIf(isWin)("启动器出错退出、留下管道是自己的工作�
     expect(calls()).toBe(1);
   });
 
-  it("教练对话的续聊:报错,不让页面重新播种", async () => {
-    const { cmd, dir, calls } = fakeClaude(code());
-    mkdirSync(join(dir, "m1"));
-    writeFileSync(
-      join(dir, "m1", "analysis-v2.zh.json"),
-      JSON.stringify({
-        schemaVersion: 2,
-        language: "zh",
-        lastSlotKey: "claudeCli:claude-sonnet-5",
-        slots: {
-          "claudeCli:claude-sonnet-5": {
-            promptVersion: PROMPT_VERSION,
-            createdAt: 1,
-            result: {
-              findings: [],
-              dropped: 0,
-              hadNarration: true,
-              sessionId: "0f8fad5b-d9cb-469f-a165-70867728950e",
-            },
-          },
-        },
-      }),
-    );
-    const chat = createCoachChatService({
-      getSettings: () => ({
-        aiBackend: "claudeCli" as const,
-        aiBackendCommand: cmd,
-        language: "zh" as const,
-      }),
-      matchesDir: dir,
-    });
-    const got = await chat.send({ matchId: "m1", question: "问", lang: "zh" });
-    expect(got.status).toBe("error");
+  it("教练的续聊:报错,不另开一个会话", async () => {
+    const { cmd, calls } = fakeClaude(code());
+    const talk = openTalk({
+      backend: "claudeCli",
+      model: "claude-sonnet-5",
+      lang: "zh",
+      system: "s",
+      turnId: "t",
+      session: {
+        backend: "claudeCli",
+        model: "claude-sonnet-5",
+        id: "0f8fad5b-d9cb-469f-a165-70867728950e",
+      },
+      transcript: [],
+      settings: { anthropicApiKey: null, aiBackendCommand: cmd, aiBackend: "claudeCli" },
+      cmd,
+    })!;
+    await expect(talk.say("问", new AbortController().signal)).rejects.toThrow();
     expect(calls()).toBe(1);
   });
 });

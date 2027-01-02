@@ -99,8 +99,6 @@ export const enReportAi = {
     `+${p.n} minor ${plural(p.n, "moment", "moments")}`,
 
   // ── CoachChatCard.tsx ──
-  "report.chat.needsCli": "Chatting with the coach needs a local CLI backend",
-  "report.chat.notReady": "Run an AI analysis first to chat",
   "report.state.status": "Snapshot",
   "report.state.risk": "Risk",
   "report.state.rescue": "Actions & rescue",
@@ -169,14 +167,6 @@ export const enReportAi = {
   "report.state.player": "Player",
   "report.state.ask": "Which actions were plausible here? Separate evidence from uncertainty.",
   "report.state.append": "Add to draft",
-  "report.chat.thinking": "Coach is thinking…",
-  "report.chat.sendFailed": "Send failed · ",
-  "report.chat.placeholder": "Ask the coach…",
-  "report.chat.inputAria": "Ask the coach a question",
-  "report.chat.stop": "Stop",
-  "report.chat.send": "Send",
-  "report.chat.disclaimer":
-    "Answers are reasoned from the log and may be wrong",
 
   // ── WindowAnalysisCard.tsx ──
   "report.windowAi.title": "Span analysis {from}–{to}",

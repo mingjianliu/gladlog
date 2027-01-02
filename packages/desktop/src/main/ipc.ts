@@ -14,37 +14,6 @@ import { homedir } from "os";
 import { join } from "path";
 
 import type { LogsStatusSnapshot } from "../preload/api";
-import { createActionReviewReader } from "./actionReviewHost";
-import { listAiDebug } from "./aiDebugLog";
-import { aiQuitting } from "./aiQuit";
-import type { AnalysisService, DeepenInput } from "./analysis";
-import type { BatchOwnership } from "./batchOwnership";
-import { type BugReportInput, createBugReport } from "./bugReport";
-import { detectCliForBackend } from "./cliDetect";
-import type { createCoachChatService } from "./coachChat";
-import type { CompareInput, CompareService } from "./compare";
-import type { GlobalCoach } from "./globalCoach";
-import { importLogFiles } from "./importLogs";
-import { effectiveLanguage } from "./language";
-import type { LearningService } from "./learning";
-import {
-  planLibraryCleanup,
-  runLibraryCleanup,
-  summarizeCleanup,
-} from "./libraryCleanup";
-import type { MatchStore } from "./matchStore";
-import { isExternalWebUrl } from "./navigationGuard";
-import type { RecorderService } from "./recorder";
-import {
-  type GladlogSettings,
-  redactSettings,
-  sanitizeSettingsPatch,
-  type SettingsStore,
-} from "./settingsStore";
-import { fetchSpecTiming, specRadarConfig } from "./specRadar";
-import type { UpdaterService } from "./updater";
-
-type CoachChatService = ReturnType<typeof createCoachChatService>;
 import { type Language, translate } from "../shared/i18n/index";
 import {
   formatOpenTrace,
@@ -60,7 +29,26 @@ import type {
 } from "../shared/protocol";
 import type { SpecTimingQuery } from "../shared/specRadar";
 import { vodUrl } from "../shared/vod";
+import { createActionReviewReader } from "./actionReviewHost";
+import { listAiDebug } from "./aiDebugLog";
+import { aiQuitting } from "./aiQuit";
+import type { AnalysisService, DeepenInput } from "./analysis";
+import type { BatchOwnership } from "./batchOwnership";
+import { type BugReportInput, createBugReport } from "./bugReport";
+import { detectCliForBackend } from "./cliDetect";
+import type { CompareInput, CompareService } from "./compare";
+import type { GlobalCoach } from "./globalCoach";
+import { importLogFiles } from "./importLogs";
+import { effectiveLanguage } from "./language";
+import type { LearningService } from "./learning";
+import {
+  planLibraryCleanup,
+  runLibraryCleanup,
+  summarizeCleanup,
+} from "./libraryCleanup";
 import type { ObsAudioDevice } from "./managedObsBackend";
+import type { MatchStore } from "./matchStore";
+import { isExternalWebUrl } from "./navigationGuard";
 import type { ObsInstallProgress } from "./obsAssets";
 import {
   detectObsRecordingPrefs,
@@ -69,6 +57,15 @@ import {
   isAuthUnknownFailure,
   resolveAutoConfigPassword,
 } from "./obsAutoConfig";
+import type { RecorderService } from "./recorder";
+import {
+  type GladlogSettings,
+  redactSettings,
+  sanitizeSettingsPatch,
+  type SettingsStore,
+} from "./settingsStore";
+import { fetchSpecTiming, specRadarConfig } from "./specRadar";
+import type { UpdaterService } from "./updater";
 
 export function registerIpc(deps: {
   store: MatchStore;
@@ -119,7 +116,6 @@ export function registerIpc(deps: {
    *  channel is emitted by main/index.ts (which owns the window handle), same
    *  split as compare/analysis/learning. */
   updater: Pick<UpdaterService, "getState" | "check" | "install">;
-  chat: CoachChatService;
   /** The coach across matches; progress and answers are pushed (index.ts). */
   coach: GlobalCoach;
   icons: { get(name: string): Promise<string | null> };
@@ -584,13 +580,6 @@ export function registerIpc(deps: {
   ipcMain.handle("gladlog:learning:getState", () => deps.learning.getState());
   ipcMain.handle("gladlog:learning:consolidate", () =>
     deps.learning.consolidate(),
-  );
-  ipcMain.handle("gladlog:chat:getState", (_e, matchId: string) =>
-    deps.chat.getState(String(matchId)),
-  );
-  ipcMain.handle("gladlog:chat:send", (_e, input) => deps.chat.send(input));
-  ipcMain.handle("gladlog:chat:cancel", (_e, matchId: string) =>
-    deps.chat.cancel(String(matchId)),
   );
   ipcMain.handle("gladlog:coach:available", () => deps.coach.available());
   ipcMain.handle("gladlog:coach:list", () => deps.coach.list());

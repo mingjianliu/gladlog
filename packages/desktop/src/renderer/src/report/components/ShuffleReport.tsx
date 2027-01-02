@@ -113,6 +113,11 @@ export function ShuffleReport({
           roundLabel={roundLabel}
           matchId={round.id}
           videoMatchId={videoMatchId}
+          coachScope={
+            videoMatchId
+              ? { kind: "round", matchId: videoMatchId, roundIndex: active }
+              : undefined
+          }
           externalSeek={
             goTo?.round === active ? { ...goTo, unitNames: [] } : null
           }

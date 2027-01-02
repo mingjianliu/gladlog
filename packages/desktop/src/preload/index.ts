@@ -215,11 +215,6 @@ const api: GladlogApi = {
       resetAt?: number;
     }>("gladlog:analysis:error"),
   },
-  chat: {
-    getState: (matchId) => ipcRenderer.invoke("gladlog:chat:getState", matchId),
-    send: (input) => ipcRenderer.invoke("gladlog:chat:send", input),
-    cancel: (matchId) => ipcRenderer.invoke("gladlog:chat:cancel", matchId),
-  },
   coach: {
     available: () => ipcRenderer.invoke("gladlog:coach:available"),
     list: () => ipcRenderer.invoke("gladlog:coach:list"),

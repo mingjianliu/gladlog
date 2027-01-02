@@ -13,7 +13,8 @@ The release procedure is documented in `.claude/skills/release`.
 - `3b84b151f` `a7fe70bc9` Coaching inputs carry structured evidence for decisions. When a sentence fails review, the app can repair that sentence and check the result again.
 - `1ccdc15a7` Replay shows the last sample in each millisecond and keeps tied timeline extremes in log order.
 - `72f8343d5` A refused control with multiple effects can still show the demon-form explanation when another effect failed first.
-- The app keeps the facts it computed for every round beside the match, about 0.2 MB per round, and rebuilds them in the background after an update. Reports and coach answers keep a copy of the events they cite. Nothing in the app reads the stored facts yet; they are for questions across matches.
+- The app keeps the facts it computed for every round beside the match, about 0.2 MB per round, and rebuilds them in the background after an update. Reports and coach answers keep a copy of the events they cite. The coach across matches reads them.
+- Ask the coach across matches and Solo Shuffle rounds, from the top bar or with Ctrl+K. It docks beside the match or takes the whole page, keeps its conversations, and shows an answer's moments as a grid whose cells open the replay at that second. Answers can be shared as a picture, a web page file or text, with the other players' names hidden by default. It replaces the chat inside a single match; earlier chats are brought over.
 - AI analysis works with an OpenAI API key. Model lists are current as of 2027-01-02: Claude Opus 5.6 (now the Claude default) and Sonnet 5.6, GPT-6.3-Astra (now the Codex default), Gemini Helium, and CodeBuddy's new models. The two DeepSeek names that DeepSeek discontinued are gone; a setting that still holds one uses DeepSeek V4.1 Flash.
 
 ## v0.3.2 (2026-12-17)

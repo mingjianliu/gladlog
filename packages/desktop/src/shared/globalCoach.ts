@@ -167,6 +167,19 @@ export interface CoachConversationSummary {
   scope: CoachScope;
 }
 
+/** The data writes the player as "me(Spec)" and a pet as "Name[of {p3}]".
+ * Put in words with the app's own "me" and "X's Y". */
+export const unitsInWords = (
+  text: string,
+  me: string,
+  pet: (owner: string, name: string) => string,
+): string =>
+  text
+    .replace(/([^\s[\]]+)\[of (\{p\d+\}|me)\]/g, (_, name: string, owner: string) =>
+      pet(owner, name),
+    )
+    .replace(/(?<![\p{L}\p{N}])me(?=\(| ?的|'s\b)/gu, me);
+
 /** Names as the log writes them carry the realm ("Name-Realm"). */
 export const shortName = (name: string): string => name.split("-")[0]!;
 

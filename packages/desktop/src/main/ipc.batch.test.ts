@@ -95,7 +95,6 @@ describe("批量的归属和页面的生死", () => {
   it("没有能从页面停掉分析或对比的消息:批量的取消只有结束这一条", () => {
     setup();
     expect([...handlers.keys()].filter((c) => c.endsWith(":cancel"))).toEqual([
-      "gladlog:chat:cancel",
     ]);
   });
 });

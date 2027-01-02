@@ -869,6 +869,11 @@ function AppShell({ initialAppView = "matches", initialDevZone }: AppProps) {
                     source={doc.data}
                     matchId={selectedId ?? undefined}
                     externalSeek={goTo ? { ...goTo, unitNames: [] } : null}
+                    coachScope={
+                      selectedId
+                        ? { kind: "match", matchId: selectedId }
+                        : undefined
+                    }
                     ratingDelta={
                       selectedId ? ratingDeltas.get(selectedId) : null
                     }

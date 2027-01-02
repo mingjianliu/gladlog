@@ -94,8 +94,6 @@ export const zhReportAi = {
   "report.axis.moreMinor": "+{n} 次要时刻",
 
   // ── CoachChatCard.tsx ──
-  "report.chat.needsCli": "对话教练需要本地 CLI 后端",
-  "report.chat.notReady": "开始 AI 分析后才能对话",
   "report.state.status": "当时状态",
   "report.state.risk": "首死风险",
   "report.state.rescue": "施法与救援",
@@ -164,13 +162,6 @@ export const zhReportAi = {
   "report.state.player": "角色",
   "report.state.ask": "请根据这个时点的记录分析当时可选的操作，分别说明证据和不确定性。",
   "report.state.append": "加入提问草稿",
-  "report.chat.thinking": "教练思考中…",
-  "report.chat.sendFailed": "发送失败 · ",
-  "report.chat.placeholder": "问教练…",
-  "report.chat.inputAria": "向教练提问",
-  "report.chat.stop": "停止",
-  "report.chat.send": "发送",
-  "report.chat.disclaimer": "回答基于日志推理,可能有误",
 
   // ── WindowAnalysisCard.tsx ──
   "report.windowAi.title": "选段分析 {from}–{to}",

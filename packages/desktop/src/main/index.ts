@@ -16,7 +16,6 @@ import { realClientFactory, stopAllAiActivity } from "./ai";
 import { createAnalysisService } from "./analysis";
 import { createBatchOwnership } from "./batchOwnership";
 import type { CaptureBackend } from "./captureBackend";
-import { createCoachChatService } from "./coachChat";
 import { createCompareService } from "./compare";
 import { gameBuildFromManifest, loadBundledCorpus } from "./corpusLoader";
 import {
@@ -30,6 +29,7 @@ import { exportCoachImage, exportReportImage } from "./exportImage";
 import { createGlobalCoach } from "./globalCoach";
 import { type CoachDbClient, createCoachDbClient } from "./globalCoachDbClient";
 import { spawnCoachDb } from "./globalCoachDbProcess";
+import { importOldChats } from "./globalCoachImport";
 import { createCoachStore } from "./globalCoachStore";
 import { createIconCache } from "./iconCache";
 import { registerIpc } from "./ipc";
@@ -745,22 +745,36 @@ else {
       roundLobbies: () => store.roundLobbyMap(),
       onFindings: (e) => learning.recordAnalysis(e),
     });
-    const coachChat = createCoachChatService({
-      getSettings: effectiveSettings,
-      matchesDir: join(userData(), "matches"),
-    });
+    const coachStore = createCoachStore(join(userData(), "coach"));
     coachDb = createCoachDbClient({ spawn: spawnCoachDb });
     const globalCoach = createGlobalCoach({
       getSettings: effectiveSettings,
       matchesDir: join(userData(), "matches"),
       matches: () => store.list(),
       dirOf: (id) => store.dirOf(id),
-      store: createCoachStore(join(userData(), "coach")),
+      store: coachStore,
       db: coachDb,
       log: (line) => log.info(line),
       onProgress: (p) => page()?.webContents.send("gladlog:coach:progress", p),
       onChange: (c) => page()?.webContents.send("gladlog:coach:change", c),
     });
+    // once nobody is waiting for the window; what had no facts yet comes over
+    // at a later start
+    setTimeout(() => {
+      try {
+        const lobbies = store.roundLobbyMap();
+        const n = importOldChats({
+          matchesDir: join(userData(), "matches"),
+          dir: join(userData(), "coach"),
+          store: coachStore,
+          matchOf: (roundId) => lobbies.get(roundId)?.lobbyId ?? roundId,
+          dirOf: (id) => store.dirOf(id),
+        });
+        if (n > 0) log.info(`[coach] brought over ${n} single-match chats`);
+      } catch (e) {
+        log.warn(`[coach] old chats: ${String(e)}`);
+      }
+    }, 20_000);
     const icons = createIconCache({
       cacheDir: join(app.getPath("userData"), "icons"),
       // No network under E2E (visual regression): see iconCache's offline comment.
@@ -852,7 +866,6 @@ else {
       compare,
       analysis,
       learning,
-      chat: coachChat,
       coach: globalCoach,
       icons,
       exportImage: (opts) => exportReportImage({ ...opts, ...exportWindow() }),
