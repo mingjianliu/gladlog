@@ -1248,7 +1248,8 @@ export function makeReplayCooldown(
             ? "ready-modeled"
             : "on-cooldown-modeled",
         pressMs: previous,
-        readyMs: uncertain || pending ? null : modeledReady,
+        // (while the buff stands nobody can know when the cooldown will be over)
+        readyMs: uncertain || pending || begin?.kind === "running" ? null : modeledReady,
         ...(recheckMs !== undefined && {recheckMs}),
         ...(uncertain && spell.mayReturnEarly && !clockUncertain && !pending && next === undefined &&
           {variableRecovery:true}),

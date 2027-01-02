@@ -381,7 +381,7 @@ export function buildActionCooldown(
   const compressed = compressedSpendEvidence(u, combat.startTime);
   const identity = buildIdentityProbe(combat, u, (spend, query) => !!compressed(spend, query), evidence);
   const opening = buildOpeningProbe(combat, u);
-  const variable = buildVariableProbe(combat, u, compressed);
+  const variable = buildVariableProbe(combat, u, compressed, evidence.buffHeld);
   const atGate = gateRoster(combat.startTime, roundLinesOf(combat)).has(u.id);
   const core = new Set(HEALER_REACH_SPELLS[String(u.spec)] ?? []);
   const epoch = logInstantOf(combat, combat.startTime);

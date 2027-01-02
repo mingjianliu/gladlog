@@ -8,10 +8,17 @@ import {
   CombatUnitSpec,
   LogEvent,
 } from "@gladlog/parser-compat";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 
+import { setActionStack } from "../src/actionWindows/enable";
+import { stackCooldownAt } from "../src/actionWindows/stackProvider";
+import { ensureAnalysisData } from "../src/data/ensure";
 import { cdAvailableAt, cdSecondsUntilReady } from "../src/utils/cooldowns";
 import { makeReplayCooldown, STACK_EVIDENCE } from "../src/utils/replayCooldown";
+import {
+  backAtMs,
+  stackRoundOfUnit,
+} from "../src/utils/stackReadiness";
 import { makeAuraEvent } from "./ported/testHelpers";
 import { cast, entryOf, HERO, round, START } from "./support/stackRounds";
 
@@ -20,12 +27,22 @@ const at = (s: number) => START + s * 1000;
 const aura = (event: LogEvent, s: number) =>
   makeAuraEvent(event, STASIS, at(s), HERO, HERO, "BUFF");
 
-const evoker = (presses: Array<[number, number?]>) =>
+let restore = () => {};
+beforeAll(() => ensureAnalysisData());
+afterEach(() => {
+  restore();
+  restore = () => {};
+});
+
+const evoker = (
+  presses: Array<[number, number?]>,
+  talents: Array<{ id1: number; id2: number; count: number }> = [],
+) =>
   round(
     {
       spec: CombatUnitSpec.Evoker_Preservation,
       class: CombatUnitClass.Evoker,
-      info: { teamId: "0", talents: [] },
+      info: { teamId: "0", talents },
       spellCastEvents: presses.map(([s]) => cast(STASIS, s)),
       auraEvents: presses.flatMap(([s, end]) => [
         aura(LogEvent.SPELL_AURA_APPLIED, s),
@@ -93,5 +110,50 @@ describe("冷却从自己的增益结束才开始的按钮", () => {
   });
   it("产品的读者不带新栈证据:与原来相同", () => {
     expect(reads([[10, 22]], {}).of(101).state).toBe("ready-modeled");
+  });
+});
+
+// Flow State speeds cooldowns up: the replay says "unknown" while one runs and
+// the stack asks the ledger, which has read the whole round
+describe("会变的冷却:追责的读者不知道之后的事", () => {
+  const FLOW = [{ id1: 93256, id2: 115560, count: 2 }];
+  const answers = (presses: Array<[number, number?]>) => {
+    restore();
+    restore = setActionStack("D", { unknown: "drop" });
+    const combat = evoker(presses, FLOW);
+    const unit = combat.units[HERO]!;
+    return {
+      unit,
+      entry: entryOf(combat, STASIS),
+      at: (s: number) =>
+        stackCooldownAt(stackRoundOfUnit(unit)!, HERO, STASIS, at(s), HERO),
+    };
+  };
+  it("增益 16 秒或 22 秒结束,结束之前问到的都一样:没好,没有时刻", () => {
+    for (const s of [10.001, 10.05, 11, 15.9]) {
+      const a = answers([[10, 16]]).at(s);
+      expect(a).toEqual(answers([[10, 22]]).at(s));
+      expect(a!.state).toBe("down");
+      expect(a!.readyMs).toBeUndefined();
+    }
+  });
+  it("结束之后:没好,从结束起算的时刻", () => {
+    const { at: ask } = answers([[10, 22]]);
+    expect(ask(50)!.state).toBe("down");
+    expect(ask(111)).toMatchObject({ state: "down", readyMs: at(112) });
+    expect(ask(113)!.state).toBe("ready");
+  });
+  it("没有结束的记录、之后又按了一次:与没有那次按键时相同", () => {
+    for (const s of [50, 101, 124]) {
+      const a = answers([[10], [125]]).at(s);
+      expect(a).toEqual(answers([[10]]).at(s));
+      expect(a!.state).toBe("down");
+    }
+  });
+  it("印实际时刻的行仍是整回合的账", () => {
+    const { unit } = answers([[10, 22]]);
+    expect(
+      backAtMs(at(112), unit, STASIS, at(10) + 1, undefined, undefined, "logged"),
+    ).toBe(at(112));
   });
 });

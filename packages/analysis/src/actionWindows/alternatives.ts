@@ -118,7 +118,8 @@ export type AlternativeConstraint = {
   earliestFinishMs?: number | null;
   latestFinishMs?: number | null;
   /** `cooldown` only, beside an unknown: the return the ledger prices, for
-   * `stackProvider.ts` to state or not. The answer itself does not turn on it. */
+   * `stackProvider.ts` to state or not (Infinity: down, and nothing
+   * says until when). The answer itself does not turn on it. */
   priced?: { code: string; readyMs: number };
   code?: string;
   key: string;

@@ -652,7 +652,11 @@ function cooldownOf(
     if (states === "yes")
       answer =
         readyMs > ms
-          ? { state: "down", code: STATED_PRICE, readyMs }
+          ? {
+              state: "down",
+              code: STATED_PRICE,
+              ...(Number.isFinite(readyMs) && { readyMs }),
+            }
           : { state: "ready", code: STATED_PRICE };
     else
       answer = {

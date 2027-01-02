@@ -24,6 +24,7 @@ import {
   upToCooldownPctFor,
 } from "../data/talentScriptedCooldowns";
 import { nodeMaps } from "../data/talentStrings";
+import { cooldownBeginOf } from "../utils/auraEndCooldown";
 import { FORM_COOLDOWN_BUFF_PAIR_MS } from "../utils/castPress";
 import { CAST_ROW_LAG_MAX_MS } from "../utils/castRowLag";
 import {
@@ -901,6 +902,8 @@ export function buildVariableProbe(
   combat: AtomicArenaCombat,
   unit: ICombatUnit,
   compressedAt?: (spendMs: number, atMs: number) => unknown,
+  /** the action stack's (`ReplayEvidence.buffHeld`) */
+  buffHeld = false,
 ) {
   const loadout = talentsOf(unit);
   const known =
@@ -990,6 +993,23 @@ export function buildVariableProbe(
         past.timestamp
     )
       return undefined;
+    // A cooldown that waits for its buff: the ledger has the press's price off
+    // the whole round, the end of the buff included. Until the rows before this
+    // instant show that end the button is down and its return has no date; where
+    // they do not show the buff either, nothing is said.
+    const begin = buffHeld
+      ? cooldownBeginOf(actor, id, past.timestamp, ms)
+      : undefined;
+    if (begin && begin.kind !== "ended")
+      return begin.kind === "running" || justPressed
+        ? {
+            state: "unknown",
+            code: PRICED_RETURN,
+            reason: "The cooldown starts when the button's own buff ends, and no end of it is logged by now",
+            refs: [`${unit.id}@${past.timestamp}/${id}`, `L${past.logLine.lineIndex}`],
+            readyMs: Infinity,
+          }
+        : undefined;
     const reductions =
       entry.chargeEffects?.reductions ??
       entry.casts.flatMap((c) => c.reductions ?? []);
