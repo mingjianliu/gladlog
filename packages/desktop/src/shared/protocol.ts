@@ -144,6 +144,8 @@ export const MANAGED_WS_PASSWORD_REDACTED =
 /** Read-back sentinel for the DeepSeek API key (same pattern as
  * API_KEY_REDACTED). */
 export const DEEPSEEK_KEY_REDACTED = "__gladlog_deepseek_key_set__";
+/** The same for the OpenAI API key. */
+export const OPENAI_KEY_REDACTED = "__gladlog_openai_key_set__";
 /** Default OBS 28+ websocket address (single-source, shared by the renderer
  * placeholder and the main-process connection). */
 export const DEFAULT_OBS_WS_URL = "ws://127.0.0.1:4455";

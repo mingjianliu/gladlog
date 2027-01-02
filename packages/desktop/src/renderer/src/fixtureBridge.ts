@@ -36,6 +36,7 @@ export function installFixtureBridge(): void {
     wowDirectory: null,
     anthropicApiKey: null,
     deepseekApiKey: null,
+    openaiApiKey: null,
     aiModels: {},
     aiBackend: "anthropic",
     aiBackendCommand: null,

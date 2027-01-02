@@ -21,7 +21,9 @@ import {
   AI_BACKENDS,
   AI_MODELS,
   type AiBackend,
+  type ApiKeyField,
   BACKEND_CLI_TOOL,
+  hasApiKey,
   resolveAiCommand,
   resolveAiModel,
 } from "../../../../shared/aiModels";
@@ -217,8 +219,7 @@ export function StructuredAnalysisPanel({
   const [aiSettings, setAiSettings] = useState<Partial<
     Pick<
       GladlogSettings,
-      | "anthropicApiKey"
-      | "deepseekApiKey"
+      | ApiKeyField
       | "aiBackend"
       | "aiModels"
       | "aiBackendCommand"
@@ -944,9 +945,7 @@ export function StructuredAnalysisPanel({
         resolveAiCommand(aiSettings ?? {}, b) !== null ||
         cliDetected?.[b] != null
       );
-    if (b === "anthropic") return !!aiSettings?.anthropicApiKey;
-    if (b === "deepseek") return !!aiSettings?.deepseekApiKey;
-    return false;
+    return hasApiKey(aiSettings ?? {}, b);
   };
 
   // Is *any* backend usable? Drives the demo offer (UI review #7). CLI

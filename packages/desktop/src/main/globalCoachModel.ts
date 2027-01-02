@@ -1,5 +1,6 @@
-import type { AiBackend } from "../shared/aiModels";
-import { isCliAiBackend } from "../shared/aiModels";
+import { createHash } from "node:crypto";
+
+import { type AiBackend, isCliAiBackend } from "../shared/aiModels";
 import type { CoachConversation, CoachMessage } from "../shared/globalCoach";
 import type { Language } from "../shared/i18n/index";
 import {
@@ -8,6 +9,7 @@ import {
   resolveAiClient,
 } from "./ai";
 import { API_MAX_TOKENS } from "./aiBudgets";
+import { classifyAiError } from "./aiErrors";
 import { startCliSession } from "./cliSession";
 import {
   type CliChatBackend,
@@ -44,7 +46,7 @@ export function trimTranscript(
 ): CoachMessage[] {
   let size = transcript.reduce((n, m) => n + sizeOf(m), 0);
   if (size <= limit) return transcript;
-  let kept = transcript.map(({ blocks: _, ...m }): CoachMessage => m);
+  let kept = transcript.map(({ blocks: _b, from: _f, ...m }): CoachMessage => m);
   size = kept.reduce((n, m) => n + sizeOf(m), 0);
   for (const turnId of new Set(kept.map((m) => m.turnId))) {
     if (size <= limit || turnId === current) break;
@@ -84,6 +86,9 @@ export function openTalk(o: {
       ? o.session.id
       : null;
 
+  // thinking is refused by another model, and behind other instructions
+  const from = `${backend}:${model}:${createHash("sha256").update(system).digest("hex").slice(0, 16)}`;
+
   const keep = (text: string, reply: string, blocks?: unknown[]) =>
     transcript.push(
       { turnId, role: "user", content: text },
@@ -91,7 +96,7 @@ export function openTalk(o: {
         turnId,
         role: "assistant",
         content: reply,
-        ...(blocks ? { blocks, model } : {}),
+        ...(blocks ? { blocks, from } : {}),
       },
     );
 
@@ -143,29 +148,49 @@ export function openTalk(o: {
         keep(text, reply);
         return reply;
       }
-      let reply = "";
-      let blocks: unknown[] | undefined;
-      for await (const ev of client.stream({
-        model,
-        max_tokens: API_MAX_TOKENS.globalCoach,
-        system,
-        ongoing: true,
-        messages: [
-          ...transcript.map((m) => ({
-            role: m.role,
-            content: m.content,
-            ...(m.blocks && m.model === model ? { blocks: m.blocks } : {}),
-          })),
-          { role: "user" as const, content: text },
-        ],
-        signal,
-      })) {
-        if (ev.delta) reply += ev.delta;
-        if (ev.blocks) blocks = ev.blocks;
-        if (ev.usage) o.onUsage?.(ev.usage);
+      const once = async (withThinking: boolean) => {
+        let reply = "";
+        let blocks: unknown[] | undefined;
+        for await (const ev of client.stream({
+          model,
+          max_tokens: API_MAX_TOKENS.globalCoach,
+          system,
+          ongoing: true,
+          messages: [
+            ...transcript.map((m) => ({
+              role: m.role,
+              content: m.content,
+              ...(withThinking && m.blocks && m.from === from
+                ? { blocks: m.blocks }
+                : {}),
+            })),
+            { role: "user" as const, content: text },
+          ],
+          signal,
+        })) {
+          if (ev.delta) reply += ev.delta;
+          if (ev.blocks) blocks = ev.blocks;
+          if (ev.usage) o.onUsage?.(ev.usage);
+        }
+        return { reply, blocks };
+      };
+      const thought = transcript.some((m) => m.blocks && m.from === from);
+      let said: Awaited<ReturnType<typeof once>>;
+      try {
+        said = await once(true);
+      } catch (e) {
+        // it may not take its own thinking back (another key's account, say):
+        // the words alone do
+        if (signal.aborted || !thought || classifyAiError(e).code !== "rejected")
+          throw e;
+        for (const m of transcript) {
+          delete m.blocks;
+          delete m.from;
+        }
+        said = await once(false);
       }
-      keep(text, reply, blocks);
-      return reply;
+      keep(text, said.reply, said.blocks);
+      return said.reply;
     },
     session: () => (sessionId ? { backend, model, id: sessionId } : null),
   };

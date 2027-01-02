@@ -14,6 +14,7 @@ The release procedure is documented in `.claude/skills/release`.
 - `1ccdc15a7` Replay shows the last sample in each millisecond and keeps tied timeline extremes in log order.
 - `72f8343d5` A refused control with multiple effects can still show the demon-form explanation when another effect failed first.
 - The app keeps the facts it computed for every round beside the match, about 0.2 MB per round, and rebuilds them in the background after an update. Reports and coach answers keep a copy of the events they cite. Nothing in the app reads the stored facts yet; they are for questions across matches.
+- AI analysis works with an OpenAI API key. Model lists are current as of 2027-01-02: Claude Opus 5.6 and Sonnet 5.6, GPT-6.3-Astra (now the Codex default), Gemini Helium, and CodeBuddy's new models. The two DeepSeek names that DeepSeek discontinued are gone; a setting that still holds one uses DeepSeek V4.1 Flash.
 
 ## v0.3.2 (2026-12-17)
 

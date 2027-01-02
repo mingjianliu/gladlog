@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import {
   type AiBackend,
   type AiModelSelection,
+  hasApiKey,
   isCliAiBackend,
   resolveAiModel,
 } from "../shared/aiModels";
@@ -106,9 +107,7 @@ export function createGlobalCoach(deps: {
     const s = deps.getSettings();
     const backend = backendOf(s);
     if (isCliAiBackend(backend)) return true;
-    return Boolean(
-      backend === "deepseek" ? s.deepseekApiKey : s.anthropicApiKey,
-    );
+    return hasApiKey(s, backend);
   };
 
   const view = (c: CoachConversation): CoachConversationView => {

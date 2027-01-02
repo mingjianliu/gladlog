@@ -61,14 +61,14 @@ export const enErrors = {
     "Internal error: an argument passed to {file} (a .cmd/.bat run through cmd.exe) contains a cmd.exe metacharacter (one of & | ^ % < >). cmd.exe would re-parse it as command syntax rather than literal text, so it was not run. Content like this must be written to a file first, with only the file path passed in argv.",
   "errors.ai.cmdUnbalancedQuote":
     "Internal error: an argument passed to {file} (a .cmd/.bat run through cmd.exe) contains an unbalanced double quote. cmd.exe would shift every following argument boundary when re-parsing it, so it was not run.",
-  "errors.deepseek.timeout":
-    "DeepSeek timed out: the request did not finish within {seconds}s",
-  "errors.deepseek.stallConnect":
-    "DeepSeek stream stalled: no response within {seconds}s of connecting",
-  "errors.deepseek.stallStream":
-    "DeepSeek stream stalled: no new data for {seconds}s",
-  "errors.deepseek.earlyEnd":
-    "DeepSeek stream ended early (no [DONE]): the server disconnected and the output may be truncated, so it was treated as a failure",
+  "errors.api.timeout":
+    "{provider} timed out: the request did not finish within {seconds}s",
+  "errors.api.stallConnect":
+    "{provider} stream stalled: no response within {seconds}s of connecting",
+  "errors.api.stallStream":
+    "{provider} stream stalled: no new data for {seconds}s",
+  "errors.api.earlyEnd":
+    "{provider} stream ended early (no {end}): the server disconnected and the output may be truncated, so it was treated as a failure",
   "errors.chat.seedNoSession": "Seeding did not capture a session id",
   "errors.obs.authUnknown":
     "OBS authentication state unknown (a config field is missing or its format changed), so a password may be needed; tried connecting with the password that was found",

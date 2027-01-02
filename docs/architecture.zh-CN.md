@@ -157,6 +157,7 @@ worker 内部(`src/worker/`):
 | `localAiBackends.ts`              | `claude` / `agy` / `codex` 三个 CLI 后端:纯 argv spawn(不过 shell)、300 秒超时、prompt 落盘中转、失败时附版本线索                          | `os.tmpdir()` 下的临时中转目录                                       |
 | `cliDetect.ts`                    | 找 CLI 可执行文件:先 PATH,再常见安装目录;5 秒超时的轻量 `--version` 探测                                                                   | 无(进程内 memo)                                                      |
 | `deepseekClient.ts`               | DeepSeek 官方 API(OpenAI 兼容 SSE);整体 + 停滞双看门狗;抠掉错误文本里的 key                                                                | 无                                                                   |
+| `openaiClient.ts`                 | OpenAI 官方 API(Responses,SSE),用用户自己的 key;与 DeepSeek 共用 `apiWatch.ts` 的时限和抠 key                                          | 无                                                                   |
 | `obsClient.ts`                    | 收敛到最小的 OBS websocket 面,好让 `recorder.ts` 全走 fake 单测                                                                            | 无                                                                   |
 | `obsAutoConfig.ts`                | 读 OBS 28+ 自己的 websocket 配置 JSON,省得用户手抄密码。**只读** —— OBS 退出时会回写整个文件                                               | 无                                                                   |
 | `aiDebugLog.ts`                   | 最近 10 次 AI 调用(prompt + 原始返回)的内存环形日志,供开发者页用。刻意不落盘                                                               | 无                                                                   |
@@ -180,6 +181,7 @@ worker 内部(`src/worker/`):
 - `anthropic` —— 官方 API,走 `@anthropic-ai/sdk` 流式。
 - `claudeCli` / `agy` / `codex` —— 拉起本地 CLI。参数一律以数组传(绝不拼 shell 字符串),所以 prompt 里的对局数据永远不会被 shell 解释。Windows 上超过 `WIN_ARGV_PROMPT_LIMIT = 30,000` 字符的 prompt 会落到 `os.tmpdir()` 下的文件中转;超过一小时的陈旧中转文件每进程清扫一次。
 - `deepseek` —— 官方 API,OpenAI 兼容 SSE。注意这一条会把 prompt 送出机器。
+- `openai` —— OpenAI 官方 API(Responses),`store: false`。同样会把 prompt 送出机器。
 
 托管后端没配 key 时 `resolveAiClient` 返回 `null`,调用方服务据此退回确定性输出,而不是报错。
 
@@ -681,9 +683,9 @@ interface AnalysisSlot<T> {
 
 ### 9.6 密钥绝不跨 IPC 边界
 
-`GladlogSettings` 有三个密钥字段(`anthropicApiKey`、`deepseekApiKey`、`obsWebsocketPassword`)。落盘时用 Electron 的 `safeStorage` 加密(对没有 keyring 的平台有一个有记录的 no-op 降级)。过 IPC 时,`redactSettings` 把每个替换成哨兵常量(`API_KEY_REDACTED` 及同族,定义在 `shared/protocol.ts`)—— renderer 只知道「有没有配」这一个事实。回来的路上,`sanitizeSettingsPatch` 认出哨兵并保留已存的真值。
+`GladlogSettings` 的密钥字段包括(`anthropicApiKey`、`deepseekApiKey`、`openaiApiKey`、`obsWebsocketPassword`)。落盘时用 Electron 的 `safeStorage` 加密(对没有 keyring 的平台有一个有记录的 no-op 降级)。过 IPC 时,`redactSettings` 把每个替换成哨兵常量(`API_KEY_REDACTED` 及同族,定义在 `shared/protocol.ts`)—— renderer 只知道「有没有配」这一个事实。回来的路上,`sanitizeSettingsPatch` 认出哨兵并保留已存的真值。
 
-两个相关取舍:`aiDebugLog.ts` 只在内存里保留 prompt、绝不落盘,因为 prompt 含对局细节;`deepseekClient.ts` 在上游错误体可能到达 UI 报错横幅之前,先把配置的 key 本体和任何 `sk-…` 形态令牌抠掉。
+两个相关取舍:`aiDebugLog.ts` 只在内存里保留 prompt、绝不落盘,因为 prompt 含对局细节;`apiWatch.ts` 在上游错误体可能到达 UI 报错横幅之前,先把配置的 key 本体和任何 `sk-…` 形态令牌抠掉。
 
 `vod://` 协议处理器同样不是通用文件读取口:只有当某个路径确实出现在录像索引里,它才会提供该文件。
 

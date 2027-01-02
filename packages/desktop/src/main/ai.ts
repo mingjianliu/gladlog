@@ -17,6 +17,7 @@ import {
   codexClientFactory,
   stopAllCliCalls,
 } from "./localAiBackends";
+import { openaiClientFactory } from "./openaiClient";
 
 /**
  * Called from the quitLifecycle exit hook (#21 item9, a completeness fix rather
@@ -42,8 +43,8 @@ export interface AiMessage {
    * API): a CLI joins what it gets into one prompt. */
   role: "user" | "assistant";
   content: string;
-  /** An Anthropic reply as it came, thinking included: sent in place of
-   * `content`. */
+  /** An API's reply as it came, thinking included: sent in place of
+   * `content`, to the same API. */
   blocks?: unknown[];
 }
 
@@ -55,8 +56,8 @@ export interface AnthropicLike {
      * prepend it to the prompt. */
     system?: string;
     messages: AiMessage[];
-    /** Anthropic API only: this conversation goes on. What is sent is cached
-     * for the next request, and the reply's `blocks` come at the end. */
+    /** API only: this conversation goes on. What is sent is cached for the
+     * next request, and the reply's `blocks` come at the end. */
     ongoing?: boolean;
     /** coach chat (2026-08-02 spec): claudeCli only -- the caller generates a
      * UUID, the factory appends `--session-id <hint>` and yields
@@ -126,10 +127,11 @@ import type { Language } from "../shared/i18n/index";
 export interface AiClientSettings {
   anthropicApiKey: string | null;
   deepseekApiKey?: string | null;
+  openaiApiKey?: string | null;
   aiBackend?: AiBackend | null;
   aiBackendCommand?: string | null;
   aiBackendCommands?: AiBackendCommands;
-  /** UI language: the local / DeepSeek clients throw their errors in it. */
+  /** UI language: the local / DeepSeek / OpenAI clients throw their errors in it. */
   language?: Language | null;
 }
 
@@ -156,6 +158,10 @@ export function resolveAiClient(
   if (backend === "deepseek")
     return settings.deepseekApiKey
       ? deepseekClientFactory(settings.deepseekApiKey, fetch, lang)
+      : null;
+  if (backend === "openai")
+    return settings.openaiApiKey
+      ? openaiClientFactory(settings.openaiApiKey, fetch, lang)
       : null;
   if (!settings.anthropicApiKey) return null;
   return (anthropicFactory ?? realClientFactory)(settings.anthropicApiKey);

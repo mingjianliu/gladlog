@@ -161,6 +161,54 @@ describe("API key", () => {
     expect(t.session()).toBeNull();
   });
 
+  it("思考被拒收(比如换了 key):去掉思考重发一次,之后也不再带", async () => {
+    const bodies: { messages: { content: unknown }[] }[] = [];
+    vi.stubGlobal("fetch", async (_u: unknown, init: RequestInit) => {
+      bodies.push(JSON.parse(String(init.body)));
+      return bodies.length === 2
+        ? new Response('{"type":"error","error":{"type":"invalid_request_error","message":"thinking block"}}', { status: 400, headers: { "content-type": "application/json" } })
+        : reply("r");
+    });
+    const transcript: CoachMessage[] = [];
+    const t = anthropic({ transcript })!;
+    await t.say("one", signal);
+    expect(await t.say("two", signal)).toBe("r");
+    expect(bodies).toHaveLength(3);
+    expect(Array.isArray(bodies[1]!.messages[1]!.content)).toBe(true);
+    expect(bodies[2]!.messages[1]!.content).toBe("r");
+    expect(transcript[1]!.blocks).toBeUndefined();
+  });
+
+  it("指令变了(应用更新、换语言):旧的思考不带", async () => {
+    let body: { messages: { content: unknown }[] } | undefined;
+    vi.stubGlobal("fetch", async (_u: unknown, init: RequestInit) => {
+      body = JSON.parse(String(init.body));
+      return reply("r");
+    });
+    const transcript: CoachMessage[] = [];
+    await anthropic({ transcript })!.say("one", signal);
+    await anthropic({ transcript, system: "SYS2" })!.say("two", signal);
+    expect(body!.messages[1]!.content).toBe("r");
+  });
+
+  it("OpenAI:同样带全部来回和思考", async () => {
+    const bodies: { input: unknown[] }[] = [];
+    const output = [{ type: "reasoning", encrypted_content: "E" }, { type: "message", role: "assistant", content: [{ type: "output_text", text: "r" }] }];
+    vi.stubGlobal("fetch", async (_u: unknown, init: RequestInit) => {
+      bodies.push(JSON.parse(String(init.body)));
+      return new Response(
+        `data: {"type":"response.output_text.delta","delta":"r"}\n\ndata: ${JSON.stringify({ type: "response.completed", response: { output } })}\n\n`,
+      );
+    });
+    const t = openTalk({
+      ...base, backend: "openai", model: "gpt-6.2-sol", session: null, transcript: [],
+      settings: { anthropicApiKey: null, openaiApiKey: "k" },
+    })!;
+    await t.say("one", signal);
+    await t.say("two", signal);
+    expect(bodies[1]!.input).toEqual([...bodies[0]!.input, ...output, { role: "user", content: "two" }]);
+  });
+
   it("换了模型:旧的思考不带,文字照带", async () => {
     let body: { messages: unknown[] } | undefined;
     vi.stubGlobal("fetch", async (_u: unknown, init: RequestInit) => {
@@ -169,7 +217,7 @@ describe("API key", () => {
     });
     const transcript: CoachMessage[] = [
       { turnId: "t1", role: "user", content: "Q1" },
-      { turnId: "t1", role: "assistant", content: "A1", model: "claude-opus-5", blocks: [{ type: "thinking" }] },
+      { turnId: "t1", role: "assistant", content: "A1", from: "anthropic:claude-opus-5:x", blocks: [{ type: "thinking" }] },
     ];
     await anthropic({ transcript })!.say("Q2", signal);
     expect(body!.messages[1]).toEqual({ role: "assistant", content: "A1" });

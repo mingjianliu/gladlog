@@ -60,12 +60,12 @@ export const zhErrors = {
     "内部错误:传给 {file}(经 cmd.exe 执行的 .cmd/.bat)的参数含 cmd.exe 元字符(& | ^ % < > 之一)——cmd.exe 重新解析 argv 时会把它当命令 语法而非字面文本,已拒绝执行。这类内容必须先落盘,argv 只传文件路径。",
   "errors.ai.cmdUnbalancedQuote":
     "内部错误:传给 {file}(经 cmd.exe 执行的 .cmd/.bat)的参数含不平衡的 双引号——cmd.exe 重新解析时会让后续参数边界整体错位,已拒绝执行。",
-  "errors.deepseek.timeout": "DeepSeek 超时:请求整体超过 {seconds}s 未完成",
-  "errors.deepseek.stallConnect":
-    "DeepSeek 流停滞:连接阶段超过 {seconds}s 未收到响应",
-  "errors.deepseek.stallStream": "DeepSeek 流停滞:超过 {seconds}s 未收到新数据",
-  "errors.deepseek.earlyEnd":
-    "DeepSeek 流异常提前结束(未收到 [DONE]):服务端提前断连,输出可能被截断,已按失败处理",
+  "errors.api.timeout": "{provider} 超时:请求整体超过 {seconds}s 未完成",
+  "errors.api.stallConnect":
+    "{provider} 流停滞:连接阶段超过 {seconds}s 未收到响应",
+  "errors.api.stallStream": "{provider} 流停滞:超过 {seconds}s 未收到新数据",
+  "errors.api.earlyEnd":
+    "{provider} 流异常提前结束(未收到 {end}):服务端提前断连,输出可能被截断,已按失败处理",
   "errors.chat.seedNoSession": "播种未捕获到会话 id",
   "errors.obs.authUnknown":
     "OBS 鉴权状态未知(配置字段缺失或格式有变),可能需要密码;已尝试携带读到的密码连接",

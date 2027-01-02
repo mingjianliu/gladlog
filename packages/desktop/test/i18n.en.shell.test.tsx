@@ -286,8 +286,8 @@ describe("英文模式:设置页不漏中文(语言行除外)", () => {
     });
   }
 
-  it("模型下拉的标注走词典(DeepSeek)", async () => {
-    install({ aiBackend: "deepseek" });
+  it("模型下拉的标注走词典(CodeBuddy)", async () => {
+    install({ aiBackend: "codebuddy" });
     render(
       <LangProvider>
         <SettingsPanel />
@@ -296,12 +296,34 @@ describe("英文模式:设置页不漏中文(语言行除外)", () => {
     const select = (await screen.findByRole("combobox", {
       name: "Model",
     })) as HTMLSelectElement;
-    expect([...select.options].map((o) => o.textContent)).toEqual([
-      "DeepSeek V4.1 Flash",
-      "DeepSeek V4 Pro",
-      "DeepSeek V3 (chat, fast)",
-      "DeepSeek R1 (reasoner, slow)",
-    ]);
+    const shown = [...select.options].map((o) => o.textContent);
+    expect(shown).toContain("DeepSeek-V4-Flash (x0.17, fast)");
+    expect(shown.join()).not.toMatch(/\p{sc=Han}/u);
+  });
+
+  it("OpenAI API:填 key、存的是去掉空格的、能清除", async () => {
+    install({ aiBackend: "openai" });
+    const { save } = (
+      window as unknown as {
+        __gladlogFixture: { settings: { save: ReturnType<typeof vi.fn> } };
+      }
+    ).__gladlogFixture.settings;
+    render(
+      <LangProvider>
+        <SettingsPanel />
+      </LangProvider>,
+    );
+    fireEvent.change(await screen.findByLabelText("OpenAI API key"), {
+      target: { value: "  sk-proj-x " },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save OpenAI key" }));
+    await waitFor(() =>
+      expect(save).toHaveBeenLastCalledWith({ openaiApiKey: "sk-proj-x" }),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /clear/i }));
+    await waitFor(() =>
+      expect(save).toHaveBeenLastCalledWith({ openaiApiKey: null }),
+    );
   });
 
   it("托管 OBS 未安装:下载说明", async () => {

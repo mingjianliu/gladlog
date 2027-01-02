@@ -3,6 +3,7 @@ import type { AnthropicLike } from "./ai";
 import { AI_CALL_TIMEOUT_MS, AI_STALL_MS } from "./aiBudgets";
 import { AiError, codeOfStatus } from "./aiErrors";
 import { sendRequest } from "./aiQuit";
+import { raceAgainstWatchdogs, scrubSecrets } from "./apiWatch";
 
 /** Official DeepSeek API backend (OpenAI-compatible chat/completions, SSE
  * streaming). Node 20 has fetch built in, so no new dependency. Note: this is
@@ -85,75 +86,6 @@ function parseSseLine(
   }
 }
 
-// Generic sk-xxxx shaped token (the common key prefix of DeepSeek/OpenAI-
-// compatible providers).
-const GENERIC_KEY_RE = /sk-[A-Za-z0-9]+/g;
-
-/** An upstream error body may echo back the request headers (including
- * Authorization) — passing it through verbatim would put key fragments into the
- * UI error banner. Strip the configured key itself plus any sk-xxxx shaped
- * token before rethrowing. */
-export function scrubSecrets(text: string, key: string): string {
-  let out = text;
-  if (key) out = out.split(key).join("[REDACTED]");
-  return out.replace(GENERIC_KEY_RE, "[REDACTED]");
-}
-
-/**
- * Races `work` against two watchdogs, the overall timeout and the stall
- * timeout: whichever settles first wins. An empty catch is attached to `work`
- * up front so that, if it settles after a watchdog already fired, it does not
- * become an unhandledRejection (common with the late rejection of a mocked or
- * real fetch after abort). `stage` only affects the error wording (connect
- * phase vs mid-stream); the behavior is identical.
- */
-async function raceAgainstWatchdogs<T>(
-  work: Promise<T>,
-  overallDeadline: number,
-  stallMs: number,
-  stage: "connect" | "stream",
-  lang: Language,
-): Promise<T> {
-  work.catch(() => {});
-  const overallMs = Math.max(0, overallDeadline - Date.now());
-  let overallTimer: ReturnType<typeof setTimeout> | undefined;
-  let stallTimer: ReturnType<typeof setTimeout> | undefined;
-  const overallPromise = new Promise<never>((_, reject) => {
-    overallTimer = setTimeout(() => {
-      reject(
-        new AiError(
-          translate(lang, "errors.deepseek.timeout", {
-            seconds: AI_CALL_TIMEOUT_MS / 1000,
-          }),
-          "timeout",
-        ),
-      );
-    }, overallMs);
-  });
-  const stallPromise = new Promise<never>((_, reject) => {
-    stallTimer = setTimeout(() => {
-      reject(
-        new AiError(
-          translate(
-            lang,
-            stage === "connect"
-              ? "errors.deepseek.stallConnect"
-              : "errors.deepseek.stallStream",
-            { seconds: stallMs / 1000 },
-          ),
-          "timeout",
-        ),
-      );
-    }, stallMs);
-  });
-  try {
-    return await Promise.race([work, overallPromise, stallPromise]);
-  } finally {
-    clearTimeout(overallTimer);
-    clearTimeout(stallTimer);
-  }
-}
-
 // Abort leftover connections on quit (quitLifecycle #21 item9): track the
 // currently active AbortControllers at module level and abort them explicitly
 // before the process exits, rather than relying on connections dying once the
@@ -226,6 +158,7 @@ export function deepseekClientFactory(
           AI_STALL_MS,
           "connect",
           lang,
+          "DeepSeek",
         );
       } catch (e) {
         controller.abort();
@@ -240,6 +173,7 @@ export function deepseekClientFactory(
           AI_STALL_MS,
           "stream",
           lang,
+          "DeepSeek",
         ).catch(() => "");
         controller.abort();
         activeControllers.delete(controller);
@@ -279,6 +213,7 @@ export function deepseekClientFactory(
             AI_STALL_MS,
             "stream",
             lang,
+            "DeepSeek",
           );
           if (done) {
             // First call decoder.decode() with no argument as a final flush:
@@ -321,7 +256,10 @@ export function deepseekClientFactory(
             }
             if (!sawDone) {
               throw new AiError(
-                translate(lang, "errors.deepseek.earlyEnd"),
+                translate(lang, "errors.api.earlyEnd", {
+                  provider: "DeepSeek",
+                  end: "[DONE]",
+                }),
                 "cutOff",
               );
             }

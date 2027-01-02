@@ -51,7 +51,7 @@ gladlog 可以用中文或英文,由一个设置决定。
 
 ## AI 分析视图(可选)
 
-1. 设置页选一个后端:填 API key(Anthropic 或 DeepSeek),或用你本机已有的 CLI(Claude Code / agy / Codex)—— 后者不用 key;
+1. 设置页选一个后端:填 API key(Anthropic、OpenAI 或 DeepSeek),或用你本机已有的 CLI(Claude Code / agy / Codex)—— 后者不用 key;
 2. 点「结构化分析」—— 生成过程中显示当前步骤和已用时间,内容核对完才显示;结果是若干条按严重度分级的 findings。
 
 **每条 finding 都可验证**:「Evidence」在时间条上点亮它引用的事件;「▶ 回放此刻」直接跳到回放里那一秒。AI 只允许引用对局里确实发生的事件(引用不实的条目会被自动丢弃)。
@@ -66,7 +66,7 @@ gladlog 可以用中文或英文,由一个设置决定。
 ## 设置
 
 - **WoW 目录**:换目录即重启监控。
-- **AI 后端**。可用 API key 连接 Anthropic 或 DeepSeek，也可使用 Claude、agy、Codex 或 CodeBuddy 的 CLI。每个后端各自记住所选模型。应用会自动检测 CLI 路径，也会按后端记住手动配置的路径。
+- **AI 后端**。可用 API key 连接 Anthropic、OpenAI 或 DeepSeek，也可使用 Claude、agy、Codex 或 CodeBuddy 的 CLI。每个后端各自记住所选模型。应用会自动检测 CLI 路径，也会按后端记住手动配置的路径。
 - **Codex**。安装 [Codex CLI](https://developers.openai.com/codex/cli)，然后在终端运行 `codex login` 并用 ChatGPT 账号登录。在「设置 → AI 分析」选择「Codex(本地)」和模型。如果没有检测到 CLI，可以填写可执行文件的完整路径。对局报告里的「选用其他模型分析」也可选择可用的 Codex 模型。
 - **API key**。密钥加密落盘，界面只显示是否已配置，可随时清除。所选服务商会处理对局摘要，通过本地 CLI 发出的请求也一样。
 - **语言**(页面最上面):中文 / English,界面和 AI 回复都用它(见[语言](#语言))。

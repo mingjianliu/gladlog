@@ -51,7 +51,7 @@ The arena is on the left (real minimap, movement trails, obstacles), the GCD swi
 
 ## AI analysis view (optional)
 
-1. Pick a backend on the settings page: an API key (Anthropic or DeepSeek), or a local CLI you already have (Claude Code, agy, or Codex) which needs no key.
+1. Pick a backend on the settings page: an API key (Anthropic, OpenAI or DeepSeek), or a local CLI you already have (Claude Code, agy, or Codex) which needs no key.
 2. Click **Structured analysis** — while it runs you see the current step and the elapsed time; the text appears only after it has been checked. The result is a set of findings graded by severity.
 
 **Every finding is verifiable**: "Evidence" highlights the events it cites on the timeline, and "▶ replay this moment" jumps straight to that second in the replay. The AI is only allowed to cite events that actually occurred in the match; findings with citations that don't check out are discarded automatically.
@@ -66,7 +66,7 @@ Three time ranges — today / 7 days / all: match count and win rate, rating cur
 ## Settings
 
 - **WoW folder**: changing it restarts the watcher.
-- **AI backend**. Choose Anthropic or DeepSeek with an API key, or Claude, agy, Codex, or CodeBuddy with its CLI. Each backend remembers its model. The app detects CLI paths automatically and remembers manual paths per backend.
+- **AI backend**. Choose Anthropic, OpenAI or DeepSeek with an API key, or Claude, agy, Codex, or CodeBuddy with its CLI. Each backend remembers its model. The app detects CLI paths automatically and remembers manual paths per backend.
 - **Codex**. Install the [Codex CLI](https://developers.openai.com/codex/cli), then run `codex login` in a terminal and sign in with ChatGPT. Under **Settings → AI analysis**, choose **Codex (local)** and select a model. If detection fails, enter the full path to the CLI. You can also pick an available Codex model from the match report's **Analyze with another model** menu.
 - **API key**. Keys are encrypted on disk and the UI only shows whether a key is configured. You can clear a key at any time. The selected provider processes the match summary, including when the request is sent through its local CLI.
 - **Language** (top of the page): Chinese or English, for the interface and the AI replies alike (see [Language](#language)).

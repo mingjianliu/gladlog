@@ -178,7 +178,7 @@ describe("SettingsStore + safeStorage", () => {
     expect(store.get().anthropicApiKey).toBe("sk-secret");
 
     // Saving a secret field again must not warn a second time.
-    store.save({ deepseekApiKey: "ds-secret" });
+    store.save({ deepseekApiKey: "ds-secret", openaiApiKey: "oa-secret" });
     const unavailableWarnings = warns.filter(
       (w) => w.kind === "encryption-unavailable",
     );

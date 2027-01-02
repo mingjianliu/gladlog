@@ -157,6 +157,7 @@ Messages back to main are the `WorkerToMain` union in `src/shared/protocol.ts`: 
 | `localAiBackends.ts`               | `claude` / `agy` / `codex` CLI backends: argv-only spawn (no shell), 300 s timeout, prompt spill files, version hints on failure                | temp spill dirs under `os.tmpdir()`                                       |
 | `cliDetect.ts`                     | Finds the CLI binaries: PATH first, then well-known install locations; light `--version` probe with 5 s timeout                                 | none (memoised in process)                                                |
 | `deepseekClient.ts`                | DeepSeek official API (OpenAI-compatible SSE); overall + stall watchdogs; scrubs API keys out of error text                                     | none                                                                      |
+| `openaiClient.ts`                  | OpenAI API (Responses, SSE) with the user's own key; shares the time limits and key scrubbing of `apiWatch.ts` with DeepSeek                    | none                                                                      |
 | `obsClient.ts`                     | Minimal OBS websocket surface so `recorder.ts` can be tested against a fake                                                                     | none                                                                      |
 | `obsAutoConfig.ts`                 | Reads OBS 28+'s own websocket config JSON so the user doesn't have to copy the password by hand. **Read-only** — OBS rewrites that file on exit | none                                                                      |
 | `aiDebugLog.ts`                    | In-memory ring of the last 10 AI calls (prompt + raw response) for the developer panel. Deliberately never written to disk                      | none                                                                      |
@@ -175,11 +176,12 @@ Three patterns recur and are worth internalising:
 
 ### The AI backends
 
-Five backends, enumerated once in `src/shared/aiModels.ts` (`AI_BACKENDS`, `AI_MODELS`, `AI_DEFAULT_MODEL`, `resolveAiModel`, `BACKEND_CLI_TOOL`), consumed by the settings store, the two AI services, and the settings panel. That file lives in `shared/` for a **build** reason, not tidiness: the renderer must never value-import from `main/*`, because Rollup then drags `fs`/`path` into the browser bundle. That failure only shows up in `electron-vite build` — local vitest and `tsc` both pass.
+The backends are enumerated once in `src/shared/aiModels.ts` (`AI_BACKENDS`, `AI_MODELS`, `AI_DEFAULT_MODEL`, `resolveAiModel`, `BACKEND_CLI_TOOL`), and consumed by the settings store, the two AI services, and the settings panel. That file lives in `shared/` for a **build** reason, not tidiness: the renderer must never value-import from `main/*`, because Rollup then drags `fs`/`path` into the browser bundle. That failure only shows up in `electron-vite build` — local vitest and `tsc` both pass.
 
 - `anthropic` — official API via `@anthropic-ai/sdk`, streaming.
 - `claudeCli` / `agy` / `codex` — spawn a local CLI. Arguments are always passed as an array (never a shell string), so match data in a prompt can never be interpreted by a shell. On Windows, prompts over `WIN_ARGV_PROMPT_LIMIT = 30,000` characters spill to a file under `os.tmpdir()`; stale spill files older than an hour are swept once per process.
 - `deepseek` — official API, OpenAI-compatible SSE. Note this one sends prompts off-machine.
+- `openai` — the OpenAI API (Responses), `store: false`. It sends prompts off-machine too.
 
 `resolveAiClient` returns `null` when a hosted backend has no key, and the calling service falls back to deterministic output rather than erroring.
 
@@ -681,9 +683,9 @@ This has happened. `analysisCache.ts` has a `join` from `path` at the top for `a
 
 ### 9.6 Secrets never cross the IPC boundary
 
-`GladlogSettings` holds three secret fields (`anthropicApiKey`, `deepseekApiKey`, `obsWebsocketPassword`). On disk they are encrypted with Electron's `safeStorage` (with a documented no-op fallback for platforms without a keyring). Over IPC, `redactSettings` replaces each with a sentinel constant (`API_KEY_REDACTED` and friends, defined in `shared/protocol.ts`) — the renderer only ever learns whether a key is _set_. `sanitizeSettingsPatch` on the way back recognises the sentinel and keeps the stored value.
+`GladlogSettings` holds secret fields (`anthropicApiKey`, `deepseekApiKey`, `openaiApiKey`, `obsWebsocketPassword`). On disk they are encrypted with Electron's `safeStorage` (with a documented no-op fallback for platforms without a keyring). Over IPC, `redactSettings` replaces each with a sentinel constant (`API_KEY_REDACTED` and friends, defined in `shared/protocol.ts`) — the renderer only ever learns whether a key is _set_. `sanitizeSettingsPatch` on the way back recognises the sentinel and keeps the stored value.
 
-Two related choices: `aiDebugLog.ts` keeps prompts in memory only, never on disk, because prompts contain match detail; and `deepseekClient.ts` scrubs both the configured key and any `sk-…` token out of upstream error bodies before they can reach an error banner.
+Two related choices: `aiDebugLog.ts` keeps prompts in memory only, never on disk, because prompts contain match detail; and `apiWatch.ts` scrubs both the configured key and any `sk-…` token out of upstream error bodies before they can reach an error banner.
 
 The `vod://` protocol handler is likewise not a general file reader: it serves a path only if that exact path appears in the recordings index.
 

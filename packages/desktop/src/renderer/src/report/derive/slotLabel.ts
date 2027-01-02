@@ -21,6 +21,7 @@ import type { Language } from "../../../../shared/i18n";
  */
 const BACKEND_LABELS: Record<AiBackend, string> = {
   anthropic: "Claude API",
+  openai: "OpenAI API",
   claudeCli: "Claude CLI",
   agy: "agy",
   codex: "Codex",

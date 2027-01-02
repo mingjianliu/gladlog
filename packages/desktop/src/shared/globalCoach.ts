@@ -89,11 +89,11 @@ export interface CoachMessage {
   turnId: string;
   role: "user" | "assistant";
   content: string;
-  /** What the Anthropic API returned for this reply, thinking included. Sent
-   * back unchanged, and only to the model that wrote it. */
+  /** What an API returned for this reply, thinking included. Sent back
+   * unchanged, and only where it came from. */
   blocks?: unknown[];
-  /** With `blocks`: the model that wrote them. */
-  model?: string;
+  /** With `blocks`: the backend, model and instructions they came from. */
+  from?: string;
 }
 
 export interface CoachConversation {
