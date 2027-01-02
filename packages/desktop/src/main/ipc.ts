@@ -131,6 +131,12 @@ export function registerIpc(deps: {
     range?: { fromS: number; toS: number } | null;
     savePath?: string;
   }) => Promise<{ path: string; width: number; height: number } | null>;
+  exportCoachImage: (opts: {
+    id: string;
+    turnId: string | null;
+    hide: boolean;
+    savePath?: string;
+  }) => Promise<{ path: string; width: number; height: number } | null>;
 }): void {
   /** The UI language for main-side copy (dialog titles, hints). */
   const uiLang = (): Language =>
@@ -360,13 +366,20 @@ export function registerIpc(deps: {
   // the parsed doc, and making main re-parse another 62MB would be pure waste.
   ipcMain.handle(
     "gladlog:app:saveTextFile",
-    async (_e, opts: { defaultName: string; text: string }) => {
+    async (
+      _e,
+      opts: { defaultName: string; text: string; ext?: "json" | "html" },
+    ) => {
       const win = deps.getWindow();
       if (!win) return null;
       const r = await dialog.showSaveDialog(win, {
         title: translate(uiLang(), "dialogs.saveFile"),
         defaultPath: String(opts?.defaultName ?? "export.json"),
-        filters: [{ name: "JSON", extensions: ["json"] }],
+        filters: [
+          opts?.ext === "html"
+            ? { name: "HTML", extensions: ["html"] }
+            : { name: "JSON", extensions: ["json"] },
+        ],
       });
       if (r.canceled || !r.filePath) return null;
       await writeFile(r.filePath, String(opts?.text ?? ""), "utf-8");
@@ -589,4 +602,10 @@ export function registerIpc(deps: {
   );
   ipcMain.handle("gladlog:coach:ask", (_e, input) => deps.coach.ask(input));
   ipcMain.handle("gladlog:coach:stop", () => deps.coach.stop());
+  ipcMain.handle("gladlog:coach:details", (_e, id: string, turnId: string) =>
+    deps.coach.details(String(id), String(turnId)),
+  );
+  ipcMain.handle("gladlog:coach:exportImage", (_e, opts) =>
+    deps.exportCoachImage(opts),
+  );
 }

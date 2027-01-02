@@ -20,6 +20,8 @@ import { CoachHistory } from "./CoachHistory";
 import { WHEN } from "./coachText";
 import { CoachThread } from "./CoachThread";
 import { CloseIcon, DockIcon, ExpandIcon, ListIcon, NewIcon } from "./icons";
+import { sharedTurns } from "./share";
+import { ShareDialog } from "./ShareDialog";
 
 const LAST: CoachScope = { kind: "last", n: 10 };
 const keyOf = (s: CoachScope) =>
@@ -59,6 +61,7 @@ export function CoachPanel({
   const [items, setItems] = useState<CoachConversationSummary[]>([]);
   const [current, setCurrent] = useState<CoachConversationView | null>(null);
   const [listing, setListing] = useState(false);
+  const [sharing, setSharing] = useState(false);
   const [draft, setDraft] = useState("");
   const [scope, setScope] = useState<CoachScope>(LAST);
   const [progress, setProgress] = useState<CoachProgress | null>(null);
@@ -260,6 +263,15 @@ export function CoachPanel({
             </button>
           )}
           <h2 title={title}>{title}</h2>
+          {current && sharedTurns(current, null).length > 0 && (
+            <button
+              type="button"
+              className="coach-quiet"
+              onClick={() => setSharing(true)}
+            >
+              {t("coach.share")}
+            </button>
+          )}
           <button
             type="button"
             className="coach-icon"
@@ -333,6 +345,9 @@ export function CoachPanel({
           />
         </footer>
       </div>
+      {sharing && visible && current && (
+        <ShareDialog conversation={current} onClose={() => setSharing(false)} />
+      )}
     </section>
   );
 }

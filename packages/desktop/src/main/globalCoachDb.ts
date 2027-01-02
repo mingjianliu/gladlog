@@ -108,6 +108,20 @@ const bare = (sql: string) =>
       m[0] === "'" ? "''" : m[0] === '"' ? m.replace(/[";]/g, " ") : " ",
   );
 
+/** How units are written for the model: a player as a tag and a spec. */
+export function unitNames(
+  units: FactUnit[],
+  numberOf: (name: string) => number | undefined,
+): string[] {
+  const player = (u: FactUnit) =>
+    u.side === "me" ? "me" : `{p${numberOf(u.name) ?? 0}}`;
+  return units.map((u) => {
+    if (u.player) return `${player(u)}(${u.spec ?? "?"})`;
+    const owner = u.owner === null ? undefined : units[u.owner];
+    return owner?.player ? `${u.name}[of ${player(owner)}]` : u.name;
+  });
+}
+
 /** The facts of the asked matches as tables one can query. Names of players
  * are replaced by tags everywhere. `sources` come newest first. */
 export function openCoachDb(o: {
@@ -164,15 +178,8 @@ export function openCoachDb(o: {
     return r;
   };
 
-  const named = (units: FactUnit[]) => {
-    const player = (u: FactUnit) =>
-      u.side === "me" ? "me" : `{p${playerNo.get(u.name)}}`;
-    return units.map((u) => {
-      if (u.player) return `${player(u)}(${u.spec ?? "?"})`;
-      const owner = u.owner === null ? undefined : units[u.owner];
-      return owner?.player ? `${u.name}[of ${player(owner)}]` : u.name;
-    });
-  };
+  const named = (units: FactUnit[]) =>
+    unitNames(units, (name) => playerNo.get(name));
 
   const addFacts = (
     r: number,

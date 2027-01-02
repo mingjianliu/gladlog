@@ -18,6 +18,7 @@ import type {
   CoachAskResult,
   CoachConversationSummary,
   CoachConversationView,
+  CoachMomentDetail,
   CoachProgress,
 } from "../shared/globalCoach";
 import type { Language } from "../shared/i18n/index";
@@ -175,6 +176,8 @@ export interface GladlogApi {
     saveTextFile(opts: {
       defaultName: string;
       text: string;
+      /** Default json. */
+      ext?: "json" | "html";
     }): Promise<string | null>;
   };
   /** Windows NSIS auto-update (2026-08-02). The surface exists on every
@@ -495,6 +498,17 @@ export interface GladlogApi {
     /** Returns once the question is stored; the answer comes as `onChange`. */
     ask(input: CoachAsk): Promise<CoachAskResult>;
     stop(): Promise<void>;
+    /** What happened around each moment of an answer; null = no longer known. */
+    details(id: string, turnId: string): Promise<(CoachMomentDetail | null)[]>;
+    /** One answer, or with turnId null the conversation, as a PNG. null = the
+     * save dialog was cancelled. */
+    exportImage(opts: {
+      id: string;
+      turnId: string | null;
+      hide: boolean;
+      /** Test-only: skips the dialog. */
+      savePath?: string;
+    }): Promise<{ path: string; width: number; height: number } | null>;
     onProgress(cb: (p: CoachProgress) => void): () => void;
     onChange(cb: (c: CoachConversationView) => void): () => void;
   };

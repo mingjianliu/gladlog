@@ -120,15 +120,34 @@ interface Ctx {
   deps: RichDeps;
 }
 
+/** What an entry is called in the reader's language. */
+function named(e: Entry, original: string, ctx: Ctx) {
+  if (e.kind === "spec")
+    return {
+      display:
+        ctx.lang === "zh" ? (ctx.deps.specZh[e.name] ?? original) : original,
+    };
+  const id =
+    e.ids.find((x) => ctx.match.ids.has(x)) ??
+    e.ids.find((x) => ctx.deps.observed.has(x)) ??
+    e.ids[0]!;
+  return {
+    id,
+    display:
+      ctx.lang === "zh"
+        ? (ctx.match.logNames.get(id) ?? ctx.deps.zhNames[id] ?? original)
+        : original,
+  };
+}
+
 function renderEntry(
   e: Entry,
   original: string,
   ctx: Ctx,
   key: number,
 ): ReactNode {
+  const { id, display } = named(e, original, ctx);
   if (e.kind === "spec") {
-    const display =
-      ctx.lang === "zh" ? (ctx.deps.specZh[e.name] ?? original) : original;
     return (
       <SpecInline
         key={key}
@@ -138,23 +157,20 @@ function renderEntry(
       />
     );
   }
-  const id =
-    e.ids.find((x) => ctx.match.ids.has(x)) ??
-    e.ids.find((x) => ctx.deps.observed.has(x)) ??
-    e.ids[0]!;
-  const display =
-    ctx.lang === "zh"
-      ? (ctx.match.logNames.get(id) ?? ctx.deps.zhNames[id] ?? original)
-      : original;
   return (
-    <SpellInline key={key} spellId={id} display={display} original={original} />
+    <SpellInline key={key} spellId={id!} display={display} original={original} />
   );
 }
 
-function renderRichText(text: string, ctx: Ctx): ReactNode {
+/** The text with every spell and spec in it replaced by `entry`. */
+function replaceNames<T>(
+  text: string,
+  ctx: Ctx,
+  entry: (e: Entry, original: string, ctx: Ctx, key: number) => T,
+): string | (string | T)[] {
   const buckets = entryBuckets(ctx.deps);
   if (!buckets) return text;
-  const out: ReactNode[] = [];
+  const out: (string | T)[] = [];
   let plainStart = 0;
   let i = 0;
   let key = 0;
@@ -180,7 +196,7 @@ function renderRichText(text: string, ctx: Ctx): ReactNode {
       continue;
     }
     if (plainStart < i) out.push(text.slice(plainStart, i));
-    out.push(renderEntry(hit, text.slice(i, i + hit.name.length), ctx, key++));
+    out.push(entry(hit, text.slice(i, i + hit.name.length), ctx, key++));
     i += hit.name.length;
     plainStart = i;
   }
@@ -209,10 +225,24 @@ export function makeRichText(
     // opposite for display paths: they degrade and "heal themselves on the next
     // render", which only holds if dependencies are resolved at render time.
     // Explicit deps stay frozen on purpose — that is what the tests pin.
-    return renderRichText(text, {
-      match,
-      lang,
-      deps: deps ?? defaultDeps(),
-    });
+    return replaceNames<ReactNode>(
+      text,
+      { match, lang, deps: deps ?? defaultDeps() },
+      renderEntry,
+    );
   };
+}
+
+/** The same names as `makeRichText` shows, as text: for a copy or a file. */
+export function plainSpellNames(text: string, lang: "zh" | "en"): string {
+  const out = replaceNames(
+    text,
+    {
+      match: { ids: new Set(), logNames: new Map() },
+      lang,
+      deps: defaultDeps(),
+    },
+    (e, original, ctx) => named(e, original, ctx).display,
+  );
+  return typeof out === "string" ? out : out.join("");
 }

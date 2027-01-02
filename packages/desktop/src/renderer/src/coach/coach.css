@@ -579,3 +579,80 @@
   gap: 4px;
   padding-right: 8px;
 }
+
+/* ── 分享 ── */
+.coach-share {
+  color-scheme: dark;
+  width: min(820px, calc(100vw - 48px));
+  max-height: calc(100vh - 48px);
+  padding: 0;
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  background: var(--surface-hero);
+  color: var(--ink);
+}
+.coach-share::backdrop {
+  background: rgb(10 11 14 / 72%);
+}
+.coach-share-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+}
+.coach-share-preview {
+  max-height: min(560px, calc(100vh - 50px));
+  overflow: auto;
+  background: var(--surface-2);
+}
+/* 预览是缩小的成品,不是另画的一份 */
+.coach-share-preview > .share {
+  zoom: 0.62;
+}
+.coach-share form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 20px 22px;
+}
+.coach-share h2 {
+  margin: 0 0 8px;
+  font-size: 17px;
+  font-weight: 600;
+}
+.coach-share fieldset {
+  margin: 0 0 4px;
+  padding: 0;
+  border: 0;
+}
+.coach-share legend {
+  padding: 0 0 4px;
+  color: var(--ink-2);
+}
+.coach-share label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  font-size: 13.5px;
+}
+.coach-share label small {
+  display: block;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+.coach-share input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+}
+.coach-share form > .coach-note {
+  min-height: 18px;
+  margin-top: auto;
+  color: var(--ink-2);
+}
+.coach-share form > div {
+  display: flex;
+  gap: 8px;
+}
+.coach-share form > div .coach-primary {
+  flex: 1;
+}

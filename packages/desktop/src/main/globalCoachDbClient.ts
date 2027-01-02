@@ -5,6 +5,7 @@ import type {
   CoachCoverage,
   CoachLedger,
   CoachMoment,
+  CoachMomentDetail,
 } from "../shared/globalCoach";
 import type { FactsSource } from "./globalCoachDb";
 import { FACTS_META_FILE } from "./matchFactsFile";
@@ -17,6 +18,12 @@ export type DbRequest = { id: number } & (
       ledger: CoachLedger;
     }
   | { op: "query" | "moments"; sql: string }
+  | {
+      op: "details";
+      dirs: Record<string, string>;
+      ledger: CoachLedger;
+      moments: CoachMoment[];
+    }
 );
 export type DbReply = { id: number } & (
   | { value: unknown }
@@ -174,6 +181,16 @@ export function createCoachDbClient(o: {
         moments: CoachMoment[];
         dropped: number;
       }>,
+    /** What happened around moments of an answer. Reads the files, not the
+     * open database. */
+    details: (i: {
+      dirs: Record<string, string>;
+      ledger: CoachLedger;
+      moments: CoachMoment[];
+    }) =>
+      inTurn(() => ask({ op: "details", ...i }, OPEN_MS)) as Promise<
+        (CoachMomentDetail | null)[]
+      >,
     /** For good: the app is closing. */
     stop: () => {
       stopped = true;

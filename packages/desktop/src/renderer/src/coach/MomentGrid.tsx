@@ -9,10 +9,9 @@ import { formatDateTime } from "../i18n/format";
 import { useT } from "../i18n/LangProvider";
 import { SPEC_NAMES_ZH } from "../report/data/specNames";
 import { clock, useCoachText, WHEN } from "./coachText";
+import { gridRows, heat, placeMoments } from "./moments";
 
 const ROWS = 12;
-
-type Placed = CoachMoment & { round: CoachRound };
 
 /** The moments of an answer: a row per match, a cell per round, the number
  * of moments in it. A cell opens its first moment. */
@@ -32,34 +31,8 @@ export function MomentGrid({
   const [at, setAt] = useState<number | null>(null);
   const [all, setAll] = useState(false);
 
-  // the newest match first, then in the order they happened
-  const placed = useMemo(
-    () =>
-      moments
-        .flatMap((m): Placed[] => {
-          const round = ledger.rounds[m.r - 1];
-          return round ? [{ ...m, round }] : [];
-        })
-        .sort(
-          (a, b) =>
-            b.round.matchStartMs - a.round.matchStartMs ||
-            a.round.roundIndex - b.round.roundIndex ||
-            a.tS - b.tS,
-        ),
-    [moments, ledger],
-  );
-  const rows = useMemo(() => {
-    const byMatch = new Map<string, { round: CoachRound; cells: number[][] }>();
-    placed.forEach((m, i) => {
-      const row = byMatch.get(m.round.matchId) ?? {
-        round: m.round,
-        cells: Array.from({ length: m.round.roundsInMatch }, () => []),
-      };
-      row.cells[m.round.roundIndex]?.push(i);
-      byMatch.set(m.round.matchId, row);
-    });
-    return [...byMatch.values()];
-  }, [placed]);
+  const placed = useMemo(() => placeMoments(moments, ledger), [moments, ledger]);
+  const rows = useMemo(() => gridRows(placed), [placed]);
   if (placed.length === 0) return null;
 
   const columns = Math.max(...rows.map((r) => r.cells.length));
@@ -117,7 +90,7 @@ export function MomentGrid({
                   key={key}
                   type="button"
                   className={`coach-cell is-hit${at !== null && hits.includes(at) ? " is-open" : ""}`}
-                  data-heat={Math.min(3, hits.length)}
+                  data-heat={heat(hits.length)}
                   disabled={!here}
                   title={here ? undefined : t("coach.grid.gone")}
                   aria-label={t("coach.grid.cell", {

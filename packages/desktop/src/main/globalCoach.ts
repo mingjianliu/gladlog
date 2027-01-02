@@ -15,6 +15,7 @@ import {
   type CoachConversationSummary,
   type CoachConversationView,
   type CoachMoment,
+  type CoachMomentDetail,
   type CoachProgress,
   type CoachScope,
   type CoachTurn,
@@ -453,6 +454,22 @@ export function createGlobalCoach(deps: {
       }
       void work(c, turn, stop.signal);
       return { status: "started", id: c.id, turnId: turn.id };
+    },
+    /** What happened around every moment of an answer, in their order. */
+    async details(
+      id: string,
+      turnId: string,
+    ): Promise<(CoachMomentDetail | null)[]> {
+      const c = deps.store.get(id);
+      const moments = c?.turns.find((t) => t.id === turnId)?.moments;
+      if (!c || !moments) return [];
+      const dirs: Record<string, string> = {};
+      for (const m of moments) {
+        const matchId = c.ledger.rounds[m.r - 1]?.matchId;
+        const dir = matchId && deps.dirOf(matchId);
+        if (dir) dirs[matchId] = dir;
+      }
+      return deps.db.details({ dirs, ledger: c.ledger, moments });
     },
     /** The player pressed stop. */
     stop(): void {

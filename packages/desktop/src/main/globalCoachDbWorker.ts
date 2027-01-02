@@ -1,5 +1,6 @@
 import { type CoachDb, openCoachDb } from "./globalCoachDb";
 import type { DbReply, DbRequest } from "./globalCoachDbClient";
+import { momentDetails } from "./globalCoachDetail";
 
 let db: CoachDb | null = null;
 
@@ -11,6 +12,7 @@ function answer(m: DbRequest): unknown {
     const { ledger, coverage, schema } = db;
     return { ledger, coverage, schema };
   }
+  if (m.op === "details") return momentDetails(m);
   if (!db) throw new Error("no database is open");
   return m.op === "query" ? db.query(m.sql) : db.moments(m.sql);
 }

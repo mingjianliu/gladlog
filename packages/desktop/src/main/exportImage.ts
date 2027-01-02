@@ -3,7 +3,11 @@ import { writeFileSync } from "node:fs";
 import { BrowserWindow, dialog } from "electron";
 
 import { EXPORT_NO_DATA, type ExportPageState } from "../shared/exportPage";
-import { type Language, translate } from "../shared/i18n/index";
+import {
+  type Language,
+  type MessageKey,
+  translate,
+} from "../shared/i18n/index";
 
 /**
  * C3 image export: an offscreen window loads **the same renderer** (hash
@@ -18,6 +22,8 @@ import { type Language, translate } from "../shared/i18n/index";
  */
 
 const EXPORT_WIDTH = 1280;
+/** What a chat shows without shrinking it. */
+const COACH_WIDTH = 760;
 const MAX_HEIGHT = 20_000;
 /** Longer than the page itself waits for its data (ANALYSIS_DATA_TIMEOUT_MS,
  * 30 s), so that the page gets to say what went wrong. */
@@ -27,12 +33,10 @@ const READY_POLL_MS = 200;
  * an intermediate layout state. */
 const SETTLE_MS = 250;
 
-interface ExportImageOptions {
+/** What an off-screen page needs, whatever it shows. */
+export interface ExportWindow {
   /** UI language for the save dialog's title. */
   lang: Language;
-  matchId: string;
-  roundSeq?: number | null;
-  range?: { fromS: number; toS: number } | null;
   /** An explicit save path (E2E / scripts); when omitted the system save
    * dialog is shown. */
   savePath?: string;
@@ -43,16 +47,51 @@ interface ExportImageOptions {
   rendererFile: string;
 }
 
-export async function exportReportImage(
-  opts: ExportImageOptions,
+interface ExportImageOptions extends ExportWindow {
+  matchId: string;
+  roundSeq?: number | null;
+  range?: { fromS: number; toS: number } | null;
+}
+
+export const exportReportImage = (opts: ExportImageOptions) =>
+  exportPageImage({
+    ...opts,
+    title: "dialogs.exportImage",
+    fileName: `gladlog-${opts.matchId.slice(0, 8)}.png`,
+    width: EXPORT_WIDTH,
+    hash:
+      `export-report=${encodeURIComponent(opts.matchId)}` +
+      (opts.roundSeq != null ? `&round=${opts.roundSeq}` : "") +
+      (opts.range ? `&from=${opts.range.fromS}&to=${opts.range.toS}` : ""),
+  });
+
+/** One answer of the coach, or the whole conversation. */
+export const exportCoachImage = (
+  opts: ExportWindow & { id: string; turnId: string | null; hide: boolean },
+) =>
+  exportPageImage({
+    ...opts,
+    title: "coach.share.saveImage",
+    fileName: "gladlog-coach.png",
+    width: COACH_WIDTH,
+    hash: `export-coach=${encodeURIComponent(opts.id)}&names=${opts.hide ? 0 : 1}${opts.turnId ? `&turn=${encodeURIComponent(opts.turnId)}` : ""}`,
+  });
+
+async function exportPageImage(
+  opts: ExportWindow & {
+    title: MessageKey;
+    fileName: string;
+    width: number;
+    hash: string;
+  },
 ): Promise<{ path: string; width: number; height: number } | null> {
   // Ask for the save path first (if the user cancels there is nothing to
   // render); E2E passes it in directly and skips the dialog
   let savePath = opts.savePath ?? null;
   if (!savePath) {
     const dialogOpts = {
-      title: translate(opts.lang, "dialogs.exportImage"),
-      defaultPath: `gladlog-${opts.matchId.slice(0, 8)}.png`,
+      title: translate(opts.lang, opts.title),
+      defaultPath: opts.fileName,
       filters: [{ name: "PNG", extensions: ["png"] }],
     };
     const r = opts.parent
@@ -61,11 +100,7 @@ export async function exportReportImage(
     if (r.canceled || !r.filePath) return null;
     savePath = r.filePath;
   }
-
-  const hash =
-    `export-report=${encodeURIComponent(opts.matchId)}` +
-    (opts.roundSeq != null ? `&round=${opts.roundSeq}` : "") +
-    (opts.range ? `&from=${opts.range.fromS}&to=${opts.range.toS}` : "");
+  const { hash, width } = opts;
 
   // The initial height is deliberately smaller than any real report: only
   // when the content exceeds the viewport does scrollHeight give the true
@@ -73,7 +108,7 @@ export async function exportReportImage(
   // the initial viewport rather than grabbing just the first screen.
   const w = new BrowserWindow({
     show: false,
-    width: EXPORT_WIDTH,
+    width,
     height: 500,
     webPreferences: {
       preload: opts.preloadPath,
@@ -110,7 +145,7 @@ export async function exportReportImage(
         "Math.ceil(document.documentElement.scrollHeight)",
       )) as number,
     );
-    w.setContentSize(EXPORT_WIDTH, Math.max(400, contentHeight));
+    w.setContentSize(width, Math.max(400, contentHeight));
     await new Promise((r) => setTimeout(r, SETTLE_MS));
 
     const image = await w.webContents.capturePage();

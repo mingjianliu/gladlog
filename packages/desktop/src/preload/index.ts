@@ -227,6 +227,10 @@ const api: GladlogApi = {
     remove: (id) => ipcRenderer.invoke("gladlog:coach:remove", id),
     ask: (input) => ipcRenderer.invoke("gladlog:coach:ask", input),
     stop: () => ipcRenderer.invoke("gladlog:coach:stop"),
+    details: (id, turnId) =>
+      ipcRenderer.invoke("gladlog:coach:details", id, turnId),
+    exportImage: (opts) =>
+      ipcRenderer.invoke("gladlog:coach:exportImage", opts),
     onProgress: sub<CoachProgress>("gladlog:coach:progress"),
     onChange: sub<CoachConversationView>("gladlog:coach:change"),
   },

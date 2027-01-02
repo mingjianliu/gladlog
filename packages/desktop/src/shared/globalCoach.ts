@@ -144,6 +144,20 @@ export type CoachAskResult =
   | { status: "unsupported" }
   | { status: "invalid" };
 
+/** What happened around a moment, for someone who does not have the match:
+ * 5 seconds either side. Players are tags. */
+export interface CoachMomentDetail {
+  rows: {
+    tS: number;
+    who: string;
+    what: "cast" | "control" | "broken" | "death";
+    spell: string | null;
+    target: string | null;
+  }[];
+  /** The player's own side, percent. */
+  hp: { who: string; from: number; to: number }[];
+}
+
 /** A conversation in the list. */
 export interface CoachConversationSummary {
   id: string;

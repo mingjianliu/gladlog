@@ -26,7 +26,7 @@ import {
   responsiveWindowsDrives,
 } from "./detectWowDir";
 import { applyE2eEnv } from "./e2eEnv";
-import { exportReportImage } from "./exportImage";
+import { exportCoachImage, exportReportImage } from "./exportImage";
 import { createGlobalCoach } from "./globalCoach";
 import { type CoachDbClient, createCoachDbClient } from "./globalCoachDbClient";
 import { spawnCoachDb } from "./globalCoachDbProcess";
@@ -826,6 +826,13 @@ else {
     // the ubuntu E2E suite enforces by running the real main process).
     void ensureManagedAssembly();
     handleVodProtocol((p) => recordings.list().some((r) => r.videoPath === p));
+    const exportWindow = () => ({
+      lang: effectiveLanguage(settings.get(), app.getLocale()),
+      parent: win,
+      preloadPath: join(import.meta.dirname, "../preload/index.cjs"),
+      rendererUrl: process.env["ELECTRON_RENDERER_URL"] ?? null,
+      rendererFile: join(import.meta.dirname, "../renderer/index.html"),
+    });
     registerIpc({
       logInfo: (line) => log.info(line),
       recorder,
@@ -848,15 +855,9 @@ else {
       chat: coachChat,
       coach: globalCoach,
       icons,
-      exportImage: (opts) =>
-        exportReportImage({
-          ...opts,
-          lang: effectiveLanguage(settings.get(), app.getLocale()),
-          parent: win,
-          preloadPath: join(import.meta.dirname, "../preload/index.cjs"),
-          rendererUrl: process.env["ELECTRON_RENDERER_URL"] ?? null,
-          rendererFile: join(import.meta.dirname, "../renderer/index.html"),
-        }),
+      exportImage: (opts) => exportReportImage({ ...opts, ...exportWindow() }),
+      exportCoachImage: (opts) =>
+        exportCoachImage({ ...opts, ...exportWindow() }),
     });
     // Must come after registerIpc: pushUpdateState writes to the page,
     // and win is created above in this same block.

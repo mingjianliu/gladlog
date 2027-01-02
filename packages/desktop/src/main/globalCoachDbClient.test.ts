@@ -35,6 +35,7 @@ function farm() {
       onMessage: (f) => (answer = f),
       onExit: (f) => (exit = f),
       postMessage(m: DbRequest) {
+        if (m.op === "details") throw new Error("not in these tests");
         const name = m.op === "open" ? `open ${m.sources.length}` : `${m.op} ${m.sql}`;
         log.push(name);
         if (m.op !== "open" && m.sql === "hang") return;

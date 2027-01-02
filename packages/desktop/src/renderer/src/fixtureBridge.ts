@@ -451,6 +451,8 @@ export function installFixtureBridge(): void {
       remove: async () => {},
       ask: async () => ({ status: "unsupported" }),
       stop: async () => {},
+      details: async () => [],
+      exportImage: async () => null,
       onProgress: () => () => {},
       onChange: () => () => {},
     },
