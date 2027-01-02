@@ -28,7 +28,7 @@ import type { ReportSource } from "./types";
  * Why a cache instead of an inline `await` inside `buildAnalysisInput`/
  * `buildWindowAnalysisRequest`: both are called SYNCHRONOUSLY, several times,
  * from many render-path call sites (StructuredAnalysisPanel, VideoTab,
- * CoachChatCard, MatchReport's own window-analysis loop) — making them async
+ * MatchReport's own window-analysis loop) — making them async
  * to await an IPC round-trip on every call would ripple into every one of
  * those callers' effect/memo plumbing, a much bigger blast radius than this
  * task's guard warrants. Instead: `ensureRawStreams` is

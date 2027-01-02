@@ -93,7 +93,6 @@ export const zhReportAi = {
   "report.axis.collapseMinor": "− 收起次要时刻",
   "report.axis.moreMinor": "+{n} 次要时刻",
 
-  // ── CoachChatCard.tsx ──
   "report.state.status": "当时状态",
   "report.state.risk": "首死风险",
   "report.state.rescue": "施法与救援",

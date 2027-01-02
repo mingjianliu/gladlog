@@ -98,7 +98,6 @@ export const enReportAi = {
   "report.axis.moreMinor": (p: MessageParams) =>
     `+${p.n} minor ${plural(p.n, "moment", "moments")}`,
 
-  // ── CoachChatCard.tsx ──
   "report.state.status": "Snapshot",
   "report.state.risk": "Risk",
   "report.state.rescue": "Actions & rescue",

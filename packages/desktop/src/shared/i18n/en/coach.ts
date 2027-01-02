@@ -67,6 +67,9 @@ export const enCoach = {
   "coach.grid.prev": "Previous",
   "coach.grid.next": "Next",
   "coach.grid.at": "{i} of {n}",
+  // not shown: words of the game that someone may be called by
+  "coach.prompt.words":
+    "healer heal heals healing tank dps caster melee ranged teammate teammates partner ally allies enemy enemies opponent player pet totem trinket trap fear stun kick root silence interrupt dispel purge cc burst damage defensive cooldown shield wall kill death dead win loss round match arena today yesterday polymorph sheep cyclone hex blind sap banish seduction smite vanish sprint shadowstep charge disarm taunt blink portal penance fade evasion innervate hibernate",
   "coach.someone": "a player",
   // how an answer names a round: an example in the coach's instructions
   "coach.prompt.round": "Dec 17 02:40, round 1",
@@ -80,6 +83,8 @@ export const enCoach = {
   "coach.share.text": "Text",
   "coach.share.textHint": "For a forum or your notes",
   "coach.share.hide": "Hide the other players' names",
+  "coach.share.hideHint":
+    "Only players from these matches are known. Another name you typed in a question stays: look at the preview before you save.",
   "coach.share.whole": "The whole conversation ({n} questions)",
   "coach.share.saveImage": "Save picture",
   "coach.share.saveHtml": "Save web page",

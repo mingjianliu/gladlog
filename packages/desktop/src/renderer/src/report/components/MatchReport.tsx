@@ -167,6 +167,7 @@ export function MatchReport({
   autoReview = false,
   initialTimeRange = null,
   externalSeek = null,
+  onSought,
   coachScope,
   staged = false,
   skeletonTeamSizes = DEFAULT_TEAM_SIZES,
@@ -204,6 +205,8 @@ export function MatchReport({
     unitNames: string[];
     nonce: number;
   } | null;
+  /** `externalSeek` has been gone to. */
+  onSought?: () => void;
   /** T93: fill the report in steps instead of deriving everything inside the
    * first render (see FILL_STEPS). The app shell passes it when it opens a
    * match; everything else (tests, export page, dev scenes) renders in one
@@ -444,6 +447,7 @@ export function MatchReport({
     if (!externalSeek || externalSeek.nonce === soughtNonce.current) return;
     soughtNonce.current = externalSeek.nonce;
     handleSeekEvent(externalSeek.tSeconds, externalSeek.unitNames);
+    onSought?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [externalSeek?.nonce]);
   const summary = useMemo(

@@ -262,4 +262,13 @@ describe("来回太长时", () => {
     expect(cut.map((m) => m.content)).toEqual(["Qa", "Aa", "Qb", "query"]);
     expect(cut.every((m) => m.blocks === undefined)).toBe(true);
   });
+
+  it("超了就一次剪到一半以下,不然每问一题都要重剪、缓存每次作废", () => {
+    const t: CoachMessage[] = ["a", "b", "c"].flatMap((turnId) => [
+      { turnId, role: "user" as const, content: "Q" },
+      { turnId, role: "user" as const, content: "x".repeat(40) },
+      { turnId, role: "assistant" as const, content: "A" },
+    ]);
+    expect(trimTranscript(t, "d", 100).map((m) => m.content.length)).toEqual([1, 1, 1, 1, 1, 40, 1]);
+  });
 });

@@ -72,6 +72,13 @@ describe("分享的文字", () => {
     expect(s).toContain("你是 我(神圣牧师)");
     expect(s).toContain("玩家D 和 玩家B");
   });
+  it("问题里留着原名(问的时候还不认识这个人,或带着服务器名):隐藏时照样换掉", () => {
+    const raw = { ...c, turns: [turn({ question: "昨天为什么输给 Trapper-Illidan？张三呢", answer: "mooncaster 更强", moments: [{ r: 1, tS: 1, label: "Trapper 倒下" }] })] };
+    const s = shareMarkdown(raw, raw.turns, { hide: true, lang: "zh", t });
+    noNames(s);
+    expect(s).toContain("昨天为什么输给 玩家A？玩家B呢");
+    expect(s).toContain("玩家A 倒下");
+  });
   it("不隐藏时用短名;名字恰好是法术名也不翻译", () => {
     const s = md(false);
     expect(s).toContain("Mooncaster(火焰法师)");

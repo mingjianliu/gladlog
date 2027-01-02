@@ -69,7 +69,6 @@ export const enErrors = {
     "{provider} stream stalled: no new data for {seconds}s",
   "errors.api.earlyEnd":
     "{provider} stream ended early (no {end}): the server disconnected and the output may be truncated, so it was treated as a failure",
-  "errors.chat.seedNoSession": "Seeding did not capture a session id",
   "errors.obs.authUnknown":
     "OBS authentication state unknown (a config field is missing or its format changed), so a password may be needed; tried connecting with the password that was found",
   "errors.update.installerDidNotTakeOver":

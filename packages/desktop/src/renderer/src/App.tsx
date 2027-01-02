@@ -514,6 +514,9 @@ function AppShell({ initialAppView = "matches", initialDevZone }: AppProps) {
   useEffect(() => {
     if (moment && moment.id !== selectedId) setMoment(null);
   }, [selectedId, moment]);
+  // Gone to once. A report that is built again (another tab, a round that had to
+  // be loaded) and a later request for another round start without it.
+  const forgetMoment = useCallback(() => setMoment(null), []);
   const momentNo = useRef(0);
   const goTo = moment && moment.id === selectedId ? moment : null;
   const {
@@ -727,6 +730,7 @@ function AppShell({ initialAppView = "matches", initialDevZone }: AppProps) {
             setAppView("matches");
           }}
           onOpenMatch={(matchId, roundIndex) => {
+            setMoment(null);
             setSelectedId(matchId);
             setOpenRound(
               roundIndex != null
@@ -859,6 +863,7 @@ function AppShell({ initialAppView = "matches", initialDevZone }: AppProps) {
                     onNeedRound={loadRound}
                     initialRound={goTo?.round ?? roundAsk?.index}
                     goTo={goTo}
+                    onSought={forgetMoment}
                     staged
                     skeletonTeamSizes={shellTeamSizes}
                     coachMarks
@@ -869,6 +874,7 @@ function AppShell({ initialAppView = "matches", initialDevZone }: AppProps) {
                     source={doc.data}
                     matchId={selectedId ?? undefined}
                     externalSeek={goTo ? { ...goTo, unitNames: [] } : null}
+                    onSought={forgetMoment}
                     coachScope={
                       selectedId
                         ? { kind: "match", matchId: selectedId }

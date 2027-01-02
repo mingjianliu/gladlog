@@ -3,7 +3,7 @@ import type { ElementType, ReactNode } from "react";
 /** Minimal Markdown renderer for the coach-chat bubbles (2026-09-30).
 
  * Before this existed the coach answer was rendered as plain text
- * (`{m.content}` in CoachChatCard), so whatever the model emitted — `**bold**`,
+ * (in the single-match chat of the time), so whatever the model emitted — `**bold**`,
  * `## heading`, `| table |` — reached the user as literal characters.
  *
  * It emits React nodes rather than an HTML string, so there is no

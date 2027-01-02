@@ -65,6 +65,9 @@ export const zhCoach = {
   "coach.grid.prev": "上一处",
   "coach.grid.next": "下一处",
   "coach.grid.at": "第 {i} 处，共 {n} 处",
+  // not shown: words of the game that someone may be called by
+  "coach.prompt.words":
+    "队友 敌人 对手 对面 我方 敌方 玩家 治疗 奶妈 输出 坦克 近战 远程 宠物 图腾 控制 打断 驱散 减伤 爆发 大招 徽章 陷阱 昏迷 恐惧 变形 沉默 致盲 魅惑 冰冻 定身 单排 竞技场 伤害 血量 技能 冷却 击杀 死亡 胜利 失败 今天 昨天 为什么",
   "coach.someone": "某位玩家",
   // how an answer names a round: an example in the coach's instructions
   "coach.prompt.round": "12月17日 02:40 第 1 轮",
@@ -78,6 +81,8 @@ export const zhCoach = {
   "coach.share.text": "文字",
   "coach.share.textHint": "可以贴到论坛或笔记里",
   "coach.share.hide": "隐藏其他玩家的名字",
+  "coach.share.hideHint":
+    "只认得出现在这些对局里的玩家。你打进问题里的其他名字会留着，保存前看一眼预览。",
   "coach.share.whole": "整段对话（{n} 个问题）",
   "coach.share.saveImage": "保存图片",
   "coach.share.saveHtml": "保存网页文件",

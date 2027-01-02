@@ -243,10 +243,10 @@ export type AiModelSelection = Partial<Record<AiBackend, string>>;
 /**
  * Single-source predicate (final review F3): "is this backend a local CLI (with
  * a resumable session)" used to be hardcoded as the same claudeCli/agy/codex
- * list in three places — analysis.ts (inline isCliBackend), coachChat.ts
- * (CLI_BACKENDS) and localAiBackends.ts (the CliChatBackend literal union).
- * Coach chat resumes the CLI session captured during the analysis phase, so
- * both sides must judge by the same constant, not by three literals that
+ * list in three places — analysis.ts (inline isCliBackend), the
+ * single-match chat (CLI_BACKENDS) and localAiBackends.ts (the CliChatBackend literal union).
+ * The coach goes on with a CLI's own session, so
+ * all sides must judge by the same constant, not by three literals that
  * "happen to look alike". All three now import from here;
  * localAiBackends.ts's `CliChatBackend` is now an alias of this type (the
  * public name is unchanged, so consumers' imports need no edits).

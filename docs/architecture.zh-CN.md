@@ -580,7 +580,7 @@ interface AnalysisSlot<T> {
 
 `matchRecord.json` 是每场唯一一份不分语言、后端、模型的文档(`shared/matchRecord.ts`、`main/matchRecord.ts`):`{schemaVersion, matchId, audit, turns[]}`。`audit` 是最新一次成功的报告(`auditedAt`、`backend`、`model`、最终展示的 findings,空报告带 `fallbackReason`);成功的一轮覆盖它,不管之前是哪个模型跑的,失败或取消的一轮不动它。教练每答完一个问题追加一条 turn(`turnId`、`askedAt`、实际回答的后端和模型、`question`、`analysis[]`、`answer`)。现在由跨对局的教练写入,只在问题问的是这一轮时,`analysis` 为 `[]`;0.4.0 之前单场聊天写下的带有分析步骤和引用。
 
-页首和每条 turn 还各存一份它们引用的事件(`cited`:事件连同当时的事实)和 `promptVersion`,因为以后的版本可能改写或去掉某个事件。
+页首还存一份它引用的事件(`cited`:事件连同当时的事实),因为以后的版本可能改写或去掉某个事件;单场聊天写下的 turn 也有。两者都带 `promptVersion`。
 
 `facts.json.gz` 供跨对局提问读取,不必再解析每份日志(`shared/matchFacts.ts`,各表见 analysis 的 `matchFacts/types.ts`)。每轮存:报告所用的候选和事实文本;算出的表(控制、递减、打断、冷却及每次按下时的血量);日志解码后的行(伤害、护盾、治疗、施法与光环、每秒一次的血量和位置、被拒绝的按键)。它只从 `raw.txt` 算出,所以只整份替换,从不合并:schema、`PROMPT_VERSION` 或应用版本不同即为过期,后台重算,算好之前旧的仍可读。算失败的每个版本试三次。无法重算的东西不放在这里。每轮约 0.2 MB。
 

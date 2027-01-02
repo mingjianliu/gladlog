@@ -57,7 +57,7 @@ function round(id: string, at: number, rows: Rows = {}, extra = {}): StoredRound
     report: {
       spec: "Holy Priest",
       candidates: [
-        { id: "c1", type: "death", t: 50, unitNames: [NAMES[0]], facts: { killer: "Bigbad" } },
+        { id: `death:Player-60-0A1B2C3D:${NAMES[0]}`, type: "death", t: 50, unitNames: [NAMES[0]], facts: { killer: "Bigbad" } },
       ],
       context: "1 Mooncaster(Fire Mage)\n张三被Trapper困住",
     },
@@ -225,6 +225,22 @@ describe("跨对局查询库", () => {
     ).toEqual({ columns: ["spell", "spell"], rows: [["Polymorph", "Smite"]], total: 1 });
   });
 
+  it("没有一列带着玩家名或玩家的 GUID(事件的 id 里两样都有)", () => {
+    const lib = library();
+    const d = open(lib, [shuffle(lib)]);
+    for (const line of d.schema.split("\n")) {
+      const text = JSON.stringify(d.query(`SELECT * FROM ${line.slice(0, line.indexOf("("))}`).rows);
+      for (const n of [...NAMES, "Mooncaster", "Bigbad", "Healbot", "Player-"]) expect(text, line).not.toContain(n);
+    }
+    expect(d.query("SELECT COUNT(*) FROM candidates").rows).toEqual([[3]]);
+  });
+
+  it("日志表的名字写在单引号里也算查到它,不会静默数出 0", () => {
+    const lib = library();
+    const d = open(lib, [shuffle(lib)]);
+    expect(d.query("SELECT COUNT(*) FROM 'damage'").rows).toEqual([[3]]);
+  });
+
   it("最多给 200 行,总行数照实说", () => {
     const lib = library();
     const d = open(lib, [shuffle(lib)]);
@@ -265,5 +281,24 @@ describe("把玩家名换成代号", () => {
       "{p2} 和{p1}打了 Mooner,{p3}没动",
     );
     expect(hide("moon-area52 healbot")).toBe("{p1} me");
+  });
+});
+
+describe("玩家自己打的字里的名字", () => {
+  const hide = nameHider(
+    {
+      rounds: [],
+      me: [],
+      players: ["Hunter-Area52-US", "队友-Illidan", "Trapper-Illidan-US", "恐惧-Illidan"].map((name) => ({ name, spec: "" })),
+    },
+    { typed: true },
+  );
+  it("名字恰好是常用词时不换,带上服务器才换", () => {
+    expect(hide("Why do I die to a Survival Hunter?")).toBe("Why do I die to a Survival Hunter?");
+    expect(hide("我的队友为什么死,恐惧断了几次")).toBe("我的队友为什么死,恐惧断了几次");
+    expect(hide("Hunter-Area52 呢")).toBe("{p1} 呢");
+  });
+  it("服务器名不留下来,带不带地区都一样", () => {
+    expect(hide("Trapper-Illidan 和 trapper 和 Trapper-Illidan-US")).toBe("{p3} 和 {p3} 和 {p3}");
   });
 });

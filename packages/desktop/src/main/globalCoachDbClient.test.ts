@@ -31,11 +31,21 @@ function farm() {
     log.push("spawn");
     let answer: (m: never) => void = () => {};
     let exit = () => {};
+    let loaded = false;
     return {
       onMessage: (f) => (answer = f),
       onExit: (f) => (exit = f),
       postMessage(m: DbRequest) {
-        if (m.op === "details") throw new Error("not in these tests");
+        // what the real process says (globalCoachDbWorker.ts)
+        if (m.op === "open") loaded = true;
+        else if (m.op === "details") {
+          log.push("details");
+          answer({ id: m.id, value: [] } as never);
+          return;
+        } else if (!loaded) {
+          answer({ id: m.id, error: "no database is open" } as never);
+          return;
+        }
         const name = m.op === "open" ? `open ${m.sources.length}` : `${m.op} ${m.sql}`;
         log.push(name);
         if (m.op !== "open" && m.sql === "hang") return;
@@ -127,4 +137,31 @@ it("stop 之后不留进程,正在等的查询失败", async () => {
   c.stop();
   await waiting;
   expect(f.alive()).toBe(0);
+});
+
+it("空闲结束后先导出网页(新进程里没有库),再查时会重新装", async () => {
+  const f = farm();
+  const c = createCoachDbClient({ spawn: f.spawn });
+  const first = await c.open(input());
+  await vi.advanceTimersByTimeAsync(180_000);
+  await c.details({ dirs: {}, ledger: emptyCoachLedger(), moments: [] });
+  await c.open({ ...input(), ledger: first.ledger });
+  await expect(c.query("ok")).resolves.toMatchObject({ total: 0 });
+  expect(f.log.slice(-4)).toEqual(["spawn", "details", "open 1", "query ok"]);
+});
+
+it("停止:正在跑的查询立刻结束,还在排队的不再跑;下一题照常", async () => {
+  const f = farm();
+  const c = createCoachDbClient({ spawn: f.spawn });
+  await c.open(input());
+  const stop = new AbortController();
+  const slow = expect(c.query("hang", stop.signal)).rejects.toThrow();
+  const next = expect(c.query("later", stop.signal)).rejects.toThrow();
+  await vi.advanceTimersByTimeAsync(0);
+  stop.abort(new Error("aborted"));
+  await slow;
+  await next;
+  expect(f.alive()).toBe(0);
+  await c.query("ok");
+  expect(f.log.slice(1)).toEqual(["open 1", "query hang", "end", "spawn", "open 1", "query ok"]);
 });

@@ -24,6 +24,7 @@ export function ShuffleReport({
   coachMarks = false,
   initialRound = 0,
   goTo = null,
+  onSought,
 }: {
   shuffle: StoredShuffle;
   /** The lobby's storage id — the whole recording hangs off it and is shared
@@ -53,6 +54,8 @@ export function ShuffleReport({
   initialRound?: number;
   /** Go to a moment of a round, each time `nonce` changes. */
   goTo?: { round: number; tSeconds: number; nonce: number } | null;
+  /** The report has gone there. */
+  onSought?: () => void;
 }) {
   const { t } = useT();
   const [active, setActive] = useState(() =>
@@ -121,6 +124,7 @@ export function ShuffleReport({
           externalSeek={
             goTo?.round === active ? { ...goTo, unitNames: [] } : null
           }
+          onSought={onSought}
           staged={staged}
           skeletonTeamSizes={skeletonTeamSizes}
           coachMarks={coachMarks}

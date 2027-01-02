@@ -242,6 +242,15 @@ describe("对话列表", () => {
     await waitFor(() => expect(coach.asked.at(-1)?.scope).toEqual(scope));
   });
 
+  it("页面重新载入后打开正在回答的那段:可以停止", async () => {
+    coach.stored.set("c1", conversation({ turns: [turn({ status: "pending", answer: undefined })] }));
+    await start();
+    fireEvent.click(screen.getByRole("button", { name: "全部对话" }));
+    fireEvent.click(await screen.findByText("打破了几次"));
+    fireEvent.click(await screen.findByRole("button", { name: "停止" }));
+    expect(coach.stop).toHaveBeenCalled();
+  });
+
   it("按日期分组,能搜,删除要再点一次", async () => {
     coach.stored.set("c1", conversation());
     coach.stored.set("c2", conversation({ id: "c2", title: "防御交早了吗", updatedAt: Date.now() - 3 * 86_400_000 }));

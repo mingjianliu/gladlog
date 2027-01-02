@@ -1,4 +1,9 @@
-import type { Language } from "./i18n/index";
+import {
+  CLASS_NAMES_ZH,
+  SPEC_NAMES_ZH,
+} from "@gladlog/analysis/src/data/specNames";
+
+import { type Language, translate } from "./i18n/index";
 
 /**
  * The coach that answers across matches: what main and the renderer both
@@ -188,13 +193,40 @@ export const shortName = (name: string): string => name.split("-")[0]!;
 const LETTER = "(?![\\p{sc=Han}\\p{sc=Hiragana}\\p{sc=Katakana}\\p{sc=Hangul}])[\\p{L}\\p{N}]";
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+/** Words of the game that are also some player's name. */
+let everyday: Set<string> | undefined;
+const isEveryday = (word: string) =>
+  (everyday ??= new Set(
+    [
+      ...[CLASS_NAMES_ZH, SPEC_NAMES_ZH].flatMap((names) =>
+        Object.entries(names).flat(),
+      ),
+      translate("zh", "coach.prompt.words"),
+      translate("en", "coach.prompt.words"),
+    ]
+      .flatMap((s) => [s, ...s.split(" ")])
+      .map((s) => s.toLowerCase()),
+  )).has(word.toLowerCase());
+
 /** Replaces every known player's name by their tag, and the player's own by
- * "me". Build once per ledger state: the returned function is the fast part. */
-export function nameHider(ledger: CoachLedger): (text: string) => string {
+ * "me". Build once per ledger state: the returned function is the fast part.
+ *
+ * `typed`: for what a person wrote. "Hunter" is the class there, although
+ * someone is called that; with the realm it is the player. */
+export function nameHider(
+  ledger: CoachLedger,
+  { typed = false } = {},
+): (text: string) => string {
   const tag = new Map<string, string>();
   const put = (name: string, to: string) => {
-    for (const n of [shortName(name), name])
-      if (n.length > 1 && !tag.has(n.toLowerCase())) tag.set(n.toLowerCase(), to);
+    // "Name-Realm-US": also without the region, and without the realm
+    const parts = name.split("-");
+    parts.forEach((_, i) => {
+      const n = parts.slice(0, i + 1).join("-");
+      if (n.length < 2 || tag.has(n.toLowerCase())) return;
+      if (typed && i === 0 && isEveryday(n)) return;
+      tag.set(n.toLowerCase(), to);
+    });
   };
   for (const name of ledger.me) put(name, "me");
   ledger.players.forEach((p, i) => put(p.name, `{p${i + 1}}`));

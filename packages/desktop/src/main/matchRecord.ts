@@ -22,8 +22,8 @@ import {
  * Reads and writes the per-match review record (GH #262; the document is
  * described in shared/matchRecord.ts). Two writers, both in the main process
  * and both synchronous from read to rename, so they never interleave:
- * analysis.ts replaces `audit` when a report succeeds, coachChat.ts appends a
- * turn when a question has been answered. Neither touches the other's part.
+ * analysis.ts replaces `audit` when a report succeeds, globalCoach.ts appends a
+ * turn when a question about that round has been answered. Neither touches the other's part.
  */
 
 const MATCH_RECORD_FILE = "matchRecord.json";

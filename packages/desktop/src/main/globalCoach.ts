@@ -194,37 +194,44 @@ export function createGlobalCoach(deps: {
     });
   };
 
+  /** Returns the tags of the players who were in it, for a question about a
+   * single round. */
   async function answer(
     c: CoachConversation,
     turn: CoachTurn,
     signal: AbortSignal,
-  ): Promise<void> {
+  ): Promise<Set<string>> {
     const settings = deps.getSettings();
     const lang = settings.language ?? "zh";
     let step = 0;
     const progress = (phase: CoachProgress["phase"]) =>
       deps.onProgress({ id: c.id, phase, step });
 
+    let here = new Set<string>();
     progress("loading");
+    // a player an earlier question met; the rest once the matches are read
+    const hideNames = () => {
+      turn.question = nameHider(c.ledger, { typed: true })(turn.question);
+    };
+    hideNames();
     const { sources, label, latest, yesterday } = resolve(turn.scope);
     if (sources.length === 0) {
       turn.answer = noMatches(turn.scope, lang, latest, yesterday);
-      return;
+      return here;
     }
-    const opened = await deps.db.open({
-      matchesDir: deps.matchesDir,
-      sources,
-      ledger: c.ledger,
-    });
+    const opened = await deps.db.open(
+      { matchesDir: deps.matchesDir, sources, ledger: c.ledger },
+      signal,
+    );
     signal.throwIfAborted();
     c.ledger = opened.ledger;
     turn.coverage = opened.coverage;
-    turn.question = nameHider(opened.ledger)(turn.question);
+    hideNames();
     if (opened.coverage.matches === 0) {
       turn.answer = translate(lang, "coach.notReady", {
         n: opened.coverage.missing,
       });
-      return;
+      return here;
     }
     // an app in another language is told so by other instructions
     if (c.lang !== lang) c.session = null;
@@ -258,7 +265,7 @@ export function createGlobalCoach(deps: {
     };
     const run = async (sql: string): Promise<QueryResult | { error: string }> => {
       try {
-        return await deps.db.query(sql);
+        return await deps.db.query(sql, signal);
       } catch (e) {
         return { error: errorText(e) };
       }
@@ -266,15 +273,17 @@ export function createGlobalCoach(deps: {
     const readMoments = async (sql: string | null) => {
       if (!sql) return null;
       try {
-        return await deps.db.moments(sql);
+        return await deps.db.moments(sql, signal);
       } catch (e) {
         return { error: errorText(e) };
       }
     };
 
     const matches = await deps.db.query(
-      "SELECT MIN(r) AS r, match_start, bracket, rounds_in_match, my_spec FROM rounds GROUP BY match_id ORDER BY match_start DESC",
+      "SELECT MIN(r) AS r, match_start, bracket, rounds_in_match, my_spec, allies || enemies FROM rounds GROUP BY match_id ORDER BY match_start DESC",
+      signal,
     );
+    here = new Set(String(matches.rows[0]?.[5]).match(/\{p\d+\}/g));
     let message = questionMessage({
       question: turn.question,
       now: now(),
@@ -307,7 +316,10 @@ export function createGlobalCoach(deps: {
         asked = true;
         progress("querying");
         const results = [];
-        for (const sql of reply.sql) results.push(await run(sql));
+        for (const sql of reply.sql) {
+          signal.throwIfAborted();
+          results.push(await run(sql));
+        }
         signal.throwIfAborted();
         message = resultsMessage(results, step + 1 >= limit);
         continue;
@@ -328,18 +340,20 @@ export function createGlobalCoach(deps: {
     if (!draft) {
       turn.status = "failed";
       turn.error = translate(lang, "coach.failed.noAnswer");
-      return;
+      return here;
     }
     turn.answer = draft.text;
     if (draft.moments && draft.moments.length > 0) turn.moments = draft.moments;
+    return here;
   }
 
   const work = asAiJob(
     byClick(
       "global coach",
       async (c: CoachConversation, turn: CoachTurn, signal: AbortSignal) => {
+        let here = new Set<string>();
         try {
-          await answer(c, turn, signal);
+          here = await answer(c, turn, signal);
           signal.throwIfAborted();
           if (turn.status === "pending") turn.status = "done";
         } catch (e) {
@@ -363,7 +377,7 @@ export function createGlobalCoach(deps: {
         c.updatedAt = now().getTime();
         try {
           save(c);
-          if (turn.status === "done") keepInMatch(c, turn);
+          if (turn.status === "done") keepInMatch(c, turn, here);
         } catch (e) {
           deps.log(`[coach] could not save: ${errorText(e)}`);
           deps.onChange(view(c));
@@ -373,20 +387,39 @@ export function createGlobalCoach(deps: {
   );
 
   /** A question about one round also belongs to that round's own record. */
-  const keepInMatch = (c: CoachConversation, turn: CoachTurn) => {
+  const keepInMatch = (
+    c: CoachConversation,
+    turn: CoachTurn,
+    here: Set<string>,
+  ) => {
     const { scope } = turn;
-    if (scope.kind !== "round" || removed.has(c.id)) return;
-    const round = c.ledger.rounds.find(
-      (r) => r.matchId === scope.matchId && r.roundIndex === scope.roundIndex,
+    if (removed.has(c.id)) return;
+    const round = c.ledger.rounds.find((r) =>
+      scope.kind === "round"
+        ? r.matchId === scope.matchId && r.roundIndex === scope.roundIndex
+        : // a 2v2 or 3v3 has one round only
+          scope.kind === "match" &&
+          r.matchId === scope.matchId &&
+          r.roundsInMatch === 1,
     );
     if (!round) return;
+    // Names, as the record has always had them. Someone from another match
+    // stays nameless: read back with this round's players only, the name
+    // would reach the model (globalCoachDb.ts, `talks`).
+    const named = (text: string) =>
+      showNames(
+        text.replace(/\{p\d+\}/g, (tag) =>
+          here.has(tag) ? tag : translate(c.lang, "coach.someone"),
+        ),
+        c.ledger,
+      );
     appendMatchTurn(deps.matchesDir, round.roundId, {
       turnId: turn.id,
       askedAt: turn.askedAt,
       backend: turn.backend,
       model: turn.model,
-      question: showNames(turn.question, c.ledger),
-      answer: showNames(turn.answer ?? "", c.ledger),
+      question: named(turn.question),
+      answer: named(turn.answer ?? ""),
       promptVersion: PROMPT_VERSION,
     });
   };

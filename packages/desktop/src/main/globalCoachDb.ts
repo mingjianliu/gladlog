@@ -87,7 +87,8 @@ const TABLES: [name: string, columns: string][] = [
     "rounds",
     "r INTEGER PRIMARY KEY, match_id, round, rounds_in_match, bracket, match_start, start_local, day, duration_s, my_spec, result, allies, enemies, problems",
   ],
-  ["candidates", "r, id, type, t_s, units, spell, facts"],
+  // without the app's id of an event: it is made of names and GUIDs
+  ["candidates", "r, type, t_s, units, spell, facts"],
   ["reports", "r, title, explanation, category"],
   ["talks", "r, asked_at, question, answer"],
   ...Object.entries(COMPUTED_COLUMNS).map(
@@ -262,7 +263,6 @@ export function openCoachDb(o: {
       for (const c of round.report?.candidates ?? [])
         insert("candidates", [
           r,
-          c.id,
           c.type,
           c.t ?? null,
           hide((c.unitNames ?? []).join(", ")),
@@ -331,8 +331,12 @@ export function openCoachDb(o: {
     if (!/^(select|with)\b/i.test(words))
       throw new Error("only SELECT or WITH ... SELECT is allowed");
     if (words.includes(";")) throw new Error("one statement per query");
+    // SQLite takes a table's name in single quotes too
     const need = LAZY.filter(
-      (t) => !loaded.has(t) && new RegExp(`\\b${t}\\b`, "i").test(words),
+      (t) =>
+        !loaded.has(t) &&
+        (new RegExp(`\\b${t}\\b`, "i").test(words) ||
+          new RegExp(`(?:\\bfrom|\\bjoin|,)\\s*'${t}'`, "i").test(sql)),
     );
     if (need.length > 0) load(need);
     const statement = db.prepare(sql);

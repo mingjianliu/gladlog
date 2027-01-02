@@ -67,7 +67,7 @@ Click **Ask the coach** in the top bar (or press Ctrl+K, ⌘K on a Mac) to ask a
 - **Grid**: the moments of an answer, by match and round. A cell opens the replay at that second.
 - **Conversations** are kept on this computer. Go on with one, search or delete them. Earlier single-match chats are in the list too.
 - **Share** an answer as a picture, a web page file or text. Other players are "Player A", "Player B" unless you choose otherwise.
-- **Needs** a local CLI, or an Anthropic, OpenAI or DeepSeek API key. The data sent to the AI holds tags in place of players' names. The numbers of every answer are checked once more before you see it; it can still be wrong.
+- **Needs** a local CLI, or an Anthropic, OpenAI or DeepSeek API key. The match data sent to the AI holds tags in place of players' names; a name you type yourself is replaced only when that player is in the matches asked about. The numbers of every answer are checked once more before you see it; it can still be wrong.
 
 ## Statistics view
 

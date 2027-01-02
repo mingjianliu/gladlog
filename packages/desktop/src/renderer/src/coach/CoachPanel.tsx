@@ -175,6 +175,8 @@ export function CoachPanel({
     try {
       const c = (await api()?.get(id)) ?? null;
       show(c);
+      // told by no event when the page was loaded in the middle of it
+      if (c?.turns.at(-1)?.status === "pending") setAnswering(c.id);
       // going on with it is about what it was last about
       const last = c?.turns.at(-1)?.scope;
       if (last) setScope(last);

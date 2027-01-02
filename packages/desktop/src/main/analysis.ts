@@ -1307,8 +1307,8 @@ export function createAnalysisService(deps: {
       // capture a session id; API backends (anthropic/deepseek) don't pass
       // these two stream parameters.
       // Single-source predicate (final review F3): the judgment comes from
-      // CLI_AI_BACKENDS in shared/aiModels.ts, the same constant coachChat.ts
-      // gates on.
+      // CLI_AI_BACKENDS in shared/aiModels.ts, the same constant the
+      // coach gates on.
       const isCliBackend = isCliAiBackend(backend);
       // One call + parse; `attempt` is stamped into the debug panel so
       // retries are distinguishable

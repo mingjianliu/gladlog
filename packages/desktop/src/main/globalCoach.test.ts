@@ -31,8 +31,9 @@ const LEDGER: CoachLedger = {
   rounds: [
     { roundId: "m1", matchId: "m1", roundIndex: 0, roundsInMatch: 2, matchStartMs: at(1), spec: "Holy Priest" },
     { roundId: "m1b", matchId: "m1", roundIndex: 1, roundsInMatch: 2, matchStartMs: at(1), spec: "Holy Priest" },
+    { roundId: "v3", matchId: "v3", roundIndex: 0, roundsInMatch: 1, matchStartMs: at(1), spec: "Holy Priest" },
   ],
-  players: [{ name: "Trapper-Area52", spec: "Survival Hunter" }],
+  players: [{ name: "Trapper-Area52", spec: "Survival Hunter" }, { name: "Elsewhere-Area52", spec: "Fire Mage" }],
   me: ["Healbot"],
 };
 
@@ -63,6 +64,8 @@ function setup(o: {
       };
     },
     query: async (sql: string) => {
+      if (sql.includes("GROUP BY match_id"))
+        return { columns: [], rows: [[1, "2027-01-01 20:00", "3v3", 2, "Holy Priest", "{p1}(Survival Hunter) "]], total: 1 };
       const v = o.query?.(sql) ?? { columns: ["n"], rows: [[15]], total: 1 };
       if (v instanceof Error) throw v;
       return v;
@@ -305,4 +308,37 @@ it("答到一半删掉对话:不会又冒出来", async () => {
   await new Promise((x) => setTimeout(x, 20));
   expect(s.store.list()).toEqual([]);
   expect(s.coach.get(r.id)).toBeNull();
+});
+
+it("记进那一轮的记录里时,不在那一轮的人不写名字(那一轮的资料换不掉它)", async () => {
+  const s = setup({ replies: ["{p1} 不如 {p2}"] });
+  await s.ask("谁强?", { scope: { kind: "round", matchId: "m1", roundIndex: 1 } });
+  expect(readMatchRecord(join(root, "matches"), "m1b")!.turns[0]!.answer).toBe("Trapper 不如 某位玩家");
+});
+
+it("只有一回合的 3v3 也记;一整场单排不归任何一轮", async () => {
+  const s = setup({ replies: ["好", "好"], matches: [{ id: "v3", startTime: at(1) }, { id: "m1", startTime: at(1) }] });
+  await s.ask("这场呢?", { scope: { kind: "match", matchId: "v3" } });
+  await s.ask("整场呢?", { scope: { kind: "match", matchId: "m1" } });
+  expect(readMatchRecord(join(root, "matches"), "v3")!.turns).toHaveLength(1);
+  expect(readMatchRecord(join(root, "matches"), "m1")).toBeNull();
+});
+
+it("范围里没有对局时,问题里已经认得的名字也换成代号", async () => {
+  const s = setup({ replies: ["好"] });
+  const c = await s.ask("你好");
+  const again = await s.ask("昨天 Trapper 呢?", { id: c.id, scope: { kind: "match", matchId: "gone" } });
+  expect(again.turns[1]).toMatchObject({ status: "done", question: "昨天 {p1} 呢?" });
+});
+
+it("停止时后面的查询不再跑", async () => {
+  const ran: string[] = [];
+  let stop = () => {};
+  const s = setup({
+    replies: ["<query>A</query><query>B</query><query>C</query>"],
+    query: (sql) => { ran.push(sql); stop(); return undefined; },
+  });
+  stop = () => s.coach.stop();
+  expect((await s.ask("慢")).turns[0]!.status).toBe("stopped");
+  expect(ran).toEqual(["A"]);
 });

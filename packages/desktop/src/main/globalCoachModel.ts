@@ -37,8 +37,10 @@ const sizeOf = (m: CoachMessage) =>
   m.content.length + (m.blocks ? JSON.stringify(m.blocks).length : 0);
 
 /** Cut a long transcript: of the oldest questions only the question and the
- * answer stay. Thinking is valid only behind the messages it came after, so
- * all of it goes. */
+ * answer stay, down to half the limit: cut to just under it, the next question
+ * would cut again, and what an API has cached would be lost each time.
+ * Thinking is valid only behind the messages it came after, so all of it
+ * goes. */
 export function trimTranscript(
   transcript: CoachMessage[],
   current: string,
@@ -49,7 +51,7 @@ export function trimTranscript(
   let kept = transcript.map(({ blocks: _b, from: _f, ...m }): CoachMessage => m);
   size = kept.reduce((n, m) => n + sizeOf(m), 0);
   for (const turnId of new Set(kept.map((m) => m.turnId))) {
-    if (size <= limit || turnId === current) break;
+    if (size <= limit / 2 || turnId === current) break;
     const own = kept.filter((m) => m.turnId === turnId);
     const ends = new Set([own[0], own.at(-1)]);
     kept = kept.filter((m) => m.turnId !== turnId || ends.has(m));

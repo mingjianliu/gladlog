@@ -134,10 +134,16 @@ export function ShareDialog({
             <input
               type="checkbox"
               checked={hide}
+              aria-describedby={hide ? "coach-share-hide-hint" : undefined}
               onChange={(e) => change(setHide)(e.target.checked)}
             />
             {t("coach.share.hide")}
           </label>
+          {hide && (
+            <p id="coach-share-hide-hint" className="coach-note">
+              {t("coach.share.hideHint")}
+            </p>
+          )}
           {answered.length > 1 && (
             <label>
               <input

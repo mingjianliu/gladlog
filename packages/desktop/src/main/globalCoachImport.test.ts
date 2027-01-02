@@ -96,3 +96,20 @@ it("事实还没算好的那场先不搬(名字没法换),算好了再搬;坏文
   match("late");
   expect(run().n).toBe(1);
 });
+
+it("搬到一半写不进去:已经搬好的下次不再搬一遍", () => {
+  match("m1", 2);
+  chat("m1", "zh", { codex: thread(["a", "b", 1]) });
+  chat("m1-1", "zh", { codex: thread(["c", "d", 2]) });
+  const store = createCoachStore(join(root, "coach"));
+  let n = 0;
+  expect(() =>
+    importOldChats({
+      matchesDir: join(root, "matches"), dir: join(root, "coach"),
+      store: { ...store, save: (c) => { if (n++ === 1) throw new Error("ENOSPC"); store.save(c); } },
+      matchOf: () => "m1", dirOf: (id) => join(root, "matches", id),
+    }),
+  ).toThrow("ENOSPC");
+  expect(run().n).toBe(1);
+  expect(run().store.list().map((c) => c.title).sort()).toEqual(["a", "c"]);
+});

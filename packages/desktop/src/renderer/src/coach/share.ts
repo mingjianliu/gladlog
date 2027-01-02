@@ -3,7 +3,7 @@ import type {
   CoachLedger,
   CoachTurn,
 } from "../../../shared/globalCoach";
-import { shortName, unitsInWords } from "../../../shared/globalCoach";
+import { nameHider, shortName, unitsInWords } from "../../../shared/globalCoach";
 import type { Language, MessageKey, MessageParams } from "../../../shared/i18n";
 import { formatDateTime } from "../i18n/format";
 import { SPEC_NAMES_ZH } from "../report/data/specNames";
@@ -30,8 +30,9 @@ const letters = (i: number): string =>
  * players by name, or as 玩家A, 玩家B, ... The same player has the same letter
  * in the whole of what is shared, in the order they come up in `turns`.
  *
- * Nothing but tags stands for a player in the stored text, so a name that is
- * to be hidden is not in it at all.
+ * The stored text has tags for players. A name may be in it all the same: typed
+ * in a question before the player was known, from a later one's matches. To
+ * hide names, they are looked for again.
  */
 export function shareText(o: {
   turns: readonly CoachTurn[];
@@ -50,10 +51,14 @@ export function shareText(o: {
     if (!x) letter.set(name, (x = letters(letter.size)));
     return t("coach.share.someone", { x });
   };
+  // the player's own name is theirs to share
+  const known = hide
+    ? nameHider({ ...ledger, me: [] }, { typed: true })
+    : (s: string) => s;
   const text = (s: string) =>
     // the tags last: a name is not a spell, whatever it is called
     plainSpellNames(
-      unitsInWords(s, t("coach.me"), (owner, name) =>
+      unitsInWords(known(s), t("coach.me"), (owner, name) =>
         t("coach.pet", { owner, name }),
       ).replace(/(\{p\d+\}|[^\s()]+)\(([^()\n]{3,40})\)/g, (_, who: string, spec: string) =>
         `${who}(${(lang === "zh" && SPEC_NAMES_ZH[spec]) || spec})`,

@@ -69,6 +69,8 @@ export function createCoachDbClient(o: {
   const idleMs = o.idleMs ?? IDLE_MS;
 
   let worker: CoachDbProcess | null = null;
+  /** The process `last` was opened in: `details` may have started another. */
+  let home: CoachDbProcess | null = null;
   let nextId = 1;
   let stopped = false;
   let waiting: {
@@ -94,7 +96,9 @@ export function createCoachDbClient(o: {
   const ask = async (
     m: DbRequest extends infer T ? (T extends unknown ? Omit<T, "id"> : never) : never,
     limit: number,
+    signal?: AbortSignal,
   ): Promise<unknown> => {
+    signal?.throwIfAborted();
     // what was still in the queue must not start a process again
     if (stopped) throw new Error("stopped");
     clearTimeout(idle);
@@ -117,11 +121,14 @@ export function createCoachDbClient(o: {
       waiting = { id, resolve, reject };
     });
     const timer = setTimeout(() => end("query took too long"), limit);
+    const stop = () => waiting?.id === id && end("stopped");
+    signal?.addEventListener("abort", stop, { once: true });
     target.postMessage({ ...m, id } as DbRequest);
     try {
       return await answer;
     } finally {
       clearTimeout(timer);
+      signal?.removeEventListener("abort", stop);
       if (worker) {
         idle = setTimeout(() => end("idle"), idleMs);
         idle.unref?.();
@@ -149,22 +156,34 @@ export function createCoachDbClient(o: {
       })
       .join("|");
 
-  const openNow = async (input: OpenInput, key: string) => {
-    last = null;
-    const opened = (await ask({ op: "open", ...input }, OPEN_MS)) as Opened;
+  const openNow = async (
+    input: OpenInput,
+    key: string,
+    signal?: AbortSignal,
+  ) => {
+    home = null;
+    const opened = (await ask(
+      { op: "open", ...input },
+      OPEN_MS,
+      signal,
+    )) as Opened;
+    home = worker;
     // reopened with the numbers it gave out, so that they stay the same
     last = { input: { ...input, ledger: opened.ledger }, key, opened };
     return opened;
   };
-  const read = (op: "query" | "moments", sql: string) =>
+  const read = (op: "query" | "moments", sql: string, signal?: AbortSignal) =>
     inTurn(async () => {
+      signal?.throwIfAborted();
       if (!last) throw new Error("no database is open");
-      if (!worker) await openNow(last.input, last.key);
-      return ask({ op, sql }, queryMs);
+      if (!worker || worker !== home)
+        await openNow(last.input, last.key, signal);
+      return ask({ op, sql }, queryMs, signal);
     });
 
+  // An aborted `signal` ends the process, and with it a query that runs on.
   return {
-    open: (input: OpenInput): Promise<Opened> =>
+    open: (input: OpenInput, signal?: AbortSignal): Promise<Opened> =>
       inTurn(async () => {
         const key = keyOf(input);
         // the ledger may be another conversation's: same numbers or reopen
@@ -173,11 +192,13 @@ export function createCoachDbClient(o: {
           JSON.stringify(last.opened.ledger) === JSON.stringify(input.ledger)
         )
           return last.opened;
-        return openNow(input, key);
+        last = null;
+        return openNow(input, key, signal);
       }),
-    query: (sql: string) => read("query", sql) as Promise<QueryResult>,
-    moments: (sql: string) =>
-      read("moments", sql) as Promise<{
+    query: (sql: string, signal?: AbortSignal) =>
+      read("query", sql, signal) as Promise<QueryResult>,
+    moments: (sql: string, signal?: AbortSignal) =>
+      read("moments", sql, signal) as Promise<{
         moments: CoachMoment[];
         dropped: number;
       }>,

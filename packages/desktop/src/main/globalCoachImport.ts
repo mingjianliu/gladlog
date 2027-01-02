@@ -63,7 +63,12 @@ export function importOldChats(o: {
       if (!done.has(`${roundId}/${name}`) && existsSync(join(o.matchesDir, roundId, name)))
         waiting.add(o.matchOf(roundId));
   let n = 0;
-  let changed = false;
+  // after each chat: what fails later must not bring this one over again
+  const finished = (file: string) => {
+    done.add(file);
+    mkdirSync(o.dir, { recursive: true });
+    replaceFileSync(doneFile, JSON.stringify([...done]));
+  };
   for (const id of waiting) {
     const dir = o.dirOf(id);
     if (!dir) continue;
@@ -75,8 +80,6 @@ export function importOldChats(o: {
         const path = join(o.matchesDir, round.roundId, name);
         const file = `${round.roundId}/${name}`;
         if (done.has(file) || !existsSync(path)) continue;
-        done.add(file);
-        changed = true;
         const doc = readJson(path) as {
           threads?: Record<string, OldThread>;
         } | null;
@@ -98,7 +101,7 @@ export function importOldChats(o: {
               .map((u) => ({ name: u.name, spec: u.spec ?? "" })),
             me: round.units.filter((u) => u.side === "me").map((u) => u.name),
           };
-          const hide = nameHider(ledger);
+          const hide = nameHider(ledger, { typed: true });
           const turns: CoachTurn[] = [];
           const messages = thread.messages ?? [];
           for (let i = 0; i + 1 < messages.length; i++) {
@@ -135,12 +138,9 @@ export function importOldChats(o: {
           });
           n++;
         }
+        finished(file);
       }
     });
-  }
-  if (changed) {
-    mkdirSync(o.dir, { recursive: true });
-    replaceFileSync(doneFile, JSON.stringify([...done]));
   }
   return n;
 }
