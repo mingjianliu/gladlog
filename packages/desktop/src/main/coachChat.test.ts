@@ -590,10 +590,10 @@ it.each(["--help", "claude-retired-1"])(
     expect(await svc.send({ ...q, seed })).toMatchObject({ status: "ok" });
     expect(chatRunner).not.toHaveBeenCalled();
     expect(asked).toHaveLength(1);
-    expect(asked[0]!.model).toBe("claude-opus-5-5");
+    expect(asked[0]!.model).toBe("claude-opus-5-6");
     expect(asked[0]!.prompt).toContain("早先问的");
     expect(await svc.getState("m1")).toMatchObject({
-      model: "claude-opus-5-5",
+      model: "claude-opus-5-6",
       messages: [{ content: "早先问的" }, {}, {}],
     });
   },

@@ -41,9 +41,9 @@ describe("modelLabel", () => {
 
 describe("resolveAiModel", () => {
   it("无设置时按后端取默认值", () => {
-    expect(resolveAiModel({})).toBe("claude-opus-5-5");
+    expect(resolveAiModel({})).toBe("claude-opus-5-6");
     expect(resolveAiModel({ aiBackend: "agy" })).toBe("gemini-4-carbon-high");
-    expect(resolveAiModel({ aiBackend: "claudeCli" })).toBe("claude-opus-5-5");
+    expect(resolveAiModel({ aiBackend: "claudeCli" })).toBe("claude-opus-5-6");
   });
 
   it("取当前后端那一格,不串用别的后端的选择", () => {
@@ -60,7 +60,7 @@ describe("resolveAiModel", () => {
     // Nothing stored in the claudeCli slot -> the default, not a borrowed
     // anthropic value
     expect(resolveAiModel({ aiBackend: "claudeCli", aiModels })).toBe(
-      "claude-opus-5-5",
+      "claude-opus-5-6",
     );
   });
 
@@ -71,7 +71,7 @@ describe("resolveAiModel", () => {
         aiBackend: "anthropic",
         aiModels: { anthropic: "gemini-4-carbon-high" },
       }),
-    ).toBe("claude-opus-5-5");
+    ).toBe("claude-opus-5-6");
     expect(
       resolveAiModel({
         aiBackend: "agy",

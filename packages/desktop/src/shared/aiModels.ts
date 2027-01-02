@@ -178,16 +178,17 @@ export function modelLabel(
 }
 
 /** Per-backend default when no model has been explicitly selected.
- * Anthropic backends default to Opus 5.5 since 2026-09-23 (user ruling after the
- * 5.0 vs 5.5 judge comparison, GH #103: "直接换5.5就好"); Opus 5 from 2026-09-12,
- * Sonnet 5 before that. The eval responder/judge follow the same model. Changing
- * a default does not re-analyze anything: the cache shows `lastSlotKey`'s slot
- * and batch/auto-analyze skip on that, so existing results stay visible and only
- * new analyses land in the Opus 5.5 slot. */
+ * Anthropic backends default to Opus 5.6 since 2027-01-02 (user ruling); Opus
+ * 5.5 from 2026-09-23 (GH #103, after the 5.0 vs 5.5 judge comparison), Opus 5
+ * from 2026-09-12, Sonnet 5 before that. The eval responder and judge did not
+ * move with 5.6: their numbers stay comparable until they are recalibrated.
+ * Changing a default does not re-analyze anything: the cache shows
+ * `lastSlotKey`'s slot and batch/auto-analyze skip on that, so existing results
+ * stay visible and only new analyses land in the new default's slot. */
 export const AI_DEFAULT_MODEL: Record<AiBackend, string> = {
-  anthropic: "claude-opus-5-5",
+  anthropic: "claude-opus-5-6",
   openai: "gpt-6.2-sol",
-  claudeCli: "claude-opus-5-5",
+  claudeCli: "claude-opus-5-6",
   agy: "gemini-4-carbon-high",
   codex: "gpt-6.3-astra",
   codebuddy: "deepseek-v4.1-flash",
