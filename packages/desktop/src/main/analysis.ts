@@ -69,6 +69,7 @@ import {
 import { deepDiveDue } from "../shared/deepDiveDue";
 import { findingKey } from "../shared/findingKey";
 import type { Language } from "../shared/i18n/index";
+import { citedEvents } from "../shared/matchRecord";
 import {
   pageFindings,
   pageFlagKey,
@@ -1231,6 +1232,11 @@ export function createAnalysisService(deps: {
             ...(result.fallbackReason
               ? { fallbackReason: result.fallbackReason }
               : {}),
+            cited: citedEvents(
+              result.findings.flatMap((f) => f.eventIds),
+              input.candidates.map((c) => ({ ...c, t: c.facts.t })),
+            ),
+            promptVersion: PROMPT_VERSION,
           });
         } catch {
           recordProductionFailure("analysis.writeAudit");
@@ -1301,8 +1307,8 @@ export function createAnalysisService(deps: {
       // capture a session id; API backends (anthropic/deepseek) don't pass
       // these two stream parameters.
       // Single-source predicate (final review F3): the judgment comes from
-      // CLI_AI_BACKENDS in shared/aiModels.ts, the same constant coachChat.ts
-      // gates on.
+      // CLI_AI_BACKENDS in shared/aiModels.ts, the same constant the
+      // coach gates on.
       const isCliBackend = isCliAiBackend(backend);
       // One call + parse; `attempt` is stamped into the debug panel so
       // retries are distinguishable

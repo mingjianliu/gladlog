@@ -30,6 +30,8 @@ export interface GladlogSettings {
   /** Key for the official DeepSeek API (aiBackend="deepseek"); redaction and
    * sentinel handling are the same as for anthropic. */
   deepseekApiKey: string | null;
+  /** Key for the OpenAI API (aiBackend="openai"); likewise. */
+  openaiApiKey: string | null;
   /** Model remembered per backend; always use resolveAiModel to get the
    * currently effective value. */
   aiModels: AiModelSelection;
@@ -120,6 +122,7 @@ const DEFAULTS: GladlogSettings = {
   wowDirectory: null,
   anthropicApiKey: null,
   deepseekApiKey: null,
+  openaiApiKey: null,
   aiModels: {},
   aiBackend: "anthropic",
   aiBackendCommand: null,
@@ -165,12 +168,14 @@ export {
   DEEPSEEK_KEY_REDACTED,
   MANAGED_WS_PASSWORD_REDACTED,
   OBS_PASSWORD_REDACTED,
+  OPENAI_KEY_REDACTED,
 } from "../shared/protocol";
 import {
   API_KEY_REDACTED,
   DEEPSEEK_KEY_REDACTED,
   MANAGED_WS_PASSWORD_REDACTED,
   OBS_PASSWORD_REDACTED,
+  OPENAI_KEY_REDACTED,
 } from "../shared/protocol";
 
 export function redactSettings(s: GladlogSettings): GladlogSettings {
@@ -178,6 +183,7 @@ export function redactSettings(s: GladlogSettings): GladlogSettings {
     ...s,
     anthropicApiKey: s.anthropicApiKey ? API_KEY_REDACTED : null,
     deepseekApiKey: s.deepseekApiKey ? DEEPSEEK_KEY_REDACTED : null,
+    openaiApiKey: s.openaiApiKey ? OPENAI_KEY_REDACTED : null,
     obsWebsocketPassword: s.obsWebsocketPassword ? OBS_PASSWORD_REDACTED : null,
     managedWsPassword: s.managedWsPassword
       ? MANAGED_WS_PASSWORD_REDACTED
@@ -203,6 +209,10 @@ export function sanitizeSettingsPatch(
   }
   if (out.deepseekApiKey === DEEPSEEK_KEY_REDACTED) {
     const { deepseekApiKey: _redacted, ...rest } = out;
+    out = rest;
+  }
+  if (out.openaiApiKey === OPENAI_KEY_REDACTED) {
+    const { openaiApiKey: _redacted, ...rest } = out;
     out = rest;
   }
   if (
@@ -295,8 +305,8 @@ export function sanitizeSettingsPatch(
 // plain node); the real safeStorage is injected by the caller
 // (main/index.ts), and tests inject a fake.
 //
-// On-disk shape: the three secret fields (anthropicApiKey / deepseekApiKey /
-// obsWebsocketPassword) are stored encrypted as `{ __enc: "<base64>" }` -- a
+// On-disk shape: the secret fields (SECRET_FIELDS: the API keys and the OBS
+// passwords) are stored encrypted as `{ __enc: "<base64>" }` -- a
 // legal plaintext password is necessarily a string in the GladlogSettings
 // type and can never become "an object whose only key is __enc", so this tag
 // shape cannot collide with a real plaintext value. Plaintext strings written
@@ -343,6 +353,7 @@ const RETIRED_AI_LANGUAGE = "aiLanguage";
 const SECRET_FIELDS = [
   "anthropicApiKey",
   "deepseekApiKey",
+  "openaiApiKey",
   "obsWebsocketPassword",
   "managedWsPassword",
 ] as const;

@@ -147,6 +147,7 @@ Messages back to main are the `WorkerToMain` union in `src/shared/protocol.ts`: 
 | `crashPolicy.ts`                   | Decide when a repeatedly-crashing log file gets quarantined                                                                                     | none (in memory)                                                          |
 | `quitLifecycle.ts`                 | `before-quit` handler that suspends the quit, stops the recorder (4 s cap), stops the worker, kills in-flight AI, then really quits             | none                                                                      |
 | `slimWorker.ts`                    | `worker_threads` entry: read → parse → `slimStoredDoc` → atomic rewrite → report round line offsets                                             | rewrites `match.json` in place                                            |
+| `matchFacts.ts`, `matchFactsWorker.ts` | Keeps every stored match's facts file current: a new match when it lands, the whole library (newest first) after an update, one match at a time, none while an arena is being played | `facts.json.gz`, `facts.meta.json` |
 | `importLogs.ts`                    | One-shot streaming import of historical logs (4 MB chunks, manual `\n` split); dedup by match id makes re-import idempotent                     | writes through `MatchStore`                                               |
 | `corpusLoader.ts`                  | Loads `reference_vectors.json` from a prioritised path list (userData override first, then bundled), with shape validation                      | reads only                                                                |
 | `iconCache.ts`                     | Spell icons from `wow.zamimg.com`, cached as `<name>.jpg`, returned as data URLs; 512 fetches per session; `offline` mode for tests             | `<userData>/icons/`                                                       |
@@ -156,6 +157,7 @@ Messages back to main are the `WorkerToMain` union in `src/shared/protocol.ts`: 
 | `localAiBackends.ts`               | `claude` / `agy` / `codex` CLI backends: argv-only spawn (no shell), 300 s timeout, prompt spill files, version hints on failure                | temp spill dirs under `os.tmpdir()`                                       |
 | `cliDetect.ts`                     | Finds the CLI binaries: PATH first, then well-known install locations; light `--version` probe with 5 s timeout                                 | none (memoised in process)                                                |
 | `deepseekClient.ts`                | DeepSeek official API (OpenAI-compatible SSE); overall + stall watchdogs; scrubs API keys out of error text                                     | none                                                                      |
+| `openaiClient.ts`                  | OpenAI API (Responses, SSE) with the user's own key; shares the time limits and key scrubbing of `apiWatch.ts` with DeepSeek                    | none                                                                      |
 | `obsClient.ts`                     | Minimal OBS websocket surface so `recorder.ts` can be tested against a fake                                                                     | none                                                                      |
 | `obsAutoConfig.ts`                 | Reads OBS 28+'s own websocket config JSON so the user doesn't have to copy the password by hand. **Read-only** — OBS rewrites that file on exit | none                                                                      |
 | `aiDebugLog.ts`                    | In-memory ring of the last 10 AI calls (prompt + raw response) for the developer panel. Deliberately never written to disk                      | none                                                                      |
@@ -174,11 +176,12 @@ Three patterns recur and are worth internalising:
 
 ### The AI backends
 
-Five backends, enumerated once in `src/shared/aiModels.ts` (`AI_BACKENDS`, `AI_MODELS`, `AI_DEFAULT_MODEL`, `resolveAiModel`, `BACKEND_CLI_TOOL`), consumed by the settings store, the two AI services, and the settings panel. That file lives in `shared/` for a **build** reason, not tidiness: the renderer must never value-import from `main/*`, because Rollup then drags `fs`/`path` into the browser bundle. That failure only shows up in `electron-vite build` — local vitest and `tsc` both pass.
+The backends are enumerated once in `src/shared/aiModels.ts` (`AI_BACKENDS`, `AI_MODELS`, `AI_DEFAULT_MODEL`, `resolveAiModel`, `BACKEND_CLI_TOOL`), and consumed by the settings store, the two AI services, and the settings panel. That file lives in `shared/` for a **build** reason, not tidiness: the renderer must never value-import from `main/*`, because Rollup then drags `fs`/`path` into the browser bundle. That failure only shows up in `electron-vite build` — local vitest and `tsc` both pass.
 
 - `anthropic` — official API via `@anthropic-ai/sdk`, streaming.
 - `claudeCli` / `agy` / `codex` — spawn a local CLI. Arguments are always passed as an array (never a shell string), so match data in a prompt can never be interpreted by a shell. On Windows, prompts over `WIN_ARGV_PROMPT_LIMIT = 30,000` characters spill to a file under `os.tmpdir()`; stale spill files older than an hour are swept once per process.
 - `deepseek` — official API, OpenAI-compatible SSE. Note this one sends prompts off-machine.
+- `openai` — the OpenAI API (Responses), `store: false`. It sends prompts off-machine too.
 
 `resolveAiClient` returns `null` when a hosted backend has no key, and the calling service falls back to deterministic output rather than erroring.
 
@@ -231,7 +234,7 @@ The playback clock stays local to `ReplayView`. A cross-view seek uses `seekReq 
 
 ### Inspecting a round
 
-On first open from the Report tab, the workbench starts one second before the first player death in the playable span, or at the start when there is none. Replay pauses at the playhead when opening the inspector. A ready coach chat opens the same inspector. It can jump to replay or nearby events, and selected evidence can be added to a draft. Sending the draft is a separate action. [Report entry](../packages/desktop/src/renderer/src/report/components/MatchReport.tsx) · [Inspector](../packages/desktop/src/renderer/src/report/components/RoundInspector.tsx)
+On first open from the Report tab, the workbench starts one second before the first player death in the playable span, or at the start when there is none. Replay pauses at the playhead when opening the inspector. It can jump to replay or nearby events, and selected evidence can be added to the coach's draft. Sending the draft is a separate action. [Report entry](../packages/desktop/src/renderer/src/report/components/MatchReport.tsx) · [Inspector](../packages/desktop/src/renderer/src/report/components/RoundInspector.tsx)
 
 ```mermaid
 flowchart TD
@@ -528,6 +531,8 @@ Everything user-generated lives under Electron's `userData` directory — `~/Lib
         ├── analysis-v2.<lang>.json     AI findings, per-model slots (see below)
         ├── windowAnalysis.<lang>.json  selected-window analyses, LRU of 20
         ├── compare.json                the reference-corpus comparison result
+        ├── facts.json.gz               everything the app computed for the match's rounds (see below)
+        ├── facts.meta.json             which version built the facts, or why it could not
         └── matchRecord.json            the match's review record: latest report + coach Q&A turns
 ```
 
@@ -573,7 +578,13 @@ Running the same match through a second model adds a slot instead of overwriting
 
 Cache invalidation is by `PROMPT_VERSION` plus language. Files are named `analysis-v2.<lang>.json`; a legacy `analysis-v2.json` (written before language keying, when output was always English) is read only when the requested language is `en`.
 
-`matchRecord.json` is the one per-match document that does not depend on language, backend or model (`shared/matchRecord.ts`, `main/matchRecord.ts`): `{schemaVersion, matchId, audit, turns[]}`. `audit` is the latest successful report (`auditedAt`, `backend`, `model`, the findings as shown, and `fallbackReason` on an empty one); a successful run replaces it whatever model ran before, and a failed or cancelled run leaves it alone. Each answered coach question appends one turn (`turnId`, `askedAt`, the backend and model that answered, `question`, `analysis[]`, `answer`). The analysis steps come from a block the model appends to its reply (`main/coachChatAnalysis.ts`): main cuts the block off the text the player sees and keeps a citation — an event id, or a unit and a span in seconds from the match start — only when the match confirms it. A reply without a readable block is stored with `analysis: []`.
+`matchRecord.json` is the one per-match document that does not depend on language, backend or model (`shared/matchRecord.ts`, `main/matchRecord.ts`): `{schemaVersion, matchId, audit, turns[]}`. `audit` is the latest successful report (`auditedAt`, `backend`, `model`, the findings as shown, and `fallbackReason` on an empty one); a successful run replaces it whatever model ran before, and a failed or cancelled run leaves it alone. Each answered coach question appends one turn (`turnId`, `askedAt`, the backend and model that answered, `question`, `analysis[]`, `answer`). The coach across matches writes them now, only when the question is about that one round, with `analysis: []`; those a single-match chat wrote before 0.4.0 hold analysis steps and citations.
+
+The head also keeps a copy of the events it cites (`cited`: the event with its facts as they were then), because a later version may reword or drop an event; so do the turns a single-match chat wrote. Both carry the `promptVersion`.
+
+`facts.json.gz` is what a question across matches reads instead of parsing every log again (`shared/matchFacts.ts`, tables in analysis `matchFacts/types.ts`). Per round it holds the candidates and the fact text the report sends, the computed tables (control, diminishing returns, kicks, cooldowns with the HP at each press), and the log's decoded rows (hits, shields, heals, casts and auras, one HP and position reading per second, refused presses). It is built from `raw.txt` alone, so it is only ever replaced whole, never merged: a file whose schema, `PROMPT_VERSION` or app version differs is stale and is rebuilt in the background, and until then the old one stays readable. A build that fails is tried three times per version. Nothing that cannot be rebuilt is kept there. About 0.2 MB per round.
+
+The coach across matches (`main/globalCoach*.ts`, `renderer/src/coach/`) gives the model no tools: it writes `<query>` blocks in its reply, the app runs them and sends the rows back as the next message, until a reply holds none — that one is the answer, and its numbers are checked once more before the player sees it (`globalCoachProtocol.ts`). Every backend therefore works the same way; only who remembers differs: a CLI goes on with its own conversation, an API is sent everything each time (`globalCoachModel.ts`). The database is SQLite in memory, in a utility process, so that a query that never ends can be ended with it (`globalCoachDb*.ts`). Players' names become tags such as `{p12}` when it is filled and are put back on screen. Conversations are `<userData>/coach/<id>.json`. The moments of an answer are a query the app runs itself: the counts beside the grid come from it, not from the text.
 
 `windowAnalysis.<lang>.json` is an LRU of at most 20 window analyses, each stamped with its own `promptVersion` — per entry, not per file, because one file holds many unrelated windows and a version bump should not nuke all of them.
 
@@ -674,9 +685,9 @@ This has happened. `analysisCache.ts` has a `join` from `path` at the top for `a
 
 ### 9.6 Secrets never cross the IPC boundary
 
-`GladlogSettings` holds three secret fields (`anthropicApiKey`, `deepseekApiKey`, `obsWebsocketPassword`). On disk they are encrypted with Electron's `safeStorage` (with a documented no-op fallback for platforms without a keyring). Over IPC, `redactSettings` replaces each with a sentinel constant (`API_KEY_REDACTED` and friends, defined in `shared/protocol.ts`) — the renderer only ever learns whether a key is _set_. `sanitizeSettingsPatch` on the way back recognises the sentinel and keeps the stored value.
+`GladlogSettings` holds secret fields (`anthropicApiKey`, `deepseekApiKey`, `openaiApiKey`, `obsWebsocketPassword`). On disk they are encrypted with Electron's `safeStorage` (with a documented no-op fallback for platforms without a keyring). Over IPC, `redactSettings` replaces each with a sentinel constant (`API_KEY_REDACTED` and friends, defined in `shared/protocol.ts`) — the renderer only ever learns whether a key is _set_. `sanitizeSettingsPatch` on the way back recognises the sentinel and keeps the stored value.
 
-Two related choices: `aiDebugLog.ts` keeps prompts in memory only, never on disk, because prompts contain match detail; and `deepseekClient.ts` scrubs both the configured key and any `sk-…` token out of upstream error bodies before they can reach an error banner.
+Two related choices: `aiDebugLog.ts` keeps prompts in memory only, never on disk, because prompts contain match detail; and `apiWatch.ts` scrubs both the configured key and any `sk-…` token out of upstream error bodies before they can reach an error banner.
 
 The `vod://` protocol handler is likewise not a general file reader: it serves a path only if that exact path appears in the recordings index.
 

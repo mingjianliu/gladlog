@@ -81,6 +81,10 @@ export const enSettings = {
     "Not set (without a key, analysis uses the deterministic fallback; data is sent to api.deepseek.com)",
   "settings.deepseekKey.saveAria": "Save DeepSeek key",
   "settings.deepseekKey.saved": "DeepSeek key saved",
+  "settings.openaiKey.unset":
+    "Not set (without a key, analysis uses the deterministic fallback; data is sent to api.openai.com)",
+  "settings.openaiKey.saveAria": "Save OpenAI key",
+  "settings.openaiKey.saved": "OpenAI key saved",
   "settings.backend.label": "Backend",
   "settings.backend.aria": "AI backend",
   "settings.backend.saved": "Backend switched",
@@ -95,8 +99,6 @@ export const enSettings = {
   "settings.model.option.hy3": "Hy3 (free)",
   "settings.model.option.glm5vTurbo": "GLM-5v-Turbo (x0.71, vision)",
   "settings.model.option.deepseekV4Flash": "DeepSeek-V4-Flash (x0.17, fast)",
-  "settings.model.option.deepseekChat": "DeepSeek V3 (chat, fast)",
-  "settings.model.option.deepseekReasoner": "DeepSeek R1 (reasoner, slow)",
   "settings.command.label": "Command path",
   "settings.command.placeholderAgy":
     "Leave empty to auto-detect, or enter the full path to the agy executable (.mjs uses the old wrapper script)",

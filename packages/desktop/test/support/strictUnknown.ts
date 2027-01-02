@@ -130,15 +130,13 @@ function paired(a: readonly Card[], b: readonly Card[]) {
 const cardsOf = (entry: string, value: unknown): Card[] | undefined =>
   entry === "coach.input" || entry === "cold.coach.input"
     ? ((value as { candidates?: Card[] } | null)?.candidates ?? [])
-    : entry === "coach.chat"
-      ? ((value as { events?: Card[] } | null)?.events ?? [])
-      : /^(cold\.)?mistakes/.test(entry) && Array.isArray(value)
-        ? (value as Card[])
-        : undefined;
+    : /^(cold\.)?mistakes/.test(entry) && Array.isArray(value)
+      ? (value as Card[])
+      : undefined;
 /** …what the entry has beside them */
 const besides = (entry: string, value: unknown): unknown =>
-  /coach\.(input|chat)$/.test(entry) && value
-    ? { ...(value as object), candidates: undefined, events: undefined }
+  /coach\.input$/.test(entry) && value
+    ? { ...(value as object), candidates: undefined }
     : cardsOf(entry, value)
       ? undefined
       : value;

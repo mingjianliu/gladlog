@@ -194,20 +194,6 @@ describe("数据表加载失败:不发、不存、说了原因", () => {
     expect(sent).toEqual([]);
   });
 
-  it("教练对话:问题没发出,留着可重发", async () => {
-    const { CoachChatCard } = await import(C + "CoachChatCard");
-    await shown(<CoachChatCard source={source()} matchId="m1" />);
-    fireEvent.change(screen.getByRole("textbox"), {
-      target: { value: "为什么?" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "发送" }));
-    await settle();
-    expect(sent).toEqual([]);
-    expect(screen.getByText(`${WHY},这个问题没有发出。`)).toBeTruthy();
-    expect(screen.getByText(/为什么\?/)).toBeTruthy();
-    clickReload();
-  });
-
   it("选段分析:不停在「分析中」", async () => {
     const { MatchReport } = await import(C + "MatchReport");
     await shown(

@@ -19,6 +19,7 @@ describe("SettingsStore", () => {
       wowDirectory: null,
       anthropicApiKey: null,
       deepseekApiKey: null,
+      openaiApiKey: null,
       aiModels: {},
       aiBackend: "anthropic",
       aiBackendCommand: null,
@@ -152,6 +153,7 @@ describe("settings 脱敏(key 永不出主进程)", () => {
       wowDirectory: "/tmp/wow",
       anthropicApiKey: "sk-real-secret",
       deepseekApiKey: "sk-ds-secret",
+      openaiApiKey: "sk-proj-oa",
       aiModels: {},
       aiBackend: "anthropic" as const,
       aiBackendCommand: null,
@@ -176,6 +178,7 @@ describe("settings 脱敏(key 永不出主进程)", () => {
     expect(redacted.anthropicApiKey).toBe(API_KEY_REDACTED);
     expect(redacted.anthropicApiKey).not.toContain("sk-real");
     expect(redacted.deepseekApiKey).not.toContain("sk-ds");
+    expect(redacted.openaiApiKey).not.toContain("sk-proj");
     expect(!!redacted.anthropicApiKey).toBe(true);
     expect(redacted.wowDirectory).toBe("/tmp/wow");
     expect(
@@ -200,6 +203,7 @@ describe("settings 脱敏(key 永不出主进程)", () => {
       wowDirectory: null,
       anthropicApiKey: null,
       deepseekApiKey: null,
+      openaiApiKey: null,
       aiModels: {},
       aiBackend: "anthropic" as const,
       aiBackendCommand: null,

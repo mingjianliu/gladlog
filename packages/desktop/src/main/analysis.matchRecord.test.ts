@@ -8,6 +8,7 @@ import { join } from "path";
 import { describe, expect, it } from "vitest";
 
 import type { AiBackend } from "../shared/aiModels";
+import { PROMPT_VERSION } from "../shared/promptVersion";
 import { createAnalysisService } from "./analysis";
 import { appendMatchTurn, readMatchRecord } from "./matchRecord";
 
@@ -319,5 +320,28 @@ describe("每场记录的页首(#262)", () => {
     );
     // ...and the head, the Chinese report, is as it was
     expect(readMatchRecord(h.dir, "m1")!.audit).toEqual(zh);
+  });
+
+  it("页首连同被引用事件当时的事实一起存,以后重算改不到它", async () => {
+    const h = harness();
+    h.state.text = reply("t");
+    await h.s.run({
+      ...input,
+      candidates: [
+        ...candidates,
+        { ...candidates[0]!, id: "death:b:40", facts: { t: "40" } },
+      ],
+    });
+    const { audit } = readMatchRecord(h.dir, "m1")!;
+    expect(audit!.cited).toEqual([
+      {
+        id: "death:a:30",
+        type: "death",
+        t: "30",
+        unitNames: ["Me-R"],
+        facts: { t: "30", unit: "Me-R" },
+      },
+    ]);
+    expect(audit!.promptVersion).toBe(PROMPT_VERSION);
   });
 });

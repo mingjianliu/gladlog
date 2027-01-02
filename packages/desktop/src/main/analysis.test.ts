@@ -1626,13 +1626,13 @@ describe("分槽落盘(多模型对比)", () => {
     const st = await s.getState("m1");
     expect(st.slots.map((x) => x.key).sort()).toEqual([
       "anthropic:claude-opus-4-8",
-      "anthropic:claude-opus-5-5",
+      "anthropic:claude-opus-5-6",
     ]);
     expect(st.activeKey).toBe("anthropic:claude-opus-4-8");
     expect(st.slots.every((x) => x.stale === false)).toBe(true);
-    const oldSlot = await s.getCached("m1", "anthropic:claude-opus-5-5");
+    const oldSlot = await s.getCached("m1", "anthropic:claude-opus-5-6");
     expect(oldSlot).not.toBeNull();
-    expect(oldSlot!.findings[0]!.title).toBe("Death(claude-opus-5-5)");
+    expect(oldSlot!.findings[0]!.title).toBe("Death(claude-opus-5-6)");
     const newSlot = await s.getCached("m1", "anthropic:claude-opus-4-8");
     expect(newSlot!.findings[0]!.title).toBe("Death(claude-opus-4-8)");
   });
@@ -1659,7 +1659,7 @@ describe("分槽落盘(多模型对比)", () => {
       readFileSync(join(dir, "m1", "analysis-v2.zh.json"), "utf-8"),
     );
     expect(raw.schemaVersion).toBe(2);
-    expect(Object.keys(raw.slots)).toEqual(["anthropic:claude-opus-5-5"]);
+    expect(Object.keys(raw.slots)).toEqual(["anthropic:claude-opus-5-6"]);
     expect(await s.getCached("m1")).not.toBeNull();
   });
 
@@ -1710,11 +1710,11 @@ describe("分槽落盘(多模型对比)", () => {
     // override key (this new analysis)
     expect(Object.keys(raw.slots).sort()).toEqual([
       "anthropic:claude-opus-4-8",
-      "anthropic:claude-opus-5-5",
+      "anthropic:claude-opus-5-6",
     ]);
     expect(raw.lastSlotKey).toBe("anthropic:claude-opus-4-8");
     expect(
-      raw.slots["anthropic:claude-opus-5-5"].result.findings[0].title,
+      raw.slots["anthropic:claude-opus-5-6"].result.findings[0].title,
     ).toBe("v1旧分析"); // not overwritten
     expect(
       raw.slots["anthropic:claude-opus-4-8"].result.findings[0].title,
@@ -1723,7 +1723,7 @@ describe("分槽落盘(多模型对比)", () => {
       "Death(claude-opus-4-8)",
     );
     expect(
-      (await s.getCached("m1", "anthropic:claude-opus-5-5"))!.findings[0]!
+      (await s.getCached("m1", "anthropic:claude-opus-5-6"))!.findings[0]!
         .title,
     ).toBe("v1旧分析");
   });
@@ -1748,18 +1748,18 @@ describe("分槽落盘(多模型对比)", () => {
       spec: "s",
     });
     const active = await s.getCached("m1", "anthropic:claude-opus-4-8");
-    const other = await s.getCached("m1", "anthropic:claude-opus-5-5");
+    const other = await s.getCached("m1", "anthropic:claude-opus-5-6");
     expect(active!.deepened).toBe(true);
     expect(active!.findings[0]!.title).toBe("Death(claude-opus-4-8)");
     expect(other!.deepened).toBeFalsy(); // the other slot is untouched
-    expect(other!.findings[0]!.title).toBe("Death(claude-opus-5-5)");
+    expect(other!.findings[0]!.title).toBe("Death(claude-opus-5-6)");
   });
 
   // Final review I-1: after an override round, the automatic deep dive used to
   // call the model with the *global default* backend/model from settings while
   // writing into the override slot — cross-model contamination that breaks slot
   // isolation (spec §1). This case fails before the fix (streamCalls records the
-  // global default "claude-opus-5-5" instead of the override slot's
+  // global default "claude-opus-5-6" instead of the override slot's
   // "claude-opus-4-8") and goes green after it.
   it("deepen 跟随 override 槽的 backend/model,不用全局默认(复核 I-1)", async () => {
     const dir = mkdtempSync(join(tmpdir(), "gl-slot-deepen-model-"));
@@ -1885,8 +1885,8 @@ describe("分槽落盘(多模型对比)", () => {
       spec: "s",
     });
     expect(warnSpy).toHaveBeenCalled();
-    // settings has no aiBackend/aiModels → defaults to anthropic:claude-opus-5-5
-    expect(streamCalls).toEqual([{ model: "claude-opus-5-5" }]);
+    // settings has no aiBackend/aiModels → defaults to anthropic:claude-opus-5-6
+    expect(streamCalls).toEqual([{ model: "claude-opus-5-6" }]);
     warnSpy.mockRestore();
   });
 
@@ -2015,7 +2015,7 @@ describe("getState 原子查询(周度复核 P2#5)", () => {
       runningMeta: {
         since: expect.any(Number),
         backend: "anthropic",
-        model: "claude-opus-5-5",
+        model: "claude-opus-5-6",
         steps: [{ stage: "writing", attempt: 1 }],
       },
       slots: [],
@@ -2372,7 +2372,7 @@ describe("analyzeWindow(#16 选段分析)", () => {
     expect(
       JSON.parse(
         readFileSync(join(dir, "m1", "windowAnalysis.zh.json"), "utf-8"),
-      )["anthropic:claude-opus-5-5:30-60"].entries[0].text,
+      )["anthropic:claude-opus-5-6:30-60"].entries[0].text,
     ).toContain("At 40s");
     const r2 = await s.analyzeWindow(input(dir));
     expect(r2.status).toBe("ok");
@@ -2427,7 +2427,7 @@ describe("analyzeWindow(#16 选段分析)", () => {
     }
     const onDisk = JSON.parse(
       readFileSync(join(dir, "m1", "windowAnalysis.zh.json"), "utf-8"),
-    )["anthropic:claude-opus-5-5:30-60"];
+    )["anthropic:claude-opus-5-6:30-60"];
     expect(onDisk.entries).toHaveLength(2);
     expect(onDisk.entries.map((e: { title: string }) => e.title)).toEqual([
       "控制窗口",
@@ -2480,7 +2480,7 @@ describe("analyzeWindow(#16 选段分析)", () => {
     const cachePath = join(dir, "m1", "windowAnalysis.zh.json");
     expect(existsSync(cachePath)).toBe(true);
     const cached = JSON.parse(readFileSync(cachePath, "utf-8"))[
-      "anthropic:claude-opus-5-5:30-60"
+      "anthropic:claude-opus-5-6:30-60"
     ];
     expect(cached).toMatchObject({ status: "empty" });
     expect(cached.entries).toBeUndefined(); // an empty terminal state must not carry a "fake" entries list
@@ -2551,8 +2551,8 @@ describe("analyzeWindow(#16 选段分析)", () => {
     // without force hit this freshly written cache as usual.
     const cachePath = join(dir, "m1", "windowAnalysis.zh.json");
     const cache = JSON.parse(readFileSync(cachePath, "utf-8"));
-    expect(Object.keys(cache)).toEqual(["anthropic:claude-opus-5-5:30-60"]);
-    expect(cache["anthropic:claude-opus-5-5:30-60"]).toMatchObject({
+    expect(Object.keys(cache)).toEqual(["anthropic:claude-opus-5-6:30-60"]);
+    expect(cache["anthropic:claude-opus-5-6:30-60"]).toMatchObject({
       status: "empty",
     });
     const r4 = await s.analyzeWindow(input(dir));
@@ -2611,8 +2611,8 @@ describe("analyzeWindow(#16 选段分析)", () => {
       );
       const keys = Object.keys(cache);
       expect(keys).toHaveLength(20);
-      expect(cache["anthropic:claude-opus-5-5:0-30"]).toBeUndefined(); // oldest (the 1st) evicted
-      expect(cache["anthropic:claude-opus-5-5:2000-2030"]).toBeDefined(); // newest (the 21st) present
+      expect(cache["anthropic:claude-opus-5-6:0-30"]).toBeUndefined(); // oldest (the 1st) evicted
+      expect(cache["anthropic:claude-opus-5-6:2000-2030"]).toBeDefined(); // newest (the 21st) present
     } finally {
       dateSpy.mockRestore();
     }
@@ -2707,8 +2707,8 @@ describe("analyzeWindow(#16 选段分析)", () => {
     );
     // Both entries present: B's write-back did not clobber the one A wrote first
     expect(Object.keys(cache).sort()).toEqual([
-      "anthropic:claude-opus-5-5:200-230",
-      "anthropic:claude-opus-5-5:30-60",
+      "anthropic:claude-opus-5-6:200-230",
+      "anthropic:claude-opus-5-6:30-60",
     ]);
   });
 
@@ -2745,7 +2745,7 @@ describe("analyzeWindow(#16 选段分析)", () => {
     const dir = mkdtempSync(join(tmpdir(), "gl-win-ver-"));
     mkdirSync(join(dir, "m1"), { recursive: true });
     const path = join(dir, "m1", "windowAnalysis.zh.json");
-    const key = "anthropic:claude-opus-5-5:30-60";
+    const key = "anthropic:claude-opus-5-6:30-60";
     writeFileSync(
       path,
       JSON.stringify({
@@ -2808,7 +2808,7 @@ describe("analyzeWindow(#16 选段分析)", () => {
       matchesDir: dir,
       emit: () => {},
     });
-    const r1 = await s.analyzeWindow(input(dir)); // default model claude-opus-5-5
+    const r1 = await s.analyzeWindow(input(dir)); // default model claude-opus-5-6
     expect(r1.status).toBe("ok");
     if (r1.status === "ok") expect(r1.fromCache).toBe(false);
     expect(calls).toBe(1);
@@ -2824,7 +2824,7 @@ describe("analyzeWindow(#16 选段分析)", () => {
     );
     expect(Object.keys(cache).sort()).toEqual([
       "anthropic:claude-opus-4-8:30-60",
-      "anthropic:claude-opus-5-5:30-60",
+      "anthropic:claude-opus-5-6:30-60",
     ]);
 
     // Switch back to the old model → hits that model's cache entry, no client call
@@ -2871,8 +2871,8 @@ describe("analyzeWindow(#16 选段分析)", () => {
       readFileSync(join(dir, "m1", "windowAnalysis.zh.json"), "utf-8"),
     );
     expect(Object.keys(cache).sort()).toEqual([
-      "anthropic:claude-opus-5-5:30.1-60",
-      "anthropic:claude-opus-5-5:30.8-60",
+      "anthropic:claude-opus-5-6:30.1-60",
+      "anthropic:claude-opus-5-6:30.8-60",
     ]);
     // Requesting the very same window at 0.1s precision still hits
     const r3 = await s.analyzeWindow(mk(30.1));
@@ -3142,7 +3142,7 @@ describe("另一种语言的 AI 内容(§6.13)", () => {
   it("全库扫描:当前版本的槽 result 为 null 时继续看下一个候选(codex F2#8)", async () => {
     const dir = mkdtempSync(join(tmpdir(), "gl-cl-scan-null-"));
     mkdirSync(join(dir, "m1"));
-    const key = "anthropic:claude-opus-5-5";
+    const key = "anthropic:claude-opus-5-6";
     writeFileSync(
       join(dir, "m1", "analysis-v2.en.json"),
       JSON.stringify({
@@ -3300,7 +3300,7 @@ describe("另一种语言的 AI 内容(§6.13)", () => {
   it("zh 设置下发起的深挖,模型调用挂起时改成 en:合并结果仍写回 zh 文件", async () => {
     const dir = mkdtempSync(join(tmpdir(), "gl-cl-deep-"));
     mkdirSync(join(dir, "m1"));
-    const key = "anthropic:claude-opus-5-5";
+    const key = "anthropic:claude-opus-5-6";
     writeFileSync(
       join(dir, "m1", "analysis-v2.zh.json"),
       v2("zh", { [key]: slotOf("死亡A") }, key),
@@ -3351,7 +3351,7 @@ describe("另一种语言的 AI 内容(§6.13)", () => {
   it("深挖的 findings 语言和当前语言不同:拒绝,不写任何缓存、不发 done,也不打断在跑的一轮", async () => {
     const dir = mkdtempSync(join(tmpdir(), "gl-cl-deep-refuse-"));
     mkdirSync(join(dir, "m1"));
-    const key = "anthropic:claude-opus-5-5";
+    const key = "anthropic:claude-opus-5-6";
     const enBefore = v2("en", { [key]: slotOf("Death A") }, key);
     writeFileSync(join(dir, "m1", "analysis-v2.en.json"), enBefore);
     writeFileSync(
@@ -3400,7 +3400,7 @@ describe("另一种语言的 AI 内容(§6.13)", () => {
   it("没带 contentLang 的深挖也拒绝(codex A#1):en 槽不会被中文 findings 覆盖", async () => {
     const dir = mkdtempSync(join(tmpdir(), "gl-cl-deep-untagged-"));
     mkdirSync(join(dir, "m1"));
-    const key = "anthropic:claude-opus-5-5";
+    const key = "anthropic:claude-opus-5-6";
     const enBefore = v2("en", { [key]: slotOf("Death A") }, key);
     writeFileSync(join(dir, "m1", "analysis-v2.en.json"), enBefore);
     let calls = 0;
@@ -3463,7 +3463,7 @@ describe("另一种语言的 AI 内容(§6.13)", () => {
   it("深挖的 findings 不是当前语言文件激活槽里的那份:拒绝,不写", async () => {
     const dir = mkdtempSync(join(tmpdir(), "gl-cl-deep-other-findings-"));
     mkdirSync(join(dir, "m1"));
-    const key = "anthropic:claude-opus-5-5";
+    const key = "anthropic:claude-opus-5-6";
     const enBefore = v2("en", { [key]: slotOf("Death A") }, key);
     writeFileSync(join(dir, "m1", "analysis-v2.en.json"), enBefore);
     const { s, emitted } = service(dir, { language: "en" });
@@ -3483,7 +3483,7 @@ describe("另一种语言的 AI 内容(§6.13)", () => {
   it("深挖在飞时激活槽被换掉:合并结果不写进新槽", async () => {
     const dir = mkdtempSync(join(tmpdir(), "gl-cl-deep-swapped-"));
     mkdirSync(join(dir, "m1"));
-    const key = "anthropic:claude-opus-5-5";
+    const key = "anthropic:claude-opus-5-6";
     writeFileSync(
       join(dir, "m1", "analysis-v2.en.json"),
       v2("en", { [key]: slotOf("Death A") }, key),
@@ -3523,7 +3523,7 @@ describe("另一种语言的 AI 内容(§6.13)", () => {
     const dir = mkdtempSync(join(tmpdir(), "gl-cl-keyed-"));
     mkdirSync(join(dir, "m1"));
     const A = "anthropic:claude-opus-4-8";
-    const K = "anthropic:claude-opus-5-5";
+    const K = "anthropic:claude-opus-5-6";
     writeFileSync(
       join(dir, "m1", "analysis-v2.en.json"),
       v2(
@@ -3552,7 +3552,7 @@ describe("另一种语言的 AI 内容(§6.13)", () => {
     const dir = mkdtempSync(join(tmpdir(), "gl-cl-shape-"));
     mkdirSync(join(dir, "m1"));
     const A = "anthropic:claude-opus-4-8";
-    const Z = "anthropic:claude-opus-5-5";
+    const Z = "anthropic:claude-opus-5-6";
     writeFileSync(
       join(dir, "m1", "analysis-v2.en.json"),
       v2("en", { [A]: slotOf("Death A", PROMPT_VERSION - 1) }, A),

@@ -4,11 +4,10 @@ import {
   mkdirSync,
   readFileSync,
   renameSync,
-  rmSync,
-  writeFileSync,
 } from "fs";
 import { join } from "path";
 
+import { replaceFileSync } from "../shared/atomicWrite";
 import {
   type AnalysisStep,
   emptyMatchRecord,
@@ -23,8 +22,8 @@ import {
  * Reads and writes the per-match review record (GH #262; the document is
  * described in shared/matchRecord.ts). Two writers, both in the main process
  * and both synchronous from read to rename, so they never interleave:
- * analysis.ts replaces `audit` when a report succeeds, coachChat.ts appends a
- * turn when a question has been answered. Neither touches the other's part.
+ * analysis.ts replaces `audit` when a report succeeds, globalCoach.ts appends a
+ * turn when a question about that round has been answered. Neither touches the other's part.
  */
 
 const MATCH_RECORD_FILE = "matchRecord.json";
@@ -117,32 +116,9 @@ export function updateMatchRecord(
   mkdirSync(join(matchesDir, matchId), { recursive: true });
   const p = matchRecordPath(matchesDir, matchId);
   if (l.status === "invalid") renameSync(p, `${p}.invalid`);
-  replaceFile(p, JSON.stringify(next));
+  // the turns exist nowhere else: a failed write must leave the old record
+  replaceFileSync(p, JSON.stringify(next));
   return true;
-}
-
-/**
- * tmp + rename, and the record on disk is never removed to make room: a
- * rename that fails (on Windows, while another process holds the target
- * open) is tried once more and then given up, leaving the previous record
- * where it was. Not shared/atomicWrite.ts: its retry deletes the target
- * first, which is right for a file that can be rebuilt (a checkpoint, an
- * index) and wrong for this one -- two failed renames in a row would leave
- * no record at all, and the turns in it exist nowhere else in this form.
- */
-function replaceFile(path: string, data: string): void {
-  const tmp = `${path}.tmp`;
-  writeFileSync(tmp, data, "utf-8");
-  try {
-    try {
-      renameSync(tmp, path);
-    } catch {
-      renameSync(tmp, path);
-    }
-  } catch (err) {
-    rmSync(tmp, { force: true });
-    throw err;
-  }
 }
 
 /** A successful report becomes the record's head, whatever backend or model

@@ -4,6 +4,9 @@ import {
   AI_BACKENDS,
   AI_DEFAULT_MODEL,
   AI_MODELS,
+  API_KEY_FIELD,
+  hasApiKey,
+  isCliAiBackend,
   isKnownModel,
   modelLabel,
   resolveAiModel,
@@ -30,17 +33,17 @@ describe("modelLabel", () => {
     const opus = AI_MODELS.anthropic.find((m) => m.id === "claude-opus-5-5")!;
     expect(modelLabel(opus, "zh")).toBe("Claude Opus 5.5");
     expect(modelLabel(opus, "en")).toBe("Claude Opus 5.5");
-    const chat = AI_MODELS.deepseek.find((m) => m.id === "deepseek-chat")!;
-    expect(modelLabel(chat)).toBe("DeepSeek V3(chat,快)");
-    expect(modelLabel(chat, "en")).toBe("DeepSeek V3 (chat, fast)");
+    const flash = AI_MODELS.codebuddy.find((m) => m.id === "deepseek-v4-flash")!;
+    expect(modelLabel(flash)).toBe("DeepSeek-V4-Flash(x0.17,快)");
+    expect(modelLabel(flash, "en")).toBe("DeepSeek-V4-Flash (x0.17, fast)");
   });
 });
 
 describe("resolveAiModel", () => {
   it("无设置时按后端取默认值", () => {
-    expect(resolveAiModel({})).toBe("claude-opus-5-5");
+    expect(resolveAiModel({})).toBe("claude-opus-5-6");
     expect(resolveAiModel({ aiBackend: "agy" })).toBe("gemini-4-carbon-high");
-    expect(resolveAiModel({ aiBackend: "claudeCli" })).toBe("claude-opus-5-5");
+    expect(resolveAiModel({ aiBackend: "claudeCli" })).toBe("claude-opus-5-6");
   });
 
   it("取当前后端那一格,不串用别的后端的选择", () => {
@@ -57,7 +60,7 @@ describe("resolveAiModel", () => {
     // Nothing stored in the claudeCli slot -> the default, not a borrowed
     // anthropic value
     expect(resolveAiModel({ aiBackend: "claudeCli", aiModels })).toBe(
-      "claude-opus-5-5",
+      "claude-opus-5-6",
     );
   });
 
@@ -68,7 +71,7 @@ describe("resolveAiModel", () => {
         aiBackend: "anthropic",
         aiModels: { anthropic: "gemini-4-carbon-high" },
       }),
-    ).toBe("claude-opus-5-5");
+    ).toBe("claude-opus-5-6");
     expect(
       resolveAiModel({
         aiBackend: "agy",
@@ -80,6 +83,22 @@ describe("resolveAiModel", () => {
     expect(
       resolveAiModel({ aiBackend: "agy", aiModels: { agy: "pro" } }),
     ).toBe("gemini-4-carbon-high");
+  });
+});
+
+describe("2027-01-02 更新", () => {
+  it("官方停用的 DeepSeek 旧名退回默认,不再发出去", () => {
+    for (const old of ["deepseek-chat", "deepseek-reasoner"])
+      expect(
+        resolveAiModel({ aiBackend: "deepseek", aiModels: { deepseek: old } }),
+      ).toBe("deepseek-flash");
+  });
+  it("API 后端都有存 key 的设置项,本地 CLI 都没有", () => {
+    for (const b of AI_BACKENDS)
+      expect(b in API_KEY_FIELD).toBe(!isCliAiBackend(b));
+    expect(hasApiKey({ openaiApiKey: "k" }, "openai")).toBe(true);
+    expect(hasApiKey({ openaiApiKey: "k" }, "anthropic")).toBe(false);
+    expect(hasApiKey({ openaiApiKey: "k" }, "codex")).toBe(false);
   });
 });
 

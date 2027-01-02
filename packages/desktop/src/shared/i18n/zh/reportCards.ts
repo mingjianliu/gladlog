@@ -18,7 +18,6 @@ export const zhReportCards = {
   "report.data.reload": "重新载入窗口",
   "report.data.reloadHint":
     "重新载入会清掉还没发出的对话草稿,并停掉进行中的批量。还是不行的话,请重启 gladlog;仍然不行,请重新安装。",
-  "report.data.notSent": "技能和天赋数据没有加载成功,这个问题没有发出。",
   "report.data.notAnalyzed": "技能和天赋数据没有加载成功,这段没有分析。",
   "report.data.notCopied": "技能和天赋数据没有加载成功,没有复制。",
   "report.data.notExported": "技能和天赋数据没有加载成功,没有导出。",
@@ -275,8 +274,6 @@ export const zhReportCards = {
   "report.view.events": "事件",
   "report.view.video": "录像",
   "report.view.ai": "AI 分析",
-  "report.side.recap": "回顾",
-  "report.side.chat": "问教练",
   "report.timeRange.label": "时间窗",
   "report.timeline.label": "曲线",
   "report.shell.loadingMatch": "读取对局…",

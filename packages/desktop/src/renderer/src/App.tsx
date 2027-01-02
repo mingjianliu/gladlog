@@ -2,10 +2,14 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 
 import type { StoredMatchMeta } from "../../main/matchStore";
 import type { LogsStatusSnapshot } from "../../preload/api";
+import type { CoachRound } from "../../shared/globalCoach";
 import type { MessageKey } from "../../shared/i18n";
 import { storedRoundOutcomes } from "../../shared/matchOutcome";
 import { startAutoAnalyzeListener } from "./batch/autoAnalyze";
 import { bridge } from "./bridge";
+import { CoachProvider, useCoach } from "./coach/coachContext";
+import { CoachPanel } from "./coach/CoachPanel";
+import { SpeechIcon } from "./coach/icons";
 import { AdvancedLoggingHelp } from "./components/AdvancedLoggingHelp";
 import { BatchAnalyzeBar } from "./components/BatchAnalyzeBar";
 import { deriveRatingDeltas, matchOutcome } from "./components/dashboard";
@@ -77,15 +81,27 @@ const APP_VIEW_LABEL: Record<AppView, MessageKey> = {
   dev: "nav.tab.dev",
 };
 
-export default function App({
-  initialAppView = "matches",
-  initialDevZone,
-}: {
+interface AppProps {
   initialAppView?: AppView;
   /** For visual-regression scenes: jump straight to one zone of the dev page. */
   initialDevZone?: "watch" | "inspect" | "ai" | "diag";
-} = {}) {
+}
+
+/** Where the coach can be open: beside what it talks about. */
+const COACH_VIEWS: readonly AppView[] = ["matches", "stats"];
+const COACH_KEY = /mac/i.test(navigator.platform) ? "⌘K" : "Ctrl K";
+
+export default function App(props: AppProps = {}) {
+  return (
+    <CoachProvider>
+      <AppShell {...props} />
+    </CoachProvider>
+  );
+}
+
+function AppShell({ initialAppView = "matches", initialDevZone }: AppProps) {
   const { t, lang } = useT();
+  const coach = useCoach();
   const [appView, setAppView] = useState<AppView>(initialAppView);
   // The timing radar tab is hidden until it ships: main/specRadar.ts says
   // whether this run shows it (dev / GLADLOG_SPEC_RADAR=1). A bridge without
@@ -487,6 +503,57 @@ export default function App({
   }, [selectedId, openRound]);
   const roundAsk =
     openRound && openRound.id === selectedId ? openRound : null;
+  // A moment the coach points at. The report goes there by itself, without
+  // being built again: the next moment may be in the same round.
+  const [moment, setMoment] = useState<{
+    id: string;
+    round: number;
+    tSeconds: number;
+    nonce: number;
+  } | null>(null);
+  useEffect(() => {
+    if (moment && moment.id !== selectedId) setMoment(null);
+  }, [selectedId, moment]);
+  // Gone to once. A report that is built again (another tab, a round that had to
+  // be loaded) and a later request for another round start without it.
+  const forgetMoment = useCallback(() => setMoment(null), []);
+  const momentNo = useRef(0);
+  const goTo = moment && moment.id === selectedId ? moment : null;
+  const {
+    mode: coachMode,
+    page: coachPage,
+    narrow,
+    setMode: setCoachMode,
+    open: openCoach,
+  } = coach;
+  const openMoment = useCallback(
+    (round: CoachRound, tSeconds: number) => {
+      setSelectedId(round.matchId);
+      setMoment({
+        id: round.matchId,
+        round: round.roundIndex,
+        tSeconds,
+        nonce: ++momentNo.current,
+      });
+      setAppView("matches");
+      // the report is behind the coach: show it
+      if (coachPage) setCoachMode(narrow ? "closed" : "dock");
+    },
+    [coachPage, narrow, setCoachMode],
+  );
+  const hasCoach = COACH_VIEWS.includes(appView);
+  useEffect(() => {
+    if (!hasCoach) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() !== "k" || !(e.ctrlKey || e.metaKey)) return;
+      if (e.altKey || e.shiftKey) return;
+      e.preventDefault();
+      openCoach();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [hasCoach, openCoach]);
+  const coachShown = hasCoach && coachMode !== "closed";
   const reportKey = selectedId
     ? `${selectedId}#${reportEpoch}${roundAsk ? `#r${roundAsk.index}@${roundAsk.seq}` : ""}`
     : undefined;
@@ -597,6 +664,17 @@ export default function App({
               </button>
             ))}
         </div>
+        {hasCoach && (
+          <button
+            type="button"
+            className="coach-button"
+            aria-expanded={coachShown}
+            onClick={() => (coachShown ? setCoachMode("closed") : openCoach())}
+          >
+            <SpeechIcon />
+            {t("coach.open")} <kbd>{COACH_KEY}</kbd>
+          </button>
+        )}
         {recLight && (
           <button
             type="button"
@@ -631,6 +709,10 @@ export default function App({
           </button>
         </div>
       )}
+      <div
+        className={`app-body${coachShown ? " has-coach" : ""}${coachShown && coachPage ? " has-coach-page" : ""}`}
+      >
+      <div className="app-body-main">
       {appView === "dev" ? (
         <DevPanel initialZone={devZone} />
       ) : appView === "radar" ? (
@@ -648,6 +730,7 @@ export default function App({
             setAppView("matches");
           }}
           onOpenMatch={(matchId, roundIndex) => {
+            setMoment(null);
             setSelectedId(matchId);
             setOpenRound(
               roundIndex != null
@@ -778,7 +861,9 @@ export default function App({
                     }
                     roundStats={selectedMeta?.roundStats}
                     onNeedRound={loadRound}
-                    initialRound={roundAsk?.index}
+                    initialRound={goTo?.round ?? roundAsk?.index}
+                    goTo={goTo}
+                    onSought={forgetMoment}
                     staged
                     skeletonTeamSizes={shellTeamSizes}
                     coachMarks
@@ -788,6 +873,13 @@ export default function App({
                     key={reportKey}
                     source={doc.data}
                     matchId={selectedId ?? undefined}
+                    externalSeek={goTo ? { ...goTo, unitNames: [] } : null}
+                    onSought={forgetMoment}
+                    coachScope={
+                      selectedId
+                        ? { kind: "match", matchId: selectedId }
+                        : undefined
+                    }
                     ratingDelta={
                       selectedId ? ratingDeltas.get(selectedId) : null
                     }
@@ -859,6 +951,15 @@ export default function App({
           </div>
         </MatchPageActiveContext.Provider>
       }
+      </div>
+      <CoachPanel
+        shown={hasCoach}
+        metas={metas}
+        selected={selectedMeta}
+        onOpenMoment={openMoment}
+        onOpenSettings={() => setAppView("settings")}
+      />
+      </div>
     </div>
   );
 }

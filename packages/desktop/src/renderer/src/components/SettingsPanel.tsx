@@ -20,7 +20,6 @@ import {
 import { OBS_ZIP_BYTES, OBS_ZIP_URL } from "../../../shared/obsAsset";
 import {
   API_KEY_REDACTED,
-  DEEPSEEK_KEY_REDACTED,
   DEFAULT_OBS_WS_URL,
   OBS_PASSWORD_REDACTED,
 } from "../../../shared/protocol";
@@ -45,6 +44,7 @@ import {
   requestUpdateCheck,
   subscribeUpdateState,
 } from "../update/updateBridge";
+import { ApiKeyField } from "./ApiKeyField";
 import { ImportButton } from "./ImportButton";
 import { ManagedObsPrefsRows } from "./ManagedObsPrefsRows";
 import { StorageCleanup } from "./StorageCleanup";
@@ -136,7 +136,6 @@ export function SettingsPanel() {
   const { t, lang, setLang } = useT();
   const [settings, setSettings] = useState<GladlogSettings | null>(null);
   const [keyInput, setKeyInput] = useState("");
-  const [dsKeyInput, setDsKeyInput] = useState("");
   const [obsUrlInput, setObsUrlInput] = useState("");
   const [obsPwInput, setObsPwInput] = useState("");
   // The OBS connection-test / auto-config outcome, worded at render time so a
@@ -356,9 +355,6 @@ export function SettingsPanel() {
   const keySet =
     settings.anthropicApiKey === API_KEY_REDACTED ||
     (!!settings.anthropicApiKey && settings.anthropicApiKey.length > 0);
-  const dsKeySet =
-    settings.deepseekApiKey === DEEPSEEK_KEY_REDACTED ||
-    (!!settings.deepseekApiKey && settings.deepseekApiKey.length > 0);
 
   // Task 6, 复核 NEW-7: on a non-win32 machine the managed radio is disabled
   // and the EFFECTIVE/displayed selection falls to external, even though the
@@ -580,56 +576,41 @@ export function SettingsPanel() {
           )}
 
           {settings.aiBackend === "deepseek" && (
-            <>
-              <span className="settings-k">DeepSeek API key</span>
-              <span className="settings-key-cell">
-                {dsKeySet ? (
-                  <span className="settings-pill-ok">
-                    {t("settings.key.set")}
-                  </span>
-                ) : (
-                  <span className="settings-v">
-                    {t("settings.deepseekKey.unset")}
-                  </span>
-                )}
-                <input
-                  type="password"
-                  placeholder={
-                    dsKeySet ? t("settings.key.replacePlaceholder") : "sk-…"
-                  }
-                  value={dsKeyInput}
-                  onChange={(e) => setDsKeyInput(e.target.value)}
-                />
-              </span>
-              <span className="settings-actions">
-                <button
-                  aria-label={t("settings.deepseekKey.saveAria")}
-                  disabled={!dsKeyInput.trim()}
-                  onClick={() => {
-                    void save(
-                      { deepseekApiKey: dsKeyInput.trim() },
-                      t("settings.deepseekKey.saved"),
-                    );
-                    setDsKeyInput("");
-                  }}
-                >
-                  {t("common.save")}
-                </button>
-                {dsKeySet && (
-                  <button
-                    className="settings-danger"
-                    onClick={() =>
-                      void save(
-                        { deepseekApiKey: null },
-                        t("settings.key.cleared"),
-                      )
-                    }
-                  >
-                    {t("settings.key.clear")}
-                  </button>
-                )}
-              </span>
-            </>
+            <ApiKeyField
+              name="DeepSeek API key"
+              isSet={!!settings.deepseekApiKey}
+              unset={t("settings.deepseekKey.unset")}
+              saveAria={t("settings.deepseekKey.saveAria")}
+              onSave={(deepseekApiKey) =>
+                void save(
+                  { deepseekApiKey },
+                  t(
+                    deepseekApiKey
+                      ? "settings.deepseekKey.saved"
+                      : "settings.key.cleared",
+                  ),
+                )
+              }
+            />
+          )}
+
+          {settings.aiBackend === "openai" && (
+            <ApiKeyField
+              name="OpenAI API key"
+              isSet={!!settings.openaiApiKey}
+              unset={t("settings.openaiKey.unset")}
+              saveAria={t("settings.openaiKey.saveAria")}
+              onSave={(openaiApiKey) =>
+                void save(
+                  { openaiApiKey },
+                  t(
+                    openaiApiKey
+                      ? "settings.openaiKey.saved"
+                      : "settings.key.cleared",
+                  ),
+                )
+              }
+            />
           )}
 
           <span className="settings-k">{t("settings.backend.label")}</span>
@@ -645,6 +626,7 @@ export function SettingsPanel() {
               }
             >
               <option value="anthropic">Anthropic API</option>
+              <option value="openai">OpenAI API</option>
               <option value="claudeCli">
                 {t("settings.backend.claudeCli")}
               </option>

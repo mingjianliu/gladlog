@@ -76,6 +76,10 @@ export const zhSettings = {
     "未设置(没有 key 时分析走确定性回退;数据会发送到 api.deepseek.com)",
   "settings.deepseekKey.saveAria": "保存 DeepSeek key",
   "settings.deepseekKey.saved": "DeepSeek key 已保存",
+  "settings.openaiKey.unset":
+    "未设置(没有 key 时分析走确定性回退;数据会发送到 api.openai.com)",
+  "settings.openaiKey.saveAria": "保存 OpenAI key",
+  "settings.openaiKey.saved": "OpenAI key 已保存",
   "settings.backend.label": "后端",
   "settings.backend.aria": "AI 后端",
   "settings.backend.saved": "后端已切换",
@@ -91,8 +95,6 @@ export const zhSettings = {
   "settings.model.option.hy3": "Hy3(免费)",
   "settings.model.option.glm5vTurbo": "GLM-5v-Turbo(x0.71,视觉)",
   "settings.model.option.deepseekV4Flash": "DeepSeek-V4-Flash(x0.17,快)",
-  "settings.model.option.deepseekChat": "DeepSeek V3(chat,快)",
-  "settings.model.option.deepseekReasoner": "DeepSeek R1(reasoner,慢)",
   "settings.command.label": "命令路径",
   "settings.command.placeholderAgy":
     "留空自动检测;或填 agy 可执行文件完整路径(.mjs 走旧包装脚本)",

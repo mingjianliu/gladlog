@@ -147,6 +147,7 @@ worker 内部(`src/worker/`):
 | `crashPolicy.ts`                  | 判定反复崩溃的日志文件何时被隔离                                                                                                           | 无(内存)                                                             |
 | `quitLifecycle.ts`                | `before-quit` 钩子:挂起退出 → 停录像(封顶 4 秒)→ 停 worker → 收掉在飞 AI → 真正退出                                                        | 无                                                                   |
 | `slimWorker.ts`                   | `worker_threads` 入口:读 → parse → `slimStoredDoc` → 原子回写 → 回报每轮行偏移                                                             | 原地重写 `match.json`                                                |
+| `matchFacts.ts`、`matchFactsWorker.ts` | 让每场已存对局的事实文件保持当前:新对局入库就算,应用更新后从最新的开始重算全库,同时只算一场,正在打竞技场时不算 | `facts.json.gz`、`facts.meta.json` |
 | `importLogs.ts`                   | 历史日志的一次性流式导入(4 MB 块、手写 `\n` 切分);按 match id 去重,重复导入天然幂等                                                        | 经 `MatchStore` 写                                                   |
 | `corpusLoader.ts`                 | 按优先级路径表加载 `reference_vectors.json`(userData 覆盖优先,再内置),带形状粗验                                                           | 只读                                                                 |
 | `iconCache.ts`                    | 从 `wow.zamimg.com` 取技能图标,落盘为 `<name>.jpg`,以 data URL 返回;每会话 512 次取图预算;测试用 `offline` 模式                            | `<userData>/icons/`                                                  |
@@ -156,6 +157,7 @@ worker 内部(`src/worker/`):
 | `localAiBackends.ts`              | `claude` / `agy` / `codex` 三个 CLI 后端:纯 argv spawn(不过 shell)、300 秒超时、prompt 落盘中转、失败时附版本线索                          | `os.tmpdir()` 下的临时中转目录                                       |
 | `cliDetect.ts`                    | 找 CLI 可执行文件:先 PATH,再常见安装目录;5 秒超时的轻量 `--version` 探测                                                                   | 无(进程内 memo)                                                      |
 | `deepseekClient.ts`               | DeepSeek 官方 API(OpenAI 兼容 SSE);整体 + 停滞双看门狗;抠掉错误文本里的 key                                                                | 无                                                                   |
+| `openaiClient.ts`                 | OpenAI 官方 API(Responses,SSE),用用户自己的 key;与 DeepSeek 共用 `apiWatch.ts` 的时限和抠 key                                          | 无                                                                   |
 | `obsClient.ts`                    | 收敛到最小的 OBS websocket 面,好让 `recorder.ts` 全走 fake 单测                                                                            | 无                                                                   |
 | `obsAutoConfig.ts`                | 读 OBS 28+ 自己的 websocket 配置 JSON,省得用户手抄密码。**只读** —— OBS 退出时会回写整个文件                                               | 无                                                                   |
 | `aiDebugLog.ts`                   | 最近 10 次 AI 调用(prompt + 原始返回)的内存环形日志,供开发者页用。刻意不落盘                                                               | 无                                                                   |
@@ -179,6 +181,7 @@ worker 内部(`src/worker/`):
 - `anthropic` —— 官方 API,走 `@anthropic-ai/sdk` 流式。
 - `claudeCli` / `agy` / `codex` —— 拉起本地 CLI。参数一律以数组传(绝不拼 shell 字符串),所以 prompt 里的对局数据永远不会被 shell 解释。Windows 上超过 `WIN_ARGV_PROMPT_LIMIT = 30,000` 字符的 prompt 会落到 `os.tmpdir()` 下的文件中转;超过一小时的陈旧中转文件每进程清扫一次。
 - `deepseek` —— 官方 API,OpenAI 兼容 SSE。注意这一条会把 prompt 送出机器。
+- `openai` —— OpenAI 官方 API(Responses),`store: false`。同样会把 prompt 送出机器。
 
 托管后端没配 key 时 `resolveAiClient` 返回 `null`,调用方服务据此退回确定性输出,而不是报错。
 
@@ -231,7 +234,7 @@ analysis 的函数要的是旧的 `ICombatUnit` 形状。`parser-compat` 导出�
 
 ### 查询状态与综合复盘
 
-战报页的「综合复盘」初次打开时定位可分析范围内首个玩家死亡前一秒。范围内没有死亡时从开局开始。回放页打开查询时停在当前播放时点，已就绪的教练对话也可打开同一个查询窗口。可以跳转至回放或附近事件，也可以把选中的证据加入草稿。发送草稿仍需用户操作。 [战报入口](../packages/desktop/src/renderer/src/report/components/MatchReport.tsx) · [状态查询窗口](../packages/desktop/src/renderer/src/report/components/RoundInspector.tsx)
+战报页的「综合复盘」初次打开时定位可分析范围内首个玩家死亡前一秒。范围内没有死亡时从开局开始。回放页打开查询时停在当前播放时点。可以跳转至回放或附近事件，也可以把选中的证据加入教练对话的草稿。发送草稿仍需用户操作。 [战报入口](../packages/desktop/src/renderer/src/report/components/MatchReport.tsx) · [状态查询窗口](../packages/desktop/src/renderer/src/report/components/RoundInspector.tsx)
 
 ```mermaid
 flowchart TD
@@ -528,6 +531,8 @@ L2 拥有两样对下游要紧的东西:
         ├── analysis-v2.<lang>.json     AI findings,按模型分槽(见下)
         ├── windowAnalysis.<lang>.json  选段分析,LRU 上限 20
         ├── compare.json                参照语料对比结果
+        ├── facts.json.gz               应用为本场各轮算出的全部事实(见下)
+        ├── facts.meta.json             事实由哪个版本算出,或者为什么没算成
         └── matchRecord.json            本场复盘记录:最新报告 + 教练问答
 ```
 
@@ -573,7 +578,13 @@ interface AnalysisSlot<T> {
 
 缓存失效由 `PROMPT_VERSION` 加语言决定。文件名是 `analysis-v2.<lang>.json`;旧的 `analysis-v2.json`(语言分键之前写的,那时输出恒为英文)只在请求英文时才会被读。
 
-`matchRecord.json` 是每场唯一一份不分语言、后端、模型的文档(`shared/matchRecord.ts`、`main/matchRecord.ts`):`{schemaVersion, matchId, audit, turns[]}`。`audit` 是最新一次成功的报告(`auditedAt`、`backend`、`model`、最终展示的 findings,空报告带 `fallbackReason`);成功的一轮覆盖它,不管之前是哪个模型跑的,失败或取消的一轮不动它。教练每答完一个问题追加一条 turn(`turnId`、`askedAt`、实际回答的后端和模型、`question`、`analysis[]`、`answer`)。分析步骤来自模型附在回复末尾的一个块(`main/coachChatAnalysis.ts`):main 把这个块从玩家看到的文字里去掉,引用——事件 id,或对象加相对比赛开始的起止秒数——只有本场能核对上才保留。回复里没有可读的块时,存 `analysis: []`。
+`matchRecord.json` 是每场唯一一份不分语言、后端、模型的文档(`shared/matchRecord.ts`、`main/matchRecord.ts`):`{schemaVersion, matchId, audit, turns[]}`。`audit` 是最新一次成功的报告(`auditedAt`、`backend`、`model`、最终展示的 findings,空报告带 `fallbackReason`);成功的一轮覆盖它,不管之前是哪个模型跑的,失败或取消的一轮不动它。教练每答完一个问题追加一条 turn(`turnId`、`askedAt`、实际回答的后端和模型、`question`、`analysis[]`、`answer`)。现在由跨对局的教练写入,只在问题问的是这一轮时,`analysis` 为 `[]`;0.4.0 之前单场聊天写下的带有分析步骤和引用。
+
+页首还存一份它引用的事件(`cited`:事件连同当时的事实),因为以后的版本可能改写或去掉某个事件;单场聊天写下的 turn 也有。两者都带 `promptVersion`。
+
+`facts.json.gz` 供跨对局提问读取,不必再解析每份日志(`shared/matchFacts.ts`,各表见 analysis 的 `matchFacts/types.ts`)。每轮存:报告所用的候选和事实文本;算出的表(控制、递减、打断、冷却及每次按下时的血量);日志解码后的行(伤害、护盾、治疗、施法与光环、每秒一次的血量和位置、被拒绝的按键)。它只从 `raw.txt` 算出,所以只整份替换,从不合并:schema、`PROMPT_VERSION` 或应用版本不同即为过期,后台重算,算好之前旧的仍可读。算失败的每个版本试三次。无法重算的东西不放在这里。每轮约 0.2 MB。
+
+跨对局的教练(`main/globalCoach*.ts`、`renderer/src/coach/`)没有给模型接工具:模型在回复里写 `<query>`,应用执行后把结果作为下一条消息发回,直到某条回复不含查询,那条就是答案;交给玩家之前再核对一遍数字(`globalCoachProtocol.ts`)。所以各个后端走的是同一套,只有谁记住前文不同:CLI 续自己的会话,API 每次都收到全部前文(`globalCoachModel.ts`)。库是内存 SQLite,放在一个 utility process 里,写坏的查询可以连进程一起结束(`globalCoachDb*.ts`);玩家名在装库时就换成 `{p12}` 这样的代号,显示时再换回来。对话存在 `<userData>/coach/<id>.json`。答案里的时刻是应用自己执行的一条查询,界面上的处数来自它,不来自正文。
 
 `windowAnalysis.<lang>.json` 是至多 20 条选段分析的 LRU,每条各自带 `promptVersion` 戳 —— 按条不按文件,因为一个文件里装着许多互不相干的窗口,一次版本 bump 不该把它们全炸掉。
 
@@ -674,9 +685,9 @@ interface AnalysisSlot<T> {
 
 ### 9.6 密钥绝不跨 IPC 边界
 
-`GladlogSettings` 有三个密钥字段(`anthropicApiKey`、`deepseekApiKey`、`obsWebsocketPassword`)。落盘时用 Electron 的 `safeStorage` 加密(对没有 keyring 的平台有一个有记录的 no-op 降级)。过 IPC 时,`redactSettings` 把每个替换成哨兵常量(`API_KEY_REDACTED` 及同族,定义在 `shared/protocol.ts`)—— renderer 只知道「有没有配」这一个事实。回来的路上,`sanitizeSettingsPatch` 认出哨兵并保留已存的真值。
+`GladlogSettings` 的密钥字段包括(`anthropicApiKey`、`deepseekApiKey`、`openaiApiKey`、`obsWebsocketPassword`)。落盘时用 Electron 的 `safeStorage` 加密(对没有 keyring 的平台有一个有记录的 no-op 降级)。过 IPC 时,`redactSettings` 把每个替换成哨兵常量(`API_KEY_REDACTED` 及同族,定义在 `shared/protocol.ts`)—— renderer 只知道「有没有配」这一个事实。回来的路上,`sanitizeSettingsPatch` 认出哨兵并保留已存的真值。
 
-两个相关取舍:`aiDebugLog.ts` 只在内存里保留 prompt、绝不落盘,因为 prompt 含对局细节;`deepseekClient.ts` 在上游错误体可能到达 UI 报错横幅之前,先把配置的 key 本体和任何 `sk-…` 形态令牌抠掉。
+两个相关取舍:`aiDebugLog.ts` 只在内存里保留 prompt、绝不落盘,因为 prompt 含对局细节;`apiWatch.ts` 在上游错误体可能到达 UI 报错横幅之前,先把配置的 key 本体和任何 `sk-…` 形态令牌抠掉。
 
 `vod://` 协议处理器同样不是通用文件读取口:只有当某个路径确实出现在录像索引里,它才会提供该文件。
 

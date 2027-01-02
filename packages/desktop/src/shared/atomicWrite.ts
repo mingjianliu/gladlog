@@ -86,3 +86,36 @@ export function atomicWriteFileSync(
     throw err;
   }
 }
+
+/**
+ * tmp + rename where the file on disk is never removed to make room: a rename
+ * that fails (on Windows, while another process holds the target open) is
+ * tried once more and then given up, leaving the previous file where it was.
+ * `atomicWriteFileSync` deletes the target before its retry, which is right
+ * for a file that can be rebuilt at once (a checkpoint, an index) and wrong
+ * where the old content is worth more than none: two failed renames in a row
+ * would leave no file at all.
+ */
+export function replaceFileSync(
+  path: string,
+  data: string | Uint8Array,
+  ops: AtomicFsOps = REAL_OPS,
+): void {
+  const tmp = `${path}.tmp`;
+  ops.writeFileSync(tmp, data);
+  try {
+    try {
+      ops.renameSync(tmp, path);
+    } catch {
+      ops.sleep(RENAME_RETRY_DELAY_MS);
+      ops.renameSync(tmp, path);
+    }
+  } catch (err) {
+    try {
+      ops.unlinkSync(tmp);
+    } catch {
+      // best effort
+    }
+    throw err;
+  }
+}

@@ -191,25 +191,6 @@ export const CJK_ALLOWLIST: ReadonlyArray<{
       "fixture-mode stand-in for a stored finding explanation (model output); VITE_FIXTURE_MODE only, pinned by visual baselines",
   },
   {
-    file: "packages/desktop/src/renderer/src/fixtureBridge.ts",
-    snippet: "第二轮我为什么会被秒?",
-    reason:
-      "fixture-mode stand-in for a user's coach-chat message (user content); VITE_FIXTURE_MODE only, pinned by visual baselines",
-  },
-  {
-    file: "packages/desktop/src/renderer/src/fixtureBridge.ts",
-    snippet:
-      "0:36 那波 Frozen Orb 落地后你还站在原地读了一次治疗,盾也没提前给。下次看到法师交 Frozen Orb 先拉视线再补。",
-    reason:
-      "fixture-mode stand-in for a coach-chat reply (model output); VITE_FIXTURE_MODE only, pinned by visual baselines",
-  },
-  {
-    file: "packages/desktop/src/renderer/src/fixtureBridge.ts",
-    snippet: "(fixture 桩:不真调模型)",
-    reason:
-      "fixture-mode stand-in for a coach-chat reply (model output); VITE_FIXTURE_MODE only",
-  },
-  {
     file: "packages/desktop/src/renderer/src/report/data/demoAnalysis.ts",
     snippet: "被集火秒杀",
     reason:
@@ -272,12 +253,6 @@ export const CJK_ALLOWLIST: ReadonlyArray<{
       '`[analysis] onDone slotKey(${d.slotKey}) != 刷新后 activeKey(${ak})—— 违反"完成槽即激活槽"不变式,仍按 activeKey 展示`',
     reason:
       "developer-only console.warn for a broken main-side invariant (onDone slotKey != refreshed activeKey); never rendered to the user",
-  },
-  {
-    file: "packages/desktop/src/shared/chatProtocol.ts",
-    snippet: "已停止",
-    reason:
-      "protocol sentinel: the coach-chat result message main returns on a user cancel, compared by CoachChatCard to tell a cancel from a failure; never rendered (the card drops the bubble instead)",
   },
 ];
 

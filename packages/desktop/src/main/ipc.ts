@@ -17,36 +17,6 @@ import { homedir } from "os";
 import { join } from "path";
 
 import type { LogsStatusSnapshot } from "../preload/api";
-import { createActionReviewReader } from "./actionReviewHost";
-import { listAiDebug } from "./aiDebugLog";
-import { aiQuitting } from "./aiQuit";
-import type { AnalysisService, DeepenInput } from "./analysis";
-import type { BatchOwnership } from "./batchOwnership";
-import { type BugReportInput, createBugReport } from "./bugReport";
-import { detectCliForBackend } from "./cliDetect";
-import type { createCoachChatService } from "./coachChat";
-import type { CompareInput, CompareService } from "./compare";
-import { importLogFiles } from "./importLogs";
-import { effectiveLanguage } from "./language";
-import type { LearningService } from "./learning";
-import {
-  planLibraryCleanup,
-  runLibraryCleanup,
-  summarizeCleanup,
-} from "./libraryCleanup";
-import type { MatchStore } from "./matchStore";
-import { isExternalWebUrl } from "./navigationGuard";
-import type { RecorderService } from "./recorder";
-import {
-  type GladlogSettings,
-  redactSettings,
-  sanitizeSettingsPatch,
-  type SettingsStore,
-} from "./settingsStore";
-import { fetchSpecTiming, specRadarConfig } from "./specRadar";
-import type { UpdaterService } from "./updater";
-
-type CoachChatService = ReturnType<typeof createCoachChatService>;
 import { type Language, translate } from "../shared/i18n/index";
 import {
   formatOpenTrace,
@@ -62,7 +32,26 @@ import type {
 } from "../shared/protocol";
 import type { SpecTimingQuery } from "../shared/specRadar";
 import { vodUrl } from "../shared/vod";
+import { createActionReviewReader } from "./actionReviewHost";
+import { listAiDebug } from "./aiDebugLog";
+import { aiQuitting } from "./aiQuit";
+import type { AnalysisService, DeepenInput } from "./analysis";
+import type { BatchOwnership } from "./batchOwnership";
+import { type BugReportInput, createBugReport } from "./bugReport";
+import { detectCliForBackend } from "./cliDetect";
+import type { CompareInput, CompareService } from "./compare";
+import type { GlobalCoach } from "./globalCoach";
+import { importLogFiles } from "./importLogs";
+import { effectiveLanguage } from "./language";
+import type { LearningService } from "./learning";
+import {
+  planLibraryCleanup,
+  runLibraryCleanup,
+  summarizeCleanup,
+} from "./libraryCleanup";
 import type { ObsAudioDevice } from "./managedObsBackend";
+import type { MatchStore } from "./matchStore";
+import { isExternalWebUrl } from "./navigationGuard";
 import type { ObsInstallProgress } from "./obsAssets";
 import {
   detectObsRecordingPrefs,
@@ -71,6 +60,15 @@ import {
   isAuthUnknownFailure,
   resolveAutoConfigPassword,
 } from "./obsAutoConfig";
+import type { RecorderService } from "./recorder";
+import {
+  type GladlogSettings,
+  redactSettings,
+  sanitizeSettingsPatch,
+  type SettingsStore,
+} from "./settingsStore";
+import { fetchSpecTiming, specRadarConfig } from "./specRadar";
+import type { UpdaterService } from "./updater";
 
 export function registerIpc(deps: {
   store: MatchStore;
@@ -121,7 +119,8 @@ export function registerIpc(deps: {
    *  channel is emitted by main/index.ts (which owns the window handle), same
    *  split as compare/analysis/learning. */
   updater: Pick<UpdaterService, "getState" | "check" | "install">;
-  chat: CoachChatService;
+  /** The coach across matches; progress and answers are pushed (index.ts). */
+  coach: GlobalCoach;
   icons: { get(name: string): Promise<string | null> };
   /** main.log sink for the `[open]` stage line (T93). */
   logInfo?: (line: string) => void;
@@ -129,6 +128,12 @@ export function registerIpc(deps: {
     matchId: string;
     roundSeq?: number | null;
     range?: { fromS: number; toS: number } | null;
+    savePath?: string;
+  }) => Promise<{ path: string; width: number; height: number } | null>;
+  exportCoachImage: (opts: {
+    id: string;
+    turnId: string | null;
+    hide: boolean;
     savePath?: string;
   }) => Promise<{ path: string; width: number; height: number } | null>;
 }): void {
@@ -362,13 +367,20 @@ export function registerIpc(deps: {
   // the parsed doc, and making main re-parse another 62MB would be pure waste.
   ipcMain.handle(
     "gladlog:app:saveTextFile",
-    async (_e, opts: { defaultName: string; text: string }) => {
+    async (
+      _e,
+      opts: { defaultName: string; text: string; ext?: "json" | "html" },
+    ) => {
       const win = deps.getWindow();
       if (!win) return null;
       const r = await dialog.showSaveDialog(win, {
         title: translate(uiLang(), "dialogs.saveFile"),
         defaultPath: String(opts?.defaultName ?? "export.json"),
-        filters: [{ name: "JSON", extensions: ["json"] }],
+        filters: [
+          opts?.ext === "html"
+            ? { name: "HTML", extensions: ["html"] }
+            : { name: "JSON", extensions: ["json"] },
+        ],
       });
       if (r.canceled || !r.filePath) return null;
       await writeFile(r.filePath, String(opts?.text ?? ""), "utf-8");
@@ -574,11 +586,20 @@ export function registerIpc(deps: {
   ipcMain.handle("gladlog:learning:consolidate", () =>
     deps.learning.consolidate(),
   );
-  ipcMain.handle("gladlog:chat:getState", (_e, matchId: string) =>
-    deps.chat.getState(String(matchId)),
+  ipcMain.handle("gladlog:coach:available", () => deps.coach.available());
+  ipcMain.handle("gladlog:coach:list", () => deps.coach.list());
+  ipcMain.handle("gladlog:coach:get", (_e, id: string) =>
+    deps.coach.get(String(id)),
   );
-  ipcMain.handle("gladlog:chat:send", (_e, input) => deps.chat.send(input));
-  ipcMain.handle("gladlog:chat:cancel", (_e, matchId: string) =>
-    deps.chat.cancel(String(matchId)),
+  ipcMain.handle("gladlog:coach:remove", (_e, id: string) =>
+    deps.coach.remove(String(id)),
+  );
+  ipcMain.handle("gladlog:coach:ask", (_e, input) => deps.coach.ask(input));
+  ipcMain.handle("gladlog:coach:stop", () => deps.coach.stop());
+  ipcMain.handle("gladlog:coach:details", (_e, id: string, turnId: string) =>
+    deps.coach.details(String(id), String(turnId)),
+  );
+  ipcMain.handle("gladlog:coach:exportImage", (_e, opts) =>
+    deps.exportCoachImage(opts),
   );
 }

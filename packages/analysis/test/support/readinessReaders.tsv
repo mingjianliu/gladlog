@@ -6,6 +6,7 @@ analysis/src/analysis/burstWindowDecisionPoints.ts#burstWindowDecisionPoints	rea
 analysis/src/analysis/candidateFindings.ts#ccAvoidableEvents	trinket	.trinketState	2	stack	through `pvpTrinketStateAt`, whose unknown is `uncertain`
 analysis/src/analysis/candidateFindings.ts#ccAvoidanceButtonsAt	cooldown	kitSpellReadyAt	1	menu	the card's buttons go through `applyUnknownPolicy`
 analysis/src/analysis/candidateFindings.ts#ccAvoidanceButtonsAt	fallback	STANDING	2	menu	the card's buttons go through `applyUnknownPolicy`
+analysis/src/analysis/candidateFindings.ts#ccAvoidanceReader	control	cannotCastIntervalsForSpells	1	menu	the card's buttons go through `applyUnknownPolicy`
 analysis/src/analysis/candidateFindings.ts#cdWasteEvents	cooldown	cdEverReady	2	menu	the card's buttons go through `applyUnknownPolicy`
 analysis/src/analysis/candidateFindings.ts#cdWasteEvents	fallback	STANDING	1	menu	the card's buttons go through `applyUnknownPolicy`
 analysis/src/analysis/candidateFindings.ts#dpsOwnerEvents	fallback	STANDING	3	menu	the card's buttons go through `applyUnknownPolicy`
@@ -24,7 +25,6 @@ analysis/src/analysis/candidateFindings.ts#readyDuringHealerControlRuns	cooldown
 analysis/src/analysis/candidateFindings.ts#readyDuringHealerControlRuns	fallback	STANDING	1	menu	the card's buttons go through `applyUnknownPolicy`
 analysis/src/analysis/candidateFindings.ts#selfRemovalFacts	cooldown	cdReadiness	1	menu	the card's buttons go through `applyUnknownPolicy`
 analysis/src/analysis/candidateFindings.ts#selfRemovalFacts	fallback	STANDING	1	menu	the card's buttons go through `applyUnknownPolicy`
-analysis/src/analysis/candidateFindings.ts#teamPlayEvents	control	cannotCastIntervalsForSpells	1	menu	the card's buttons go through `applyUnknownPolicy`
 analysis/src/analysis/candidateFindings.ts#teamPlayEvents	cooldown	cdReadiness	1	menu	the card's buttons go through `applyUnknownPolicy`
 analysis/src/analysis/candidateFindings.ts#teamPlayEvents	cooldown	unitCooldownReadiness	1	menu	the card's buttons go through `applyUnknownPolicy`
 analysis/src/analysis/candidateFindings.ts#teamPlayEvents	cooldown	unitCooldownThroughout	1	menu	the card's buttons go through `applyUnknownPolicy`
@@ -140,6 +140,10 @@ analysis/src/context/timelineSections/trinketCcOnTeam.ts#ccBreakAttribution	trin
 analysis/src/context/timelineSections/trinketCcOnTeam.ts#emitTrinketCcOnTeamEntries	trinket	.trinketState	7	stack	through `pvpTrinketStateAt`, whose unknown is `uncertain`
 analysis/src/context/timelineSections/trinketCcOnTeam.ts#emitTrinketCcOnTeamEntries	trinket	.trinketUseTimes	3	fact	the presses themselves, or how a control did end
 analysis/src/context/timelineSections/trinketCcOnTeam.ts#emitTrinketCcOnTeamEntries	trinket	lastTrinketPressBefore	1	fact	the last press the log has
+analysis/src/matchFacts/buildRoundFacts.ts#compute	cooldown	.availableWindows	1	open	the stored windows are the ledger's: with the stack on they can differ from what the prompt says of the same button
+analysis/src/matchFacts/buildRoundFacts.ts#compute	cooldown	.readyWindows	1	open	the stored windows are the ledger's: with the stack on they can differ from what the prompt says of the same button
+analysis/src/matchFacts/buildRoundFacts.ts#compute	trinket	.trinketState	1	stack	through `pvpTrinketStateAt`, whose unknown is `uncertain`
+analysis/src/matchFacts/buildRoundFacts.ts#compute	trinket	.trinketUseTimes	1	fact	the presses themselves, or how a control did end
 analysis/src/utils/cannotCastIntervals.ts#actWindowFor	control	blockedForEverySpell	1	ledger	`today`, beside the stack's answer
 analysis/src/utils/cannotCastIntervals.ts#actWindowFor	control	namedCannotCastIntervals	1	stack	
 analysis/src/utils/cannotCastIntervals.ts#actWindowFor	fallback	STANDING	1	stack	the default of a `say` the caller passes

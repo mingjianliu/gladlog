@@ -21,7 +21,7 @@ gladlog runs in Chinese or English, and one setting decides which.
 - **Changing it**: **Language** sits at the very top of the settings page. A click takes effect at once; no restart.
 - **What follows it**: the whole interface, error messages and dialogs, and the AI's replies (structured analysis, window analysis, Ask the coach). In English, spell names logged by a Chinese game client are shown under their official English names; a spell the English table doesn't know keeps the name from the log.
 - **What doesn't**: the match data the AI reads is always in English, whatever the language — so switching never changes what the model is told about the match. In Chinese, some short analysis phrases inside the report's sentences are still in English for now (tracked as a GitHub issue). Player names stay as they are.
-- **AI results from the other language**: results are cached per language. A result generated in the other language is still shown, with a label ("Analyzed in Chinese" in English, "英文分析" in Chinese); a match's analysis card also offers a **Re-analyze in English** (or 用中文重新分析) button, which runs a fresh analysis in the current language. On the statistics page, notebook entries and learned rules from the other language carry the label only, with no button. Ask the coach keeps a separate history per language, so a conversation held in the other language is not shown.
+- **AI results from the other language**: results are cached per language. A result generated in the other language is still shown, with a label ("Analyzed in Chinese" in English, "英文分析" in Chinese); a match's analysis card also offers a **Re-analyze in English** (or 用中文重新分析) button, which runs a fresh analysis in the current language. On the statistics page, notebook entries and learned rules from the other language carry the label only, with no button. Conversations with the coach are listed whatever their language; going on with one answers in the current language.
 
 ## Match list
 
@@ -51,13 +51,23 @@ The arena is on the left (real minimap, movement trails, obstacles), the GCD swi
 
 ## AI analysis view (optional)
 
-1. Pick a backend on the settings page: an API key (Anthropic or DeepSeek), or a local CLI you already have (Claude Code, agy, or Codex) which needs no key.
+1. Pick a backend on the settings page: an API key (Anthropic, OpenAI or DeepSeek), or a local CLI you already have (Claude Code, agy, or Codex) which needs no key.
 2. Click **Structured analysis** — while it runs you see the current step and the elapsed time; the text appears only after it has been checked. The result is a set of findings graded by severity.
 
 **Every finding is verifiable**: "Evidence" highlights the events it cites on the timeline, and "▶ replay this moment" jumps straight to that second in the replay. The AI is only allowed to cite events that actually occurred in the match; findings with citations that don't check out are discarded automatically.
 
 - **Language**: AI replies follow the app language (see [Language](#language)); the toggle that used to sit next to the analyze button is gone. Results for each language are cached separately.
 - **Follow-up marks**: each finding can be marked "✓ fixed" or "↻ still doing it". The "most frequent mistakes" section on the statistics page aggregates these marks.
+
+## Ask the coach
+
+Click **Ask the coach** in the top bar (or press Ctrl+K, ⌘K on a Mac) to ask across matches and Solo Shuffle rounds, for example "In my last 10 matches, how often did I break a teammate's crowd control?". It is on the match and statistics pages; **Ask the coach about this round** in a report and in its AI view sets the question to that round.
+
+- **About**: the last 10 matches, yesterday, this match, or all matches (the newest 200 at most). Hit-by-hit damage and healing cover only the newest 30 of them; the answer says so.
+- **Grid**: the moments of an answer, by match and round. A cell opens the replay at that second.
+- **Conversations** are kept on this computer. Go on with one, search or delete them. Earlier single-match chats are in the list too.
+- **Share** an answer as a picture, a web page file or text. Other players are "Player A", "Player B" unless you choose otherwise.
+- **Needs** a local CLI, or an Anthropic, OpenAI or DeepSeek API key. The match data sent to the AI holds tags in place of players' names; a name you type yourself is replaced only when that player is in the matches asked about. The numbers of every answer are checked once more before you see it; it can still be wrong.
 
 ## Statistics view
 
@@ -66,7 +76,7 @@ Three time ranges — today / 7 days / all: match count and win rate, rating cur
 ## Settings
 
 - **WoW folder**: changing it restarts the watcher.
-- **AI backend**. Choose Anthropic or DeepSeek with an API key, or Claude, agy, Codex, or CodeBuddy with its CLI. Each backend remembers its model. The app detects CLI paths automatically and remembers manual paths per backend.
+- **AI backend**. Choose Anthropic, OpenAI or DeepSeek with an API key, or Claude, agy, Codex, or CodeBuddy with its CLI. Each backend remembers its model. The app detects CLI paths automatically and remembers manual paths per backend.
 - **Codex**. Install the [Codex CLI](https://developers.openai.com/codex/cli), then run `codex login` in a terminal and sign in with ChatGPT. Under **Settings → AI analysis**, choose **Codex (local)** and select a model. If detection fails, enter the full path to the CLI. You can also pick an available Codex model from the match report's **Analyze with another model** menu.
 - **API key**. Keys are encrypted on disk and the UI only shows whether a key is configured. You can clear a key at any time. The selected provider processes the match summary, including when the request is sent through its local CLI.
 - **Language** (top of the page): Chinese or English, for the interface and the AI replies alike (see [Language](#language)).

@@ -1,5 +1,6 @@
 import type { MessageKey, Messages } from "../index";
 import { enBatch } from "./batch";
+import { enCoach } from "./coach";
 import { enCommon } from "./common";
 import { enDev } from "./dev";
 import { enDialogs } from "./dialogs";
@@ -36,6 +37,7 @@ export const enMessages = {
   ...enReportReplay,
   ...enReportAi,
   ...enRoundPanels,
+  ...enCoach,
 } satisfies Messages;
 
 // Excess-property checks do not apply to spread members, so `satisfies` alone

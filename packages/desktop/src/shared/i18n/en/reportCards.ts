@@ -23,8 +23,6 @@ export const enReportCards = {
   "report.data.reload": "Reload window",
   "report.data.reloadHint":
     "Reloading clears any chat message you haven't sent and stops a running batch. If that doesn't help, restart gladlog; if it still fails, reinstall it.",
-  "report.data.notSent":
-    "Spell and talent data didn't load, so this question was not sent.",
   "report.data.notAnalyzed":
     "Spell and talent data didn't load, so this span was not analyzed.",
   "report.data.notCopied":
@@ -296,8 +294,6 @@ export const enReportCards = {
   "report.view.events": "Events",
   "report.view.video": "Video",
   "report.view.ai": "AI analysis",
-  "report.side.recap": "Recap",
-  "report.side.chat": "Ask the coach",
   "report.timeRange.label": "Time window",
   "report.timeline.label": "Curves",
   "report.shell.loadingMatch": "Loading match…",

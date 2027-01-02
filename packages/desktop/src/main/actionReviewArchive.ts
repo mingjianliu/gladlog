@@ -17,7 +17,9 @@ export interface ActionReviewRequest {
 type Archive = GladMatch | GladShuffle;
 type ArchiveMeta = Pick<StoredMatchMeta, "id" | "kind" | "startTime" | "endTime" | "roundLinesTotal">;
 
-async function parseArchive(path: string): Promise<Archive | null> {
+/** The one match a stored raw.txt holds, and how many lines or segments the
+ * parser gave up on. null when it holds none, or more than one. */
+export async function parseStoredLog(path: string): Promise<{ archive: Archive; dropped: number } | null> {
   const input = createReadStream(path, { encoding: "utf8" });
   const lines = createInterface({ input, crlfDelay: Infinity });
   let archive: Archive | null = null;
@@ -34,7 +36,7 @@ async function parseArchive(path: string): Promise<Archive | null> {
     }
     parser.end();
     const { linesDropped, segmentsDropped } = parser.stats();
-    return ambiguous || linesDropped || segmentsDropped ? null : archive;
+    return ambiguous || !archive ? null : { archive, dropped: linesDropped + segmentsDropped };
   } finally {
     lines.close();
     input.destroy();
@@ -72,7 +74,8 @@ export async function inspectStoredActions(archiveDir: string, request: ActionRe
     if (meta?.id !== request.storageId || !Number.isSafeInteger(request.startMs)) return null;
     const before = await lstat(path);
     if (!before.isFile() || !before.size) return null;
-    const archive = await parseArchive(path);
+    const parsed = await parseStoredLog(path);
+    const archive = parsed && !parsed.dropped ? parsed.archive : null;
     const after = await lstat(path);
     if (!archive || after.dev !== before.dev || after.ino !== before.ino ||
         after.size !== before.size || after.mtimeMs !== before.mtimeMs ||

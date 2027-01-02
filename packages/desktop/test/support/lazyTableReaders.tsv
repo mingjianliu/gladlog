@@ -8,6 +8,7 @@ batch/autoAnalyze.ts#pendingLabels	module Map	given+hero+talents+names	match id 
 batch/autoAnalyze.ts#waitingForIdle	module let	hero+talents+names	an unsubscribe handle	test/autoAnalyze.test.ts › 批量运行中 → 挂起
 batch/batchAnalysis.ts#batchId	module let	hero+talents+names	identifier issued by main for cancellation	test/batchAnalysis.test.ts › 代号还没拿到就取消
 batch/batchAnalysis.ts#subscribers	module Set
+coach/coachText.tsx#useCoachText	useMemo	names
 matchDocLoader.ts#isolatedOpen	module let
 openTrace.ts#active	module let
 openTrace.ts#rendering	module let	given	which source is being timed	test/openTrace.test.ts › 1c #4 给定来源的计时只进那个来源的打开

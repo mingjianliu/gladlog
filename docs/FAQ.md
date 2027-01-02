@@ -50,6 +50,7 @@ Pick a backend on the settings page:
 
 - **Anthropic API key**: billed by usage, typically a few cents per match analysis.
 - **DeepSeek API key**: also billed by usage, and cheaper. Note that this one sends the match summary to DeepSeek's servers.
+- **OpenAI API key**: billed by usage. It sends the match summary to OpenAI's servers.
 - **Claude CLI / agy / Codex CLI** (local): if you already subscribe to Claude Code, Antigravity, or OpenAI Codex, install the corresponding command-line tool and it works with no API key and no extra cost. gladlog detects the command path itself.
 
 You can also configure no backend at all — reports, replay, meters, and statistics are all local features.

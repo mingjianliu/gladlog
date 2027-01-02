@@ -2,7 +2,6 @@ import type { ActionReview } from "@gladlog/analysis";
 import type { RulesDoc } from "@gladlog/analysis/src/learning/types";
 import type { RawStreams } from "@gladlog/analysis/src/utils/rawStreams";
 
-import type { ChatSendResult, ChatState } from "../main/coachChat";
 import type { LearningState } from "../main/learning";
 import type { CleanupSummary } from "../main/libraryCleanup";
 import type { ObsAudioDevice } from "../main/managedObsBackend";
@@ -12,7 +11,14 @@ import type { RecorderStatus } from "../main/recorder";
 import type { GladlogSettings } from "../main/settingsStore";
 import type { UpdateState } from "../main/updater";
 import type { AnalysisStageEvent, AnalysisStep } from "../shared/analysisStage";
-import type { ChatEvidence } from "../shared/chatProtocol";
+import type {
+  CoachAsk,
+  CoachAskResult,
+  CoachConversationSummary,
+  CoachConversationView,
+  CoachMomentDetail,
+  CoachProgress,
+} from "../shared/globalCoach";
 import type { Language } from "../shared/i18n/index";
 import type { ManagedObsPrefs } from "../shared/managedObsPrefs";
 import type { OpenTraceIo, OpenTraceRecord } from "../shared/openTrace";
@@ -168,6 +174,8 @@ export interface GladlogApi {
     saveTextFile(opts: {
       defaultName: string;
       text: string;
+      /** Default json. */
+      ext?: "json" | "html";
     }): Promise<string | null>;
   };
   /** Windows NSIS auto-update (2026-08-02). The surface exists on every
@@ -454,28 +462,30 @@ export interface GladlogApi {
       }) => void,
     ): () => void;
   };
-  /** Coach chat (spec 2026-08-02): continue the conversation on top of this
-   * round's analysis session. */
-  chat: {
-    getState(matchId: string): Promise<ChatState>;
-    send(input: {
-      matchId: string;
-      question: string;
-      /** UI language pinned when the user sent (reused by the need-reseed
-       * retry); main answers lang-mismatch when it is not the thread's. */
-      lang: Language;
-      seed?: {
-        richContext: string;
-        spec: string;
-        ownerName?: string;
-        findingsSummary: string;
-      };
-      /** What the answer may cite in this match (GH #262,
-       * derive/chatEvidence.ts); main checks the answer's citations against
-       * it before storing the turn. */
-      evidence?: ChatEvidence;
-    }): Promise<ChatSendResult>;
-    cancel(matchId: string): Promise<void>;
+  /** The coach that answers across matches. */
+  coach: {
+    /** Is there a backend to ask: a local CLI, or an API with its key? */
+    available(): Promise<boolean>;
+    /** The latest first. */
+    list(): Promise<CoachConversationSummary[]>;
+    get(id: string): Promise<CoachConversationView | null>;
+    remove(id: string): Promise<void>;
+    /** Returns once the question is stored; the answer comes as `onChange`. */
+    ask(input: CoachAsk): Promise<CoachAskResult>;
+    stop(): Promise<void>;
+    /** What happened around each moment of an answer; null = no longer known. */
+    details(id: string, turnId: string): Promise<(CoachMomentDetail | null)[]>;
+    /** One answer, or with turnId null the conversation, as a PNG. null = the
+     * save dialog was cancelled. */
+    exportImage(opts: {
+      id: string;
+      turnId: string | null;
+      hide: boolean;
+      /** Test-only: skips the dialog. */
+      savePath?: string;
+    }): Promise<{ path: string; width: number; height: number } | null>;
+    onProgress(cb: (p: CoachProgress) => void): () => void;
+    onChange(cb: (c: CoachConversationView) => void): () => void;
   };
   /** Cross-match learning (spec 2026-07-26): rule reads, state, manual
    * consolidation. */

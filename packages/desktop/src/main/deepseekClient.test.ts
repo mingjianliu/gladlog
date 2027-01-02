@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { __letStrangersAsk, __resetAiQuit, beginAiQuit } from "./aiQuit";
+import { scrubSecrets } from "./apiWatch";
 import {
   abortAllDeepSeekStreams,
   deepseekClientFactory,
-  scrubSecrets,
 } from "./deepseekClient";
 
 // these call the clients directly, on nobody's behalf

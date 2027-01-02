@@ -990,6 +990,7 @@ export class MatchStore {
     // a match moments after it lands, and the worker beats the click.
     if (meta.kind === "shuffle" && !opts?.recovered)
       this.queueRoundsIdxBuild(id);
+    this.onStored?.(id);
     return { stored: true, meta };
   }
 
@@ -1395,6 +1396,8 @@ export class MatchStore {
     }
   }
 
+  /** A match is in place (live, imported, or recovered at start). */
+  onStored?: (id: string) => void;
   /** Dedup in-flight sidecar builds (mirrors queueSlimHeal). */
   onRoundsIndexed?: () => void;
   private idxBuilding = new Map<string, Promise<boolean>>();

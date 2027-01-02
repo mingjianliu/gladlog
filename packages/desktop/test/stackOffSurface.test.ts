@@ -51,7 +51,10 @@ const RECORDED = new URL("fixtures/stack-off-surface.json.gz", import.meta.url)
 const RECORD_TO = process.env.GLADLOG_SURFACE_RECORD;
 
 /** Changes to what the product computes that are meant, each by its path. */
-const MEANT: ReadonlyArray<{ path: RegExp; why: string }> = [];
+const MEANT: ReadonlyArray<{ path: RegExp; why: string }> = [
+  { path: /^coach\.chat\./, why: "the single-match chat moved into the coach (71d7aa78d)" },
+  { path: /^facts\b/, why: "stored match facts are newer than the recording (91ca39f4f)" },
+];
 
 const ROUNDS: Record<string, () => Promise<Surface>> = {
   "written, before 12.1.5": () => written(BEFORE_1215),
@@ -108,6 +111,7 @@ describe.skipIf(!!RECORD_TO)("关着行动栈时,产品算出来的东西和接�
 const UNCALLED: Readonly<Record<string, readonly string[]>> = {
   "imported by its module's path, past the spy, and in the surface": [
     "inspectActions",
+    "buildRoundFacts",
     "buildMatchArcStructured",
     "roomFor",
   ],
@@ -125,7 +129,7 @@ const UNCALLED: Readonly<Record<string, readonly string[]>> = {
     "TREND_BUCKET_MATCHES",
   ],
   "only with the stack on: where a page hears of its errors": ["onStackError"],
-  "counts a recovery from an error": ["recordProductionFailure"],
+  "counts a recovery from an error": ["ProductionDiagnostics", "recordProductionFailure"],
   "loads or looks up a data table": [
     "analysisDataEpoch",
     "englishNameIndex",

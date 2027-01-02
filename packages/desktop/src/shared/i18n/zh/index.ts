@@ -1,4 +1,5 @@
 import { zhBatch } from "./batch";
+import { zhCoach } from "./coach";
 import { zhCommon } from "./common";
 import { zhDev } from "./dev";
 import { zhDialogs } from "./dialogs";
@@ -36,4 +37,5 @@ export const zhMessages = {
   ...zhReportReplay,
   ...zhReportAi,
   ...zhRoundPanels,
+  ...zhCoach,
 };

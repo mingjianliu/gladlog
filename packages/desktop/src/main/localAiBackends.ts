@@ -1564,7 +1564,7 @@ export function agyClientFactory(opts?: {
 // Single-source predicate (final review F3): the public name CliChatBackend
 // stays (consumers' imports need no change), but the type itself is now an
 // alias of CliAiBackend in shared/aiModels.ts — sharing one set of constants
-// with analysis.ts/coachChat.ts when deciding "is this backend a local CLI".
+// with analysis.ts/globalCoach.ts when deciding "is this backend a local CLI".
 export type CliChatBackend = CliAiBackend;
 
 /**

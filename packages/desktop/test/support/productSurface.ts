@@ -14,6 +14,7 @@ import { createHash } from "node:crypto";
 
 import * as A from "@gladlog/analysis";
 import { inspectActions } from "@gladlog/analysis/src/actionWindows/inspect";
+import { buildRoundFacts } from "@gladlog/analysis/src/matchFacts/buildRoundFacts";
 import { GladLogParser } from "@gladlog/parser";
 
 import * as span from "../../src/renderer/src/report/derive/analysedSpan";
@@ -29,7 +30,6 @@ import {
 } from "../../src/renderer/src/report/derive/casts";
 import { deriveCcBreakDash } from "../../src/renderer/src/report/derive/ccBreakDash";
 import { deriveCCChainDash } from "../../src/renderer/src/report/derive/ccChainDash";
-import { buildChatEvidence } from "../../src/renderer/src/report/derive/chatEvidence";
 import { deriveDampeningSeries } from "../../src/renderer/src/report/derive/dampeningSeries";
 import {
   decidingDeathOfLegacy,
@@ -238,7 +238,6 @@ export async function productSurface(
         reportCandidates(source, me.id, getRawStreamsSync(source)),
       );
     await put(`moments.${me.id}`, () => deriveKeyMoments(mine));
-    await put(`coach.chat.${me.id}`, () => buildChatEvidence(mine, "m"));
     await put(`coach.deepen.${me.id}`, () =>
       input.buildDeepenPacks(
         mine,
@@ -283,6 +282,10 @@ export async function productSurface(
   }
 
   const streams = getRawStreamsSync(source);
+  // what the store keeps of the round for the coach across matches
+  await put("facts", () =>
+    buildRoundFacts("r", toLegacySafe(source), streams, source.playerId ?? null),
+  );
   await put("span", () => [
     span.analysedSpan(source),
     span.analysedEndTime(source),

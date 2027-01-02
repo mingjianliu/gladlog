@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 
 import datagenManifest from "@gladlog/analysis/src/data/datagen-manifest.json";
+import { MATCH_FACTS_SCHEMA_VERSION } from "@gladlog/analysis/src/matchFacts/types";
 import { app, BrowserWindow, safeStorage, screen, shell } from "electron";
 import log from "electron-log/main";
 import { existsSync, readdirSync } from "fs";
@@ -9,12 +10,12 @@ import { pathToFileURL } from "url";
 
 import type { LogsStatusSnapshot } from "../preload/api";
 import { resolveRecordingDir } from "../shared/managedObsPrefs";
+import { PROMPT_VERSION } from "../shared/promptVersion";
 import type { WorkerConfig } from "../shared/protocol";
 import { realClientFactory, stopAllAiActivity } from "./ai";
 import { createAnalysisService } from "./analysis";
 import { createBatchOwnership } from "./batchOwnership";
 import type { CaptureBackend } from "./captureBackend";
-import { createCoachChatService } from "./coachChat";
 import { createCompareService } from "./compare";
 import { gameBuildFromManifest, loadBundledCorpus } from "./corpusLoader";
 import {
@@ -24,7 +25,12 @@ import {
   responsiveWindowsDrives,
 } from "./detectWowDir";
 import { applyE2eEnv } from "./e2eEnv";
-import { exportReportImage } from "./exportImage";
+import { exportCoachImage, exportReportImage } from "./exportImage";
+import { createGlobalCoach } from "./globalCoach";
+import { type CoachDbClient, createCoachDbClient } from "./globalCoachDbClient";
+import { spawnCoachDb } from "./globalCoachDbProcess";
+import { importOldChats } from "./globalCoachImport";
+import { createCoachStore } from "./globalCoachStore";
 import { createIconCache } from "./iconCache";
 import { registerIpc } from "./ipc";
 import {
@@ -44,6 +50,7 @@ import {
 } from "./managedAssembly";
 import { createManagedObsBackend } from "./managedObsBackend";
 import { spawnManagedObs } from "./managedObsProcess";
+import { createMatchFactsService, type MatchFactsService } from "./matchFacts";
 import { MatchStore } from "./matchStore";
 import { installNavigationGuard } from "./navigationGuard";
 import { createObsAssets, type ObsInstallProgress } from "./obsAssets";
@@ -97,6 +104,8 @@ let win: BrowserWindow | null = null;
 const page = () => liveWindow(win);
 let lastStatus: LogsStatusSnapshot | null = null;
 let quitting = false;
+let matchFacts: MatchFactsService | null = null;
+let coachDb: CoachDbClient | null = null;
 const quarantined: string[] = [];
 
 const userData = () => app.getPath("userData");
@@ -464,6 +473,8 @@ async function initUpdater(): Promise<void> {
 app.on("before-quit", () => {
   updaterService?.dispose();
   quitting = true; // 让 sidecar 回填在两场之间收手
+  matchFacts?.stop();
+  coachDb?.stop();
 });
 
 function createWindow(): BrowserWindow {
@@ -574,6 +585,7 @@ const onWorkerMessage = createWorkerMessageHandler({
   },
   logWarn: (m) => log.warn(m),
   ack: (fileKey, ackId) => host?.ack(fileKey, ackId),
+  inArena: (now) => matchFacts?.inArena(now),
 });
 
 function startMonitoring(s: GladlogSettings): void {
@@ -626,6 +638,22 @@ else {
     adoptInstallerLanguage();
     store = new MatchStore(join(userData(), "matches"));
     const initialMetas = store.init();
+    // Not under E2E: a second core at work moves its timing budgets.
+    if (process.env["GLADLOG_E2E"] !== "1") {
+      const facts = (matchFacts = createMatchFactsService({
+        producer: {
+          schema: MATCH_FACTS_SCHEMA_VERSION,
+          prompt: PROMPT_VERSION,
+          app: app.getVersion(),
+        },
+        ids: () => store.list().map((m) => m.id),
+        dirOf: (id) => store.dirOf(id),
+        log: (line) => log.info(line),
+      }));
+      store.onStored = (id) => facts.add(id);
+      // after the warm-up and the sidecar backfill below have had their turn
+      setTimeout(() => facts.refresh(), 30_000);
+    }
     win = createWindow();
     // The legacy-shuffle E2E drives the open path itself, without a second
     // reader that could heal the fixture before the open or repair its index.
@@ -717,10 +745,36 @@ else {
       roundLobbies: () => store.roundLobbyMap(),
       onFindings: (e) => learning.recordAnalysis(e),
     });
-    const coachChat = createCoachChatService({
+    const coachStore = createCoachStore(join(userData(), "coach"));
+    coachDb = createCoachDbClient({ spawn: spawnCoachDb });
+    const globalCoach = createGlobalCoach({
       getSettings: effectiveSettings,
       matchesDir: join(userData(), "matches"),
+      matches: () => store.list(),
+      dirOf: (id) => store.dirOf(id),
+      store: coachStore,
+      db: coachDb,
+      log: (line) => log.info(line),
+      onProgress: (p) => page()?.webContents.send("gladlog:coach:progress", p),
+      onChange: (c) => page()?.webContents.send("gladlog:coach:change", c),
     });
+    // once nobody is waiting for the window; what had no facts yet comes over
+    // at a later start
+    setTimeout(() => {
+      try {
+        const lobbies = store.roundLobbyMap();
+        const n = importOldChats({
+          matchesDir: join(userData(), "matches"),
+          dir: join(userData(), "coach"),
+          store: coachStore,
+          matchOf: (roundId) => lobbies.get(roundId)?.lobbyId ?? roundId,
+          dirOf: (id) => store.dirOf(id),
+        });
+        if (n > 0) log.info(`[coach] brought over ${n} single-match chats`);
+      } catch (e) {
+        log.warn(`[coach] old chats: ${String(e)}`);
+      }
+    }, 20_000);
     const icons = createIconCache({
       cacheDir: join(app.getPath("userData"), "icons"),
       // No network under E2E (visual regression): see iconCache's offline comment.
@@ -786,6 +840,13 @@ else {
     // the ubuntu E2E suite enforces by running the real main process).
     void ensureManagedAssembly();
     handleVodProtocol((p) => recordings.list().some((r) => r.videoPath === p));
+    const exportWindow = () => ({
+      lang: effectiveLanguage(settings.get(), app.getLocale()),
+      parent: win,
+      preloadPath: join(import.meta.dirname, "../preload/index.cjs"),
+      rendererUrl: process.env["ELECTRON_RENDERER_URL"] ?? null,
+      rendererFile: join(import.meta.dirname, "../renderer/index.html"),
+    });
     registerIpc({
       logInfo: (line) => log.info(line),
       recorder,
@@ -805,17 +866,11 @@ else {
       compare,
       analysis,
       learning,
-      chat: coachChat,
+      coach: globalCoach,
       icons,
-      exportImage: (opts) =>
-        exportReportImage({
-          ...opts,
-          lang: effectiveLanguage(settings.get(), app.getLocale()),
-          parent: win,
-          preloadPath: join(import.meta.dirname, "../preload/index.cjs"),
-          rendererUrl: process.env["ELECTRON_RENDERER_URL"] ?? null,
-          rendererFile: join(import.meta.dirname, "../renderer/index.html"),
-        }),
+      exportImage: (opts) => exportReportImage({ ...opts, ...exportWindow() }),
+      exportCoachImage: (opts) =>
+        exportCoachImage({ ...opts, ...exportWindow() }),
     });
     // Must come after registerIpc: pushUpdateState writes to the page,
     // and win is created above in this same block.

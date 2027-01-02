@@ -1,0 +1,675 @@
+/* 全局教练(样稿 2027-01-01,用户 01-02 认可):停靠在右侧 430px,或占整页。
+   唯一的颜色是格子上的金色:那是数据。其余全用现有变量。 */
+
+/* ── 位置 ── */
+/* 关着时两层包装都不存在于布局里,原有页面一个像素不变。 */
+.app-body,
+.app-body-main {
+  display: contents;
+}
+.coach-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  padding: 5px 12px;
+  border-color: var(--accent-line);
+  color: var(--ink);
+  font-weight: 500;
+}
+.coach-button[aria-expanded="true"] {
+  background: var(--accent-fill);
+}
+.coach-button kbd {
+  font: inherit;
+  font-weight: 400;
+  color: var(--mute);
+}
+.coach-button ~ .rec-light,
+.coach-button ~ .upd-slot {
+  margin-left: 0;
+}
+.app-container:has(> .app-body.has-coach) {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  overflow: hidden;
+}
+.app-container:has(> .app-body.has-coach) > :not(.app-body) {
+  flex: none;
+}
+.app-body.has-coach {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.app-body.has-coach > .app-body-main {
+  display: block;
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+}
+.app-body.has-coach > .app-body-main:has(> .app-layout) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.app-body.has-coach.has-coach-page > .app-body-main:nth-child(n) {
+  display: none;
+}
+.coach-panel {
+  display: flex;
+  min-width: 0;
+  background: var(--surface);
+}
+.coach-panel[hidden],
+.coach-main[hidden] {
+  display: none;
+}
+.coach-panel.is-dock {
+  flex: none;
+  width: 430px;
+  border-left: 1px solid var(--hairline);
+}
+.coach-panel.is-page {
+  flex: 1;
+}
+/* 战报的两列布局按整个窗口的宽度判断;教练占掉 430px 后放不下两列。 */
+@media (max-width: 1869px) {
+  .app-body.has-coach .rpt-report-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .app-body.has-coach .rpt-video-tab-row {
+    display: flex;
+  }
+  /* 地图和 GCD 泳道并排时,地图会被两侧的血条挤没:改成上下排。列轨是
+     ReplayView 的行内样式,只能用 !important 盖。 */
+  .app-body.has-coach .rpt-replay-stage.mode-split {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+  .app-body.has-coach .rpt-replay-stage.mode-split > .rpt-replay-splitter {
+    display: none;
+  }
+}
+/* 三栏放不下时收起对局列表:时刻由教练打开,列表等教练收起再回来。 */
+@media (max-width: 1279px) {
+  .app-body.has-coach .app-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .app-body.has-coach .app-layout > :not(.app-main) {
+    display: none;
+  }
+}
+@media (max-width: 1529px) {
+  .app-body.has-coach .dash-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .app-body.has-coach .dash-kpi-col {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+  .app-body.has-coach .dash-kpi-card {
+    flex: 1 1 120px;
+  }
+}
+
+/* ── 框架 ── */
+.coach-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.coach-main > header {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 44px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--hairline);
+}
+.coach-main > header h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 0 6px;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.coach-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+}
+.coach-icon:hover {
+  background: var(--accent-fill);
+}
+.coach-primary {
+  padding: 7px 16px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--accent);
+  color: var(--bg);
+  font-weight: 600;
+}
+.coach-primary:hover {
+  color: var(--bg);
+  background: #fff;
+}
+.coach-primary:disabled {
+  background: var(--accent-fill);
+  color: var(--mute);
+  cursor: default;
+}
+.coach-quiet {
+  border: 0;
+}
+.coach-note {
+  margin: 0;
+  color: var(--mute);
+  font-size: 12px;
+}
+.coach-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.coach-scroll:focus {
+  outline: none;
+}
+
+/* ── 对话 ── */
+.coach-thread {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 16px;
+  font-size: 13.5px;
+  line-height: 1.6;
+}
+.coach-turn {
+  scroll-margin-top: 12px;
+}
+.coach-turn + .coach-turn {
+  margin-top: 28px;
+}
+.coach-question {
+  width: fit-content;
+  max-width: 86%;
+  margin: 0 0 14px auto;
+  padding: 8px 12px;
+  border-radius: 10px 10px 2px;
+  background: var(--accent-fill);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.coach-name {
+  white-space: nowrap;
+}
+.coach-name > span {
+  margin-left: 4px;
+  color: var(--mute);
+}
+.coach-thread .coach-chat-md {
+  overflow-wrap: anywhere;
+}
+.coach-thread .coach-chat-md .coach-md-p,
+.coach-thread .coach-chat-md .coach-md-list {
+  margin-bottom: 10px;
+}
+.coach-thread .coach-chat-md .coach-md-h {
+  margin: 18px 0 6px;
+  font-size: 14px;
+}
+.coach-thread .coach-chat-md .coach-md-list li {
+  margin: 4px 0;
+}
+.coach-thread .coach-chat-md .coach-md-list > .coach-md-sub {
+  margin-left: 18px;
+  list-style: circle;
+}
+.coach-thread .coach-chat-md .coach-md-table {
+  margin-bottom: 12px;
+  font-size: 12.5px;
+  overflow-wrap: normal;
+}
+.coach-thread .coach-chat-md .coach-md-table th,
+.coach-thread .coach-chat-md .coach-md-table td {
+  padding: 5px 12px 5px 0;
+  border: 0;
+  border-bottom: 1px solid var(--hairline);
+}
+.coach-progress {
+  margin: 0;
+  color: var(--ink-2);
+}
+.coach-progress::after {
+  content: "";
+  display: inline-block;
+  width: 24px;
+  height: 2px;
+  margin-left: 10px;
+  vertical-align: middle;
+  background: linear-gradient(
+      90deg,
+      transparent,
+      var(--ink-2),
+      transparent
+    )
+    0 0 / 200% 100%;
+  animation: coach-working 1.6s linear infinite;
+}
+@keyframes coach-working {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: 0 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .coach-progress::after {
+    animation: none;
+  }
+}
+.coach-covered {
+  margin-top: 14px;
+}
+.coach-failed {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.coach-failed p {
+  margin: 0;
+  color: var(--ink-2);
+}
+.coach-empty h2 {
+  margin: 20px 0 4px;
+  font-size: 18px;
+  font-weight: 600;
+}
+.coach-empty p {
+  margin: 0 0 14px;
+  color: var(--ink-2);
+}
+.coach-empty ul {
+  list-style: none;
+}
+.coach-empty li button {
+  width: 100%;
+  padding: 12px 2px;
+  border: 0;
+  border-bottom: 1px solid var(--hairline);
+  border-radius: 0;
+  color: var(--ink);
+  font-size: 13.5px;
+  text-align: left;
+}
+.coach-empty li button:hover {
+  border-color: var(--ink-2);
+}
+
+/* ── 格子 ── */
+.coach-moments {
+  margin-top: 16px;
+}
+.coach-grid {
+  display: grid;
+  grid-template-columns: minmax(92px, 148px) repeat(var(--rounds), 36px);
+  gap: 4px;
+  align-items: center;
+  font-size: 12.5px;
+}
+.coach-grid-head {
+  color: var(--mute);
+  font-size: 12px;
+}
+.coach-grid-no {
+  font-family: var(--font-num);
+  font-size: 14px;
+  text-align: center;
+}
+.coach-grid-match {
+  line-height: 1.3;
+}
+.coach-grid-match > span {
+  display: block;
+  color: var(--mute);
+  font-size: 12px;
+}
+.coach-cell {
+  height: 36px;
+  border-radius: 5px;
+  background: var(--bg);
+}
+.coach-cell.is-none {
+  background: none;
+}
+.coach-cell.is-hit {
+  padding: 0;
+  border: 2px solid transparent;
+  background: color-mix(in srgb, var(--gold) 24%, var(--bg));
+  color: var(--ink);
+  font-family: var(--font-num);
+  font-size: 16px;
+  font-weight: 600;
+}
+.coach-cell.is-hit[data-heat="2"] {
+  background: color-mix(in srgb, var(--gold) 38%, var(--bg));
+}
+.coach-cell.is-hit[data-heat="3"] {
+  background: color-mix(in srgb, var(--gold) 56%, var(--bg));
+}
+.coach-cell.is-hit:hover {
+  border-color: var(--gold);
+}
+.coach-cell.is-hit.is-open {
+  border-color: var(--ink);
+}
+.coach-cell.is-hit:disabled {
+  border-color: transparent;
+  cursor: default;
+  opacity: 0.45;
+}
+.coach-moments > .coach-note,
+.coach-moment {
+  margin-top: 10px;
+}
+.coach-grid-more {
+  margin-top: 6px;
+  padding-left: 0;
+}
+.coach-moment p {
+  margin: 0 0 8px;
+}
+.coach-moment b {
+  margin-right: 6px;
+  font-family: var(--font-num);
+  font-size: 17px;
+  font-weight: 600;
+}
+.coach-moment div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.coach-moment button {
+  padding: 5px 12px;
+  border-color: var(--accent-line);
+}
+.coach-moment button:disabled {
+  color: var(--mute);
+  border-color: var(--hairline);
+  cursor: default;
+}
+
+/* ── 输入 ── */
+.coach-main > footer {
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--hairline);
+}
+.coach-composer,
+.coach-notice {
+  max-width: 720px;
+  margin: 0 auto;
+}
+.coach-notice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+  color: var(--gold);
+  font-size: 12.5px;
+}
+.coach-composer {
+  padding: 8px;
+  border: 1px solid var(--accent-line);
+  border-radius: 10px;
+  background: var(--bg);
+}
+.coach-composer:focus-within {
+  border-color: var(--ink-2);
+}
+.coach-composer textarea {
+  display: block;
+  width: 100%;
+  max-height: 200px;
+  padding: 4px 6px;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13.5px;
+  line-height: 1.5;
+  resize: none;
+  field-sizing: content;
+}
+.coach-composer textarea:focus {
+  outline: none;
+}
+.coach-composer textarea::placeholder,
+.coach-history input::placeholder {
+  color: var(--mute);
+}
+.coach-composer > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 4px;
+}
+.coach-composer label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding-left: 6px;
+  color: var(--ink-2);
+  font-size: 12.5px;
+}
+.coach-composer select {
+  min-width: 0;
+  height: 30px;
+  padding: 0 6px;
+  border: 1px solid var(--hairline);
+  border-radius: 6px;
+  background: var(--surface-hero);
+  color: var(--ink);
+  font: inherit;
+}
+.coach-stop {
+  padding: 6px 16px;
+  border-color: var(--accent-line);
+  border-radius: 6px;
+  color: var(--ink);
+}
+
+/* ── 列表 ── */
+.coach-history {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--surface-2);
+}
+.is-page > .coach-history {
+  flex: none;
+  width: 260px;
+  border-right: 1px solid var(--hairline);
+}
+.coach-history-top {
+  display: flex;
+  gap: 8px;
+  padding: 10px 12px;
+}
+.coach-history-top .coach-primary {
+  flex: 1;
+}
+.coach-history > input {
+  height: 32px;
+  margin: 0 12px 6px;
+  padding: 0 10px;
+  border: 1px solid var(--hairline);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--ink);
+  font: inherit;
+}
+.coach-history-list {
+  flex: 1;
+  min-height: 0;
+  padding: 0 8px 12px;
+  overflow-y: auto;
+}
+.coach-history-list > .coach-note {
+  margin: 14px 8px;
+}
+.coach-history h3 {
+  margin: 0;
+  padding: 12px 8px 4px;
+  color: var(--mute);
+  font-size: 12px;
+  font-weight: 400;
+}
+.coach-history ul {
+  list-style: none;
+}
+.coach-history li {
+  display: flex;
+  align-items: center;
+  border-radius: 6px;
+}
+.coach-history li:hover,
+.coach-history li.is-current {
+  background: var(--accent-fill);
+}
+.coach-history-item {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 8px;
+  border: 0;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 13px;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.coach-history-item > span {
+  display: block;
+  color: var(--mute);
+  font-size: 12px;
+}
+.coach-history-delete {
+  opacity: 0;
+}
+.coach-history li:hover .coach-history-delete,
+.coach-history-delete:focus-visible {
+  opacity: 1;
+}
+.coach-history-ask {
+  display: flex;
+  gap: 4px;
+  padding-right: 8px;
+}
+
+/* ── 分享 ── */
+.coach-share {
+  color-scheme: dark;
+  width: min(820px, calc(100vw - 48px));
+  max-height: calc(100vh - 48px);
+  padding: 0;
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  background: var(--surface-hero);
+  color: var(--ink);
+}
+.coach-share::backdrop {
+  background: rgb(10 11 14 / 72%);
+}
+.coach-share-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+}
+.coach-share-preview {
+  max-height: min(560px, calc(100vh - 50px));
+  overflow: auto;
+  background: var(--surface-2);
+}
+/* 预览是缩小的成品,不是另画的一份 */
+.coach-share-preview > .share {
+  zoom: 0.62;
+}
+.coach-share form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 20px 22px;
+}
+.coach-share h2 {
+  margin: 0 0 8px;
+  font-size: 17px;
+  font-weight: 600;
+}
+.coach-share fieldset {
+  margin: 0 0 4px;
+  padding: 0;
+  border: 0;
+}
+.coach-share legend {
+  padding: 0 0 4px;
+  color: var(--ink-2);
+}
+.coach-share label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  font-size: 13.5px;
+}
+.coach-share label small {
+  display: block;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+.coach-share input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+}
+.coach-share form > .coach-note {
+  min-height: 18px;
+  margin-top: auto;
+  color: var(--ink-2);
+}
+.coach-share form > div {
+  display: flex;
+  gap: 8px;
+}
+.coach-share form > div .coach-primary {
+  flex: 1;
+}
+
+/* ── 战报里的入口 ── */
+.coach-ask-here {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 8px;
+  min-height: 32px;
+  border-color: var(--accent-line);
+  color: var(--ink);
+  font-size: 12.5px;
+}
+.coach-ask-here.is-skel {
+  width: 132px;
+  border: 1px solid var(--hairline);
+  border-radius: 4px;
+}

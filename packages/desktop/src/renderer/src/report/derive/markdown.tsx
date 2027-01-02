@@ -3,7 +3,7 @@ import type { ElementType, ReactNode } from "react";
 /** Minimal Markdown renderer for the coach-chat bubbles (2026-09-30).
 
  * Before this existed the coach answer was rendered as plain text
- * (`{m.content}` in CoachChatCard), so whatever the model emitted — `**bold**`,
+ * (in the single-match chat of the time), so whatever the model emitted — `**bold**`,
  * `## heading`, `| table |` — reached the user as literal characters.
  *
  * It emits React nodes rather than an HTML string, so there is no
@@ -24,12 +24,20 @@ import type { ElementType, ReactNode } from "react";
 /** Leaf-text renderer, produced by inlineRich.makeRichText */
 export type RichTextFn = (text: string) => ReactNode;
 
+/** `sub`: indented under the one before it. One level is what answers use. */
+type Item = {
+  text: string;
+  sub: boolean;
+  /** Its number, as written: what stands between two items does not count. */
+  value?: number;
+};
+
 type Block =
   | { kind: "code"; code: string }
   | { kind: "heading"; level: number; text: string }
   | { kind: "hr" }
-  | { kind: "ul"; items: string[] }
-  | { kind: "ol"; items: string[] }
+  | { kind: "ul"; items: Item[] }
+  | { kind: "ol"; items: Item[] }
   | { kind: "quote"; body: string }
   | { kind: "table"; head: string[]; rows: string[][] }
   | { kind: "p"; text: string };
@@ -37,8 +45,8 @@ type Block =
 const FENCE = /^\s*```/;
 const HEADING = /^(#{1,6})\s+(.*)$/;
 const HR = /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/;
-const UL = /^\s*[-*+]\s+(.*)$/;
-const OL = /^\s*\d+[.)]\s+(.*)$/;
+const UL = /^(\s*)[-*+]\s+(.*)$/;
+const OL = /^(\s*)(\d+)[.)]\s+(.*)$/;
 const QUOTE = /^\s*>\s?(.*)$/;
 const TABLE_SEP = /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$/;
 
@@ -130,22 +138,29 @@ function parseBlocks(src: string): Block[] {
       continue;
     }
     if (UL.test(line)) {
-      const items: string[] = [];
+      const items: Item[] = [];
+      const indent = UL.exec(line)![1]!.length;
       while (i < lines.length) {
         const m = UL.exec(lines[i]!);
         if (!m) break;
-        items.push(m[1]!);
+        items.push({ text: m[2]!, sub: m[1]!.length > indent });
         i++;
       }
       blocks.push({ kind: "ul", items });
       continue;
     }
     if (OL.test(line)) {
-      const items: string[] = [];
+      const items: Item[] = [];
       while (i < lines.length) {
         const m = OL.exec(lines[i]!);
-        if (!m) break;
-        items.push(m[1]!);
+        // bullets indented under a number belong to it
+        const sub = m ? null : UL.exec(lines[i]!);
+        if (!m && !(sub && sub[1]!.length > 0)) break;
+        items.push(
+          m
+            ? { text: m[3]!, sub: false, value: Number(m[2]) }
+            : { text: sub![2]!, sub: true },
+        );
         i++;
       }
       blocks.push({ kind: "ol", items });
@@ -236,21 +251,22 @@ function renderBlock(b: Block, rich: RichTextFn, key: string): ReactNode {
     case "hr":
       return <hr key={key} className="coach-md-hr" />;
     case "ul":
+    case "ol": {
+      const Tag = b.kind;
       return (
-        <ul key={key} className="coach-md-list">
+        <Tag key={key} className="coach-md-list">
           {b.items.map((it, j) => (
-            <li key={j}>{renderInline(it, rich)}</li>
+            <li
+              key={j}
+              className={it.sub ? "coach-md-sub" : undefined}
+              value={it.value}
+            >
+              {renderInline(it.text, rich)}
+            </li>
           ))}
-        </ul>
+        </Tag>
       );
-    case "ol":
-      return (
-        <ol key={key} className="coach-md-list">
-          {b.items.map((it, j) => (
-            <li key={j}>{renderInline(it, rich)}</li>
-          ))}
-        </ol>
-      );
+    }
     case "quote":
       return (
         <blockquote key={key} className="coach-md-quote">

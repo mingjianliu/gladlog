@@ -23,6 +23,8 @@ export function ShuffleReport({
   skeletonTeamSizes,
   coachMarks = false,
   initialRound = 0,
+  goTo = null,
+  onSought,
 }: {
   shuffle: StoredShuffle;
   /** The lobby's storage id — the whole recording hangs off it and is shared
@@ -50,11 +52,21 @@ export function ShuffleReport({
   coachMarks?: boolean;
   /** Round tab to open on (a notebook entry of a later round, GH #255 M4). */
   initialRound?: number;
+  /** Go to a moment of a round, each time `nonce` changes. */
+  goTo?: { round: number; tSeconds: number; nonce: number } | null;
+  /** The report has gone there. */
+  onSought?: () => void;
 }) {
   const { t } = useT();
   const [active, setActive] = useState(() =>
     Math.min(Math.max(0, initialRound), Math.max(0, shuffle.rounds.length - 1)),
   );
+  // during render, so that the seek below reaches the round it is for
+  const [gone, setGone] = useState(goTo?.nonce);
+  if (goTo && goTo.nonce !== gone) {
+    setGone(goTo.nonce);
+    if (shuffle.rounds.length > goTo.round) setActive(goTo.round);
+  }
   const round = shuffle.rounds[active] ?? null;
   const roundLabel = t("report.shuffle.roundOf", {
     i: active + 1,
@@ -104,6 +116,15 @@ export function ShuffleReport({
           roundLabel={roundLabel}
           matchId={round.id}
           videoMatchId={videoMatchId}
+          coachScope={
+            videoMatchId
+              ? { kind: "round", matchId: videoMatchId, roundIndex: active }
+              : undefined
+          }
+          externalSeek={
+            goTo?.round === active ? { ...goTo, unitNames: [] } : null
+          }
+          onSought={onSought}
           staged={staged}
           skeletonTeamSizes={skeletonTeamSizes}
           coachMarks={coachMarks}

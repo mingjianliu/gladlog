@@ -306,10 +306,7 @@ export function ReportBodySkeleton({
           <SkelLedger title={t("report.burstLedger.title")} lines={3} />
         </div>
         <div className="rpt-col-side">
-          <div className="rpt-mode-seg rpt-side-seg rpt-skel-seg">
-            <span className="active">{t("report.side.recap")}</span>
-            <span>{t("report.side.chat")}</span>
-          </div>
+          <div className="coach-ask-here is-skel" aria-hidden />
           {/* No mistake-list placeholder under the recap: the recap's height
               is not known until its derive has run, and nothing is drawn
               below a box that will still grow. */}
