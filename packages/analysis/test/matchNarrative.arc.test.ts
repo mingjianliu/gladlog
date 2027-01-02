@@ -1,5 +1,5 @@
 import { CombatUnitSpec } from "@gladlog/parser-compat";
-import { describe, expect,it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 
 import {
   buildMatchArc,
@@ -282,13 +282,19 @@ describe("buildMatchArc 一致性断言 (重构前后逐字节不变)", () => {
 });
 
 describe("packages/analysis barrel (#10 T1)", () => {
-  it("③ positionAnalysis 入 barrel -> computeOwnerPositionEvents 编译且可调用", async () => {
-    const { computeOwnerPositionEvents } = await import("../src/index");
+  let index: typeof import("../src/index");
+  beforeAll(async () => {
+    // Loading the whole package on a cold worker is setup for both export checks.
+    index = await import("../src/index");
+  });
+
+  it("③ positionAnalysis 入 barrel -> computeOwnerPositionEvents 编译且可调用", () => {
+    const { computeOwnerPositionEvents } = index;
     expect(typeof computeOwnerPositionEvents).toBe("function");
   });
 
-  it("④ CD 重叠死码四符号已从 index 导出面移除", async () => {
-    const barrel = (await import("../src/index")) as Record<string, unknown>;
+  it("④ CD 重叠死码四符号已从 index 导出面移除", () => {
+    const barrel = index as Record<string, unknown>;
     expect(barrel.detectFriendlyCDOverlaps).toBeUndefined();
     expect(barrel.formatFriendlyCDOverlapsForContext).toBeUndefined();
   });
