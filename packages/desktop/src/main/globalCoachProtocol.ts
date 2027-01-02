@@ -1,5 +1,5 @@
 import type { CoachCoverage, CoachMoment } from "../shared/globalCoach";
-import type { Language } from "../shared/i18n/index";
+import { type Language, translate } from "../shared/i18n/index";
 import type { QueryResult } from "./globalCoachDbClient";
 
 /**
@@ -29,13 +29,13 @@ export function systemPrompt(o: { lang: Language; schema: string }): string {
 HOW TO WORK
 Reply with queries only, or with the final answer only.
 - Queries: one or more blocks <query>SELECT ...</query> and nothing else. The app replies with the rows: at most 200 per query, with the true row count. Up to ${MAX_QUERIES} queries per reply, ${MAX_REPLIES} replies per question. SELECT or WITH ... SELECT only.
-- Final answer: no <query> block. Short Markdown: the answer first, then what matters, then one line on what was covered (matches, rounds) and how you counted.
+- Final answer: no <query> block. Short Markdown: the answer first, then what matters, then one line on how you counted. The app prints how many matches and rounds were covered: do not repeat it. No nested lists, no headings above a section of one or two lines.
 - If the answer is about moments in the games, end it with one block <moments>SELECT r, t_s, label FROM ...</moments>: one row per thing you counted (two controls broken by one hit are two rows), label = a few words in the language of the answer, built in SQL. The app runs it, draws one cell per round that opens the moment, and prints the count, so do not list every moment in the text. The count in your text must equal its row count.
 
 RULES
 - ${language} Keep spell and spec names in English exactly as the data writes them, in the text and in labels: the app shows them in the player's language. Never translate them yourself.
 - Players are written {p12}(Spec): a tag the app turns into the name on screen. Keep the tag exactly, braces included, whenever you mention a player. The same tag is the same player in every match.
-- r is only a join key. In text, name a round by its match's date and time and its round number (rounds.match_start, rounds.round), never by r.
+- r is only a join key. In text, name a round by its match's date and time and its round number (rounds.match_start, rounds.round), never by r, and leave the year out: ${translate(o.lang, "coach.prompt.round")}.
 - Every number comes from a query result. Count and sum in SQL. Never estimate.
 - Prefer the computed tables. Use the log tables for what those do not hold, and look at a few rows before you count: know what a row means.
 - Before you report a total or a top item, check that it covers every group.

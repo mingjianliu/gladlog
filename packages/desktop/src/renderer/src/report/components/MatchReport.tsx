@@ -443,10 +443,13 @@ export function MatchReport({
     });
     setView("replay");
   };
-  // Review-workbench entry point (inert in production): re-fires
-  // handleSeekEvent whenever the caller bumps externalSeek.nonce.
+  // A moment asked for from outside the report (the coach, the review
+  // workbench): goes there once per externalSeek.nonce. Leaving the round and
+  // coming back is no new request.
+  const soughtNonce = useRef<number | null>(null);
   useEffect(() => {
-    if (!externalSeek) return;
+    if (!externalSeek || externalSeek.nonce === soughtNonce.current) return;
+    soughtNonce.current = externalSeek.nonce;
     handleSeekEvent(externalSeek.tSeconds, externalSeek.unitNames);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [externalSeek?.nonce]);
