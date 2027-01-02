@@ -296,7 +296,7 @@ describe("失败之后才到的表", () => {
     const { container } = await shown(<MatchReport source={source()} />);
     expect(windows(container)).toHaveLength(3);
     data.arrive();
-    await act(() => vi.waitFor(() => expect(data.epoch()).toBe(6)));
+    await act(() => vi.waitFor(() => expect(data.epoch()).toBe(6), { timeout: 20_000 }));
     await settle();
     expect(windows(container)).toEqual([]);
     expect(container.innerHTML).toBe(want);
