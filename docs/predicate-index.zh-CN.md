@@ -778,6 +778,8 @@ Holy Fire（GH #251，T332）由 `buildAuraIntervalsUncached` 定价：Empyreal 
 | 队友是否在距离和视线内 | `packages/analysis/src/utils/stackReadiness.ts` → `reachReading` | 救人与驱散候选 | D 臂 |
 | 行动栈能不能直接说出冷却台账算出的转好时刻,还是保留台账的范围 | `packages/analysis/src/data/keepRangeCooldowns.ts` → `keepsRange` | `actionWindows/stackProvider.ts`(`statesReturn`)、`context/resourceSnapshot.ts`([RES] 的 `cd:`) | 第 39 条裁决(2027-01-01):会印的按钮只说一个时刻,除非已知它算不准。关栈时两处都不读它 |
 | 未证实的指控对菜单做什么 | `packages/analysis/src/analysis/accusedButtons.ts` → `applyUnknownPolicy` | 做好的候选菜单 | 只在最后做一次;不递补名额。卡片在指控之外说到别人的按钮(`CandidateEvent.handClaims`:「在转」按 `MAYBE` 核,「被控时能按」按 `PROVEN` 核),未证就撤掉这一句,卡留着 |
+| 指控之外的哪些说法未证实 | `packages/analysis/src/analysis/accusedButtons.ts` → `openClaims` | `applyUnknownPolicy`;评测的菜单核对(`packages/eval/src/actionStack/policyMenus.ts` 的 `policyViolations`) | 评测直接导入,不另推一遍 |
+| 撤掉这些说法后卡片的说明还剩什么 | `packages/analysis/src/analysis/accusedButtons.ts` → `observationsLeft` | 同上两处 | 说明按内容匹配,不按对象引用;函数自己的错由 `packages/analysis/test/observationsLeft.test.ts` 把关,共用它的核对看不出来 |
 | 证实的「没有可按的」:把每个未知都当在手,仍然成立 | `packages/analysis/src/utils/stackReadiness.ts` → `MAYBE` | 卡片的 `handClaims` | — |
 | 栈答「不知道」的按钮,还说不说 | `packages/analysis/src/utils/stackReadiness.ts` → `untold` | `[RES]`、KILL ATTEMPTS、打断、目标档位 | `drop` 下两张列表都不列(用户裁决 2026-12-31);关栈或 `accuse` 时从不 |
 | ……几个答案里,哪些不管哪一种都在 | `packages/analysis/src/utils/stackReadiness.ts` → `toldAmong` | 控制书签、引导说明 | 同 `toldOf` |

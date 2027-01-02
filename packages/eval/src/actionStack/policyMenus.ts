@@ -5,13 +5,16 @@
  * excuse that went missing, a charge that moved to somebody else — is a
  * violation, whatever brought it about.
  */
+import {
+  observationsLeft,
+  openClaims,
+} from "@gladlog/analysis/src/analysis/accusedButtons";
 import { cdWasteSpellNames } from "@gladlog/analysis/src/analysis/candidateFindings";
 import { parseSyncReadyCdEntry } from "@gladlog/analysis/src/analysis/candidates/cooldownTiming";
 import { renderPhraseEn } from "@gladlog/analysis/src/analysis/phraseParts";
 import type {
   AccusedButton,
   CandidateEvent,
-  HandClaim,
 } from "@gladlog/analysis/src/analysis/types";
 
 /** A button as a card prints it. */
@@ -162,8 +165,6 @@ const HAND_CLAIM_FACTS: Readonly<
     says: (v) => v !== "unknown" && v !== "no interrupt",
   },
 };
-const openClaims = (c: CandidateEvent): HandClaim[] =>
-  (c.handClaims ?? []).filter((d) => d.buttons.some((b) => !b.proven));
 
 /** The card with what its open claims say taken back, as `drop` has to. */
 function claimsTakenBack(c: CandidateEvent): CandidateEvent {
@@ -172,26 +173,14 @@ function claimsTakenBack(c: CandidateEvent): CandidateEvent {
   const gone = new Set(open.flatMap((d) => d.facts));
   const rest = <T>(of: Record<string, T> = {}) =>
     Object.fromEntries(Object.entries(of).filter(([k]) => !gone.has(k)));
-  const { factParts, ...bare } = c;
+  // (its observations by the menu's own rule)
+  const { factParts, ...plain } = observationsLeft(c);
   const parts = Object.assign(
     rest(factParts),
     ...open.map((d) => d.otherwise?.factParts),
   );
-  // …and of its observations: said again of the buttons there is proof of
-  const { decisionNotes, decisionEvidence, ...plain } = bare;
-  const notes = open.flatMap((d) => d.note ?? []);
-  const said = decisionNotes?.flatMap((x) => {
-    const n = notes.find((y) => y.said.note === x);
-    return !n ? [x] : n.left ? [n.left.note] : [];
-  });
-  const receipts = decisionEvidence?.flatMap((x) => {
-    const n = notes.find((y) => text(y.said.evidence) === text(x));
-    return !n ? [x] : n.left ? [n.left.evidence] : [];
-  });
   return {
     ...plain,
-    ...(said?.length && { decisionNotes: said }),
-    ...(receipts?.length && { decisionEvidence: receipts }),
     facts: Object.assign(rest(c.facts), ...open.map((d) => d.otherwise?.facts)),
     ...(Object.keys(parts).length && { factParts: parts }),
     handClaims: c.handClaims!.filter((d) => !open.includes(d)),

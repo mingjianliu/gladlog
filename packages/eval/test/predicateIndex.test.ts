@@ -2081,6 +2081,16 @@ const INDEX_A: PredicateRow[] = [
     mod: accusedButtons,
   },
   {
+    file: `${A}/analysis/accusedButtons.ts`,
+    symbol: "observationsLeft",
+    mod: accusedButtons,
+  },
+  {
+    file: `${A}/analysis/accusedButtons.ts`,
+    symbol: "openClaims",
+    mod: accusedButtons,
+  },
+  {
     file: `${A}/utils/stackReadiness.ts`,
     symbol: "MAYBE",
     mod: stackReadiness,

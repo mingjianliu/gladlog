@@ -10,7 +10,12 @@
  */
 import { ACTION_STACK_FLAGS, stackOn } from "../utils/stackReadiness";
 import { type PhrasePart, renderPhraseEn } from "./phraseParts";
-import type { AccusedButton, CandidateEvent, ObservedNote } from "./types";
+import type {
+  AccusedButton,
+  CandidateEvent,
+  HandClaim,
+  ObservedNote,
+} from "./types";
 
 /** What a card says of the hands its buttons are in, for the buttons left on
  * it: a fact that no longer has anything to say comes back undefined. */
@@ -132,9 +137,30 @@ function withoutUnproven(c: CandidateEvent): CandidateEvent[] {
 }
 
 /** The claims of the card that somebody's buttons were gone, where one of
- * them is not shown to have been. */
-const openClaims = (c: CandidateEvent) =>
+ * them is not shown to have been (the eval's menu check asks the same). */
+export const openClaims = (c: CandidateEvent): HandClaim[] =>
   (c.handClaims ?? []).filter((d) => d.buttons.some((b) => !b.proven));
+
+/** The card's observations without what only its open claims say: each said
+ * again of the buttons there is proof of, or gone. Matched by what they say,
+ * so a copied receipt goes too. The eval's menu check takes them from here. */
+export function observationsLeft(c: CandidateEvent): CandidateEvent {
+  const { decisionNotes, decisionEvidence, ...rest } = c;
+  const notes = openClaims(c).flatMap((d) => d.note ?? []);
+  const swap = <T>(all: T[] | undefined, of: (n: ObservedNote) => T) =>
+    all?.flatMap((x) => {
+      const key = JSON.stringify(x);
+      const n = notes.find(({ said }) => JSON.stringify(of(said)) === key);
+      return n ? (n.left ? [of(n.left)] : []) : [x];
+    });
+  const said = swap(decisionNotes, (n) => n.note);
+  const receipts = swap(decisionEvidence, (n) => n.evidence);
+  return {
+    ...rest,
+    ...(said?.length && { decisionNotes: said }),
+    ...(receipts?.length && { decisionEvidence: receipts }),
+  };
+}
 
 /** The card without what only an unproven "it was down" says. */
 function withoutOpenClaims(c: Rethinkable): Rethinkable {
@@ -150,22 +176,10 @@ function withoutOpenClaims(c: Rethinkable): Rethinkable {
     Object.assign(facts, otherwise?.facts);
     Object.assign(factParts, otherwise?.factParts);
   }
-  const { factParts: _parts, decisionNotes, decisionEvidence, ...rest } = c;
-  const notes = open.flatMap((d) => d.note ?? []);
-  const swap = <T>(all: T[] | undefined, of: (n: ObservedNote) => T) =>
-    all?.flatMap((x) => {
-      const n = notes.find(({ said }) => of(said) === x);
-      return n ? (n.left ? [of(n.left)] : []) : [x];
-    });
-  const [said, receipts] = [
-    swap(decisionNotes, (n) => n.note),
-    swap(decisionEvidence, (n) => n.evidence),
-  ];
+  const { factParts: _parts, ...rest } = observationsLeft(c);
   return {
     ...rest,
     facts,
-    ...(said?.length && { decisionNotes: said }),
-    ...(receipts?.length && { decisionEvidence: receipts }),
     ...(Object.keys(factParts).length && { factParts }),
     handClaims: c.handClaims!.filter((d) => !open.includes(d)),
   };
