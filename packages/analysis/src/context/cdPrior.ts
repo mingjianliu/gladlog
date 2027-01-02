@@ -20,8 +20,8 @@
 import type { CdPriorHoldEpisode } from "../analysis/cdTriggerPrior";
 import { CRISIS_HP_PCT_RENDERED } from "../analysis/crisisDecisionPoints";
 import { fmtTime } from "../utils/renderGrid";
-import type { ContextFactLabels } from "./burstAnswered";
 import { roomFor } from "../utils/wholeLists";
+import type { ContextFactLabels } from "./burstAnswered";
 
 export const CD_PRIOR_TAG = "[CD PRIOR]";
 

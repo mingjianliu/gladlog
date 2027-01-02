@@ -93,7 +93,6 @@ import * as shieldOnEnemy from "@gladlog/analysis/src/context/timelineSections/s
 import * as stasisSection from "@gladlog/analysis/src/context/timelineSections/stasis";
 import * as trinketCcOnTeam from "@gladlog/analysis/src/context/timelineSections/trinketCcOnTeam";
 import * as unitLabel from "@gladlog/analysis/src/context/unitLabel";
-import * as keepRangeCooldowns from "@gladlog/analysis/src/data/keepRangeCooldowns";
 import * as abilityProfileMod from "@gladlog/analysis/src/data/abilityProfile";
 import * as arenaGeometry from "@gladlog/analysis/src/data/arenaGeometry";
 import * as auraActivation from "@gladlog/analysis/src/data/auraActivation";
@@ -121,6 +120,7 @@ import * as hasteScaledCooldowns from "@gladlog/analysis/src/data/hasteScaledCoo
 import * as healerHeldOffensive from "@gladlog/analysis/src/data/healerHeldOffensive";
 import * as healerSaveCd from "@gladlog/analysis/src/data/healerSaveCd";
 import * as healingVerdicts from "@gladlog/analysis/src/data/healingVerdicts";
+import * as keepRangeCooldowns from "@gladlog/analysis/src/data/keepRangeCooldowns";
 import * as kickedSpellCategories from "@gladlog/analysis/src/data/kickedSpellCategories";
 import * as kickPriorityHealSpells from "@gladlog/analysis/src/data/kickPriorityHealSpells";
 import * as kickPriorityPrior from "@gladlog/analysis/src/data/kickPriorityPrior";

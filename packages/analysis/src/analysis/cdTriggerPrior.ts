@@ -52,7 +52,6 @@
  * paladin who changes aura mid-round with no press is read by the round
  * (no such round in either corpus; same review, #1).
  */
-import { type Say, toldAmong } from "../utils/stackReadiness";
 import { CombatUnitReaction, type ICombatUnit } from "@gladlog/parser-compat";
 
 import type { CdTriggerPriorRef } from "../data/cdTriggerPrior";
@@ -78,6 +77,7 @@ import {
 } from "../utils/cooldowns";
 import { recordProductionFailure } from "../utils/productionDiagnostics";
 import { roundEndMs } from "../utils/roundEnd";
+import { type Say, toldAmong } from "../utils/stackReadiness";
 import {
   isSpendableDefensiveCd,
   type SpendableDefensiveCd,

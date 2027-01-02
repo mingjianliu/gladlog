@@ -38,6 +38,7 @@ import {
   castFailedInWindow,
   type RawStreams,
 } from "../../utils/rawStreams";
+import { roomFor } from "../../utils/wholeLists";
 import { accusing } from "../accusedButtons";
 import type { BurstWindowDecisionPoint } from "../burstWindowDecisionPoints";
 import {
@@ -49,7 +50,6 @@ import { fmtFactTime } from "../factFormat";
 import { type PhrasePart, renderPhraseEn, splitNoPress } from "../phraseParts";
 import type { CandidateEvent } from "../types";
 import { filterIntentGuardEvidence, formatAttemptedFact } from "./shared";
-import { roomFor } from "../../utils/wholeLists";
 
 /** At most this many windows per round reach the menu. Same cap as
  * `crisisNoResponse` / the retired predicate — two is what a coach can act on

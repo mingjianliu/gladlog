@@ -51,7 +51,8 @@
     "timer-arithmetic cooldownSeconds e75bdafa60715f03",
     "timer-arithmetic cooldownSeconds 81f94ead48b8231b",
     "timer-arithmetic cooldownSeconds 393d69f8104a3255",
-    "raw-history spellCastEvents b5539649c7e6a5ea"
+    "raw-history spellCastEvents b5539649c7e6a5ea",
+    "timer-arithmetic readyMs 11d89ed809e879ab"
   ],
   "packages/analysis/src/context/spellOutcomeLines.ts": [
     "raw-history spellCastEvents 2053656a02696baa",
@@ -156,8 +157,8 @@
     "raw-history auraEvents fbcf69661c34f93f"
   ],
   "packages/desktop/src/renderer/src/report/derive/deathRecap.ts": [
-    "raw-history auraEvents 841b5e8b2e07f1ba",
-    "raw-history spellCastEvents ce841258f3eaa128"
+    "raw-history auraEvents 146afba593253f94",
+    "raw-history spellCastEvents b1ac9523b980b46b"
   ],
   "packages/desktop/src/renderer/src/report/derive/eventsView.ts": [
     "raw-history auraEvents 790b8dfd1801d359"

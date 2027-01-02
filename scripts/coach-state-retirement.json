@@ -445,8 +445,8 @@
     },
     "packages/analysis/src/context/resourceSnapshot.ts": {
       "component": "charges",
-      "count": 7,
-      "sha256": "d84861fbbb8988c521713e7e22310c02d056a7fb48f287a83019f3031ea7b566"
+      "count": 8,
+      "sha256": "d49047d73df2604cf5fc7178112337ff262579fe90517980671ab1b197f8174a"
     },
     "packages/analysis/src/context/spellOutcomeLines.ts": {
       "component": "presses",
@@ -531,7 +531,7 @@
     "packages/desktop/src/renderer/src/report/derive/deathRecap.ts": {
       "component": "health",
       "count": 2,
-      "sha256": "fe2088e9ec265ea948392098543ef9096a7b8bf38db1c494852b0edc354e1f9f"
+      "sha256": "4e2ea0824d90ee2b4fd990158d397cc1e1115c737bdeea22d8c89a4a4394d8f5"
     },
     "packages/desktop/src/renderer/src/report/derive/eventsView.ts": {
       "component": "report",
@@ -559,7 +559,7 @@
         "facts": 8,
         "canPress": 2
       },
-      "sha256": "bd81295ee506faac3a232c3d1d9e8c59bfaf22676be126e881c9301bfdaab798"
+      "sha256": "596444dbad362329147e51e159c15584a045787eb27ad31dd8c07f1eee4c5058"
     },
     "packages/eval/scripts/roundState/effectCoverageAudit.ts": {
       "component": "frame",

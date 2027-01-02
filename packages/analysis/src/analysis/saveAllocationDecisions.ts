@@ -28,7 +28,7 @@ import {
 import { foldSamePressRows } from "../utils/pressRow";
 import { castFailedInWindow, type RawStreams } from "../utils/rawStreams";
 import { roundEndMs } from "../utils/roundEnd";
-import { untold, STANDING } from "../utils/stackReadiness";
+import { STANDING,untold } from "../utils/stackReadiness";
 import {
   CD_HOARD_RESPONSE_S,
   isSpendableDefensiveCd,

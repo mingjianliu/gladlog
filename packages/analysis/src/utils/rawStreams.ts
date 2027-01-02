@@ -28,7 +28,6 @@ import {
 } from "@gladlog/parser-compat";
 
 import { statedManaDebit } from "../actionWindows/paymentReadings";
-
 import {
   roundLineCollector,
   type RoundLineEvidence,

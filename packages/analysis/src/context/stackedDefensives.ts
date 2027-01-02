@@ -14,8 +14,8 @@
 import type { StackedDefensivePair } from "../analysis/stackedDefensives";
 import { ENEMY_DEF_DEFLECTS_WORDS } from "../utils/enemyDefensives";
 import { fmtTime, renderedWindowSeconds } from "../utils/renderGrid";
-import type { ContextFactLabels } from "./burstAnswered";
 import { roomFor } from "../utils/wholeLists";
+import type { ContextFactLabels } from "./burstAnswered";
 
 /** the deflection's own half of the legend's words (fact9 D3) */
 const DEFLECTS_DIRECT_ATTACKS = ENEMY_DEF_DEFLECTS_WORDS.split(";")[0]!;

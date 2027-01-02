@@ -17,12 +17,12 @@ import {
   isDecisionTraceActive,
   traceDecision,
 } from "../../facts/decisionTrace";
+import { roomFor } from "../../utils/wholeLists";
 import { accusing } from "../accusedButtons";
 import type { DecisionPoint } from "../crisisDecisionPoints";
 import { fmtFactTime } from "../factFormat";
 import { type PhrasePart, renderPhraseEn } from "../phraseParts";
 import type { CandidateEvent } from "../types";
-import { roomFor } from "../../utils/wholeLists";
 
 export const CRISIS_NO_RESPONSE_CAP = 2;
 

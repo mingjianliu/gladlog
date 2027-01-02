@@ -90,8 +90,12 @@ export function isStateBoundaryFile(file) {
 // Only the producer, renderer and historical decoder own display notes.
 // The optional sentence editor serializes them for the model, not a rule.
 const analysisDir = "packages/analysis/src/analysis/";
-const displayOwners = new Set(["decisionNotes.ts",
-  "reviewDecisions.ts", "findingRepair.ts"].map(f => analysisDir + f));
+// Where the action stack leaves a button unproven, one step takes the notes that
+// rest on it off the finished card, and the eval's own account of that step
+// works the same notes out again. Neither decides anything by what a note says.
+const displayOwners = new Set([...["decisionNotes.ts",
+  "reviewDecisions.ts", "findingRepair.ts", "accusedButtons.ts"].map(f => analysisDir + f),
+  "packages/eval/src/actionStack/policyMenus.ts"]);
 
 export function protocolViolations(file, text) {
   if (!/decisionNotes|legacyDecisionNotes|readyCds|postKick/.test(text)) return [];

@@ -1,6 +1,5 @@
 import { CombatUnitType, ICombatUnit } from "@gladlog/parser-compat";
 
-import { sayingHeld } from "./stackReadiness";
 import { castKeyOfAura, castsOfEffectAura } from "../data/castEffectAuras";
 import { CLOAK_OF_SHADOWS_ID } from "../data/cloakOfShadowsLabel";
 import {
@@ -42,9 +41,9 @@ import {
   IMajorCooldownInfo,
 } from "./cooldowns";
 import {
+  controlUntoldAtDeath,
   COUNTERFACTUAL_WINDOW_S,
   IMissedExternal,
-  controlUntoldAtDeath,
   offCooldownForLastSecondsBy,
   wasLockedOutThroughWindow,
 } from "./deathOutcomeAnalysis";
@@ -57,6 +56,7 @@ import {
   isRedistributedDamageRow,
 } from "./incomingPressure";
 import { buildRosterSides, type RosterSides } from "./rosterSide";
+import { sayingHeld } from "./stackReadiness";
 import { splitSmokeScreenMitigation } from "./survivalOfTheFittest";
 
 /**
