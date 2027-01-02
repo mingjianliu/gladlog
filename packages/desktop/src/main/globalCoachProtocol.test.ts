@@ -109,6 +109,8 @@ describe("发给模型的消息", () => {
       /never by r/,
       /Do not say what won or lost/,
       /say which test you used/,
+      /avoid_in_time is settled/,
+      /as they are stored/,
       /Simplified Chinese/,
       /spell and spec names.*English/i,
     ])
