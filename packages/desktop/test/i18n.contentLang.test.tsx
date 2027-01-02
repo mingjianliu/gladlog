@@ -30,6 +30,7 @@ import {
 } from "vitest";
 
 import { StatsDashboard } from "../src/renderer/src/components/StatsDashboard";
+import { LangProvider } from "../src/renderer/src/i18n/LangProvider";
 import { ContentLangBadge } from "../src/renderer/src/report/components/ContentLangBadge";
 import { MatchReport } from "../src/renderer/src/report/components/MatchReport";
 import { StructuredAnalysisPanel } from "../src/renderer/src/report/components/StructuredAnalysisPanel";
