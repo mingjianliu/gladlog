@@ -191,5 +191,16 @@ export { IMMEDIATE_EFFECT_MS, roundEvidence } from "./utils/roundEvidence";
 export { ROUND_RISK_HORIZON_SECONDS, ROUND_RISK_LOCATE_SECONDS, roundRiskHealth } from "./utils/roundRisk";
 export { makeEventHealthReader } from "./utils/roundSamples";
 
-// The heavy reader is imported only by the on-demand worker.
+// The heavy readers are imported only by their workers.
 export type { ActionReview } from "./actionWindows/inspect";
+export {
+  COMPUTED_COLUMNS,
+  type ComputedTable,
+  type FactCell,
+  type FactTable,
+  type FactUnit,
+  LOG_COLUMNS,
+  type LogTable,
+  MATCH_FACTS_SCHEMA_VERSION,
+  type RoundFacts,
+} from "./matchFacts/types";

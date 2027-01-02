@@ -31,6 +31,7 @@ import { byClick } from "./aiQuit";
 import { type AnalysisResult, selfReviewMatches } from "./analysis";
 import {
   chatEventMenu,
+  citedByTurn,
   parseAnalysisSteps,
   readChatEvidence,
   splitAnalysisBlock,
@@ -465,14 +466,17 @@ export function createCoachChatService(deps: {
             // the citations the match confirms. Best-effort: the thread above is
             // what the chat itself reads.
             try {
+              const steps = parseAnalysisSteps(block, evidence);
               appendMatchTurn(deps.matchesDir, input.matchId, {
                 turnId: randomUUID(),
                 askedAt,
                 backend,
                 model: thread.model,
                 question: input.question,
-                analysis: parseAnalysisSteps(block, evidence),
+                analysis: steps,
                 answer,
+                cited: citedByTurn(steps, evidence),
+                promptVersion: PROMPT_VERSION,
               });
             } catch {
               recordProductionFailure("coachChat.writeTurn");

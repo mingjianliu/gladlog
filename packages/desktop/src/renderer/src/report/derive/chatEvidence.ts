@@ -32,6 +32,8 @@ export function buildChatEvidence(
         type: c.type,
         ...(c.facts.t !== undefined ? { t: c.facts.t } : {}),
         unitNames: c.unitNames,
+        ...(c.spell !== undefined ? { spell: c.spell } : {}),
+        facts: c.facts,
       })),
       unitNames: Object.values(legacy.units)
         .filter((u) => u.info)

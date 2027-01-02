@@ -17,8 +17,16 @@ export const CHAT_STOPPED_MESSAGE = "已停止";
 export type ChatEvidence = {
   /** The match's event menu: the ids an answer may cite. `t` is the event's
    * own time fact (seconds from the match start), absent on a whole-round
-   * observation. */
-  events: Array<{ id: string; type: string; t?: string; unitNames: string[] }>;
+   * observation. `spell` and `facts` are not shown to the model again: they
+   * are the copy a stored turn keeps of what it cited. */
+  events: Array<{
+    id: string;
+    type: string;
+    t?: string;
+    unitNames: string[];
+    spell?: string;
+    facts?: Record<string, string>;
+  }>;
   /** Names of the match's players, as the match context writes them. */
   unitNames: string[];
   /** Length of the analysed span in seconds (the match up to where the

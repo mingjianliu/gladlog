@@ -17,6 +17,8 @@ const GUNZIP_ALLOWED: Record<string, string> = {
   "packages/parser/src/logFile.ts": "the reader itself",
   "packages/eval/scripts/roundState/readCapture.ts":
     "one derived, size-limited JSON snapshot per numbered view, never a combat archive",
+  "packages/desktop/src/main/matchFactsFile.ts":
+    "the app's own derived JSON (facts.json.gz, under 2 MB a match), never a combat log",
   "packages/corpus-tools/src/feedClient.ts":
     "the retired feed's network download (decodeRawPayload returns text by API)",
   "packages/log-pipeline/src/collectLogs.ts":

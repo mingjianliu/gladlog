@@ -4092,6 +4092,118 @@ export function ownerCouldReactWith(
   return probes.some((tau) => !gcdLocked(tau) && !ccLocked(tau));
 }
 
+/**
+ * Which avoidance tools a player had for a control that landed on them: the
+ * bar it was cast with, the tools off cooldown when it landed, and those of
+ * them there was time to press. The one reading behind the `cc-avoidable`
+ * candidate and the stored match facts (`matchFacts/buildRoundFacts.ts`).
+ */
+export function ccAvoidanceReader(
+  owner: ICombatUnit,
+  enemies: ICombatUnit[],
+  enemyPets: ICombatUnit[],
+  cannotCastSrcIds: Set<string>,
+  combat: AtomicArenaCombat,
+): (inst: CcLanding & { spellName: string }) => {
+  castStartS: number | null;
+  ready: () => string[];
+  couldReactWith: string[];
+} {
+  const units = Object.values(combat.units ?? {});
+  const ownerOnGcdCastSeconds = ownerGcdAnchorSeconds(
+    owner,
+    combat.startTime,
+  );
+  // W1a: the owner's own cannot-cast intervals (CC, silence, kick
+  // lockout) — the one predicate every feasibility gate reads.
+  // FT-T10: asked per option — a kick lockout counts for an option only
+  // when it stops every press of that option, and a press the owner's
+  // pet casts is asked of the pet (`cannotCastIntervalsForSpells`).
+  const ownerBlockedCache = new Map<
+    string,
+    Array<{ from: number; to: number }>
+  >();
+  const ownerBlockedSFor = (pressIds: readonly string[]) => {
+    const key = pressIds.join(",");
+    let blocked = ownerBlockedCache.get(key);
+    if (!blocked) {
+      try {
+        blocked = cannotCastIntervalsForSpells(
+          owner,
+          cannotCastSrcIds,
+          pressIds,
+          units,
+        )
+          // a control lets through only what the game lets through it
+          // (`controlLetsPress`, T659 rulings R218 / R219: a stun as
+          // cd-hoarded reads it, any other hard CC by its aura type and
+          // the buttons that end it) — a silence or a lockout stops a
+          // usable-while-stunned tool like any other (codex
+          // 60-POSTHOC-04a #1: a silenced Mistweaver read
+          // `avoidableWith=Peaceweaver`)
+          .filter(
+            (b) =>
+              !pressIds.some((id) =>
+                controlLetsPress(b, id, {
+                  onSelf: true,
+                  // T656 (ruling R214): cc-avoidable keeps a big
+                  // life-saving immunity as a way through the stun
+                  lifeSavingCounts: true,
+                  pvpTalentIds: new Set(
+                    (owner.info?.pvpTalents ?? []).map(String),
+                  ),
+                }),
+              ),
+          )
+          .map((b) => ({
+            from: (b.from - combat.startTime) / 1000,
+            to: (b.to - combat.startTime) / 1000,
+          }));
+      } catch {
+        recordProductionFailure("candidateFindings.blockedIntervals");
+        blocked = [];
+      }
+      ownerBlockedCache.set(key, blocked);
+    }
+    return blocked;
+  };
+  // the fear / confuse tables still clear every control (the stun one
+  // is read per interval above)
+  const usableWhileCc = (id: string) =>
+    USABLE_WHILE_FEARED_SPELL_IDS.has(id) ||
+    USABLE_WHILE_CONFUSED_SPELL_IDS.has(id);
+  return (inst) => {
+    const castStartS = ccCastStartSeconds(
+      enemies,
+      enemyPets,
+      inst,
+      combat.startTime,
+      owner.id,
+    );
+    return {
+      castStartS,
+      ready: () =>
+        ccAvoidanceOptionsAt(owner, inst, combat.startTime, undefined, combat),
+      couldReactWith: ccAvoidanceOptionsAt(
+        owner,
+        inst,
+        combat.startTime,
+        (pressIds) =>
+          castStartS !== null &&
+          ownerCouldReactWith(
+            ownerOnGcdCastSeconds,
+            castStartS,
+            inst.atSeconds,
+            pressIds.some((id) => !OFF_GCD_SPELL_IDS.has(id)),
+            ownerBlockedSFor(pressIds),
+            pressIds.some(usableWhileCc),
+          ),
+        combat,
+      ),
+    };
+  };
+}
+
 export function ccAvoidableEvents(
   instances: Array<
     CcLanding &
@@ -5130,97 +5242,18 @@ function teamPlayEvents(
     // play, this candidate specifically coaches a healer's self-preservation
     // kit. Reuses this same try's `cc.ccInstances` (no re-fetch).
     if (isHealerSpec(owner.spec)) {
-      const ownerOnGcdCastSeconds = ownerGcdAnchorSeconds(
+      const avoidableWithAt = ccAvoidanceReader(
         owner,
-        combat.startTime,
+        enemies,
+        enemyPets,
+        cannotCastSrcIds,
+        combat,
       );
-      // W1a: the owner's own cannot-cast intervals (CC, silence, kick
-      // lockout) — the one predicate every feasibility gate reads.
-      // FT-T10: asked per option — a kick lockout counts for an option only
-      // when it stops every press of that option, and a press the owner's
-      // pet casts is asked of the pet (`cannotCastIntervalsForSpells`).
-      const ownerBlockedCache = new Map<
-        string,
-        Array<{ from: number; to: number }>
-      >();
-      const ownerBlockedSFor = (pressIds: readonly string[]) => {
-        const key = pressIds.join(",");
-        let blocked = ownerBlockedCache.get(key);
-        if (!blocked) {
-          try {
-            blocked = cannotCastIntervalsForSpells(
-              owner,
-              cannotCastSrcIds,
-              pressIds,
-              units,
-            )
-              // a control lets through only what the game lets through it
-              // (`controlLetsPress`, T659 rulings R218 / R219: a stun as
-              // cd-hoarded reads it, any other hard CC by its aura type and
-              // the buttons that end it) — a silence or a lockout stops a
-              // usable-while-stunned tool like any other (codex
-              // 60-POSTHOC-04a #1: a silenced Mistweaver read
-              // `avoidableWith=Peaceweaver`)
-              .filter(
-                (b) =>
-                  !pressIds.some((id) =>
-                    controlLetsPress(b, id, {
-                      onSelf: true,
-                      // T656 (ruling R214): cc-avoidable keeps a big
-                      // life-saving immunity as a way through the stun
-                      lifeSavingCounts: true,
-                      pvpTalentIds: new Set(
-                        (owner.info?.pvpTalents ?? []).map(String),
-                      ),
-                    }),
-                  ),
-              )
-              .map((b) => ({
-                from: (b.from - combat.startTime) / 1000,
-                to: (b.to - combat.startTime) / 1000,
-              }));
-          } catch {
-            recordProductionFailure("candidateFindings.blockedIntervals");
-            blocked = [];
-          }
-          ownerBlockedCache.set(key, blocked);
-        }
-        return blocked;
-      };
-      // the fear / confuse tables still clear every control (the stun one
-      // is read per interval above)
-      const usableWhileCc = (id: string) =>
-        USABLE_WHILE_FEARED_SPELL_IDS.has(id) ||
-        USABLE_WHILE_CONFUSED_SPELL_IDS.has(id);
       out.push(
         ...ccAvoidableEvents(
           cc.ccInstances,
           owner,
-          (inst) => {
-            const castStartS = ccCastStartSeconds(
-              enemies,
-              enemyPets,
-              inst,
-              combat.startTime,
-              owner.id,
-            );
-            return ccAvoidanceOptionsAt(
-              owner,
-              inst,
-              combat.startTime,
-              (pressIds) =>
-                castStartS !== null &&
-                ownerCouldReactWith(
-                  ownerOnGcdCastSeconds,
-                  castStartS,
-                  inst.atSeconds,
-                  pressIds.some((id) => !OFF_GCD_SPELL_IDS.has(id)),
-                  ownerBlockedSFor(pressIds),
-                  pressIds.some(usableWhileCc),
-                ),
-              combat,
-            );
-          },
+          (inst) => avoidableWithAt(inst).couldReactWith,
           (inst) =>
             wasCcHardCastAt(
               enemies,

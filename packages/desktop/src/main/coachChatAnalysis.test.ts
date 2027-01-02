@@ -1,9 +1,10 @@
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import type { ChatEvidence } from "../shared/chatProtocol";
 import {
   ANALYSIS_BLOCK_INSTRUCTION,
   chatEventMenu,
+  citedByTurn,
   parseAnalysisSteps,
   readChatEvidence,
   splitAnalysisBlock,
@@ -212,4 +213,37 @@ it("坏块只去掉它自己:后面的话和后面的好块都留着", () => {
   );
   expect(r.answer).toBe("回答\n\nKeep trinket for the next stun.");
   expect(JSON.parse(r.block!)).toEqual(good);
+});
+
+describe("一轮问答留下所引事件的副本", () => {
+  const evidence: ChatEvidence = {
+    events: [
+      { id: "a", type: "death", t: "3", unitNames: ["Me-R"], facts: { hp: "9" } },
+      { id: "b", type: "death", unitNames: ["Me-R"] },
+      { id: "c", type: "death", unitNames: ["Me-R"], facts: {} },
+    ],
+    unitNames: ["Me-R"],
+    durationS: 60,
+  };
+  const step = (...ids: string[]) => ({
+    text: "s",
+    evidenceRefs: ids.map((eventId) => ({ kind: "event" as const, eventId })),
+  });
+
+  it("只留引用到的,各一份;没带事实的旧页面也能存", () => {
+    expect(citedByTurn([step("a", "b"), step("a")], evidence)).toEqual([
+      { id: "a", type: "death", t: "3", unitNames: ["Me-R"], facts: { hp: "9" } },
+      { id: "b", type: "death", unitNames: ["Me-R"], facts: {} },
+    ]);
+    expect(citedByTurn([step()], evidence)).toEqual([]);
+    expect(citedByTurn([step("a")], undefined)).toEqual([]);
+  });
+
+  it("过进程边界时事实里不是文字的值丢掉", () => {
+    const read = readChatEvidence({
+      ...evidence,
+      events: [{ ...evidence.events[0], facts: { hp: "9", bad: 1 } }],
+    });
+    expect(read!.events[0]!.facts).toEqual({ hp: "9" });
+  });
 });

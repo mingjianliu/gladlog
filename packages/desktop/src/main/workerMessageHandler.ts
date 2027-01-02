@@ -24,6 +24,8 @@ interface WorkerMessageHandlerDeps {
   logWarn: (msg: string) => void;
   /** Tell the worker a match it sent is on disk (MainToWorker `stored`). */
   ack: (fileKey: string, ackId: string) => void;
+  /** A round or match is being played (background work waits), or is over. */
+  inArena?: (now: boolean) => void;
 }
 
 export function createWorkerMessageHandler(
@@ -45,12 +47,14 @@ export function createWorkerMessageHandler(
       deps.ack(msg.fileKey, msg.ackId);
       if (r.stored && r.meta) announceStored(deps, r.meta);
     } else if (msg.type === "segmentOpen") {
+      deps.inArena?.(true);
       deps.recorder?.onSegmentOpen({
         startTime: msg.startTime,
         bracket: msg.bracket,
         fileKey: msg.fileKey,
       });
     } else if (msg.type === "segmentClose") {
+      deps.inArena?.(false);
       deps.recorder?.onSegmentClose({
         endTime: msg.endTime,
         aborted: msg.aborted,

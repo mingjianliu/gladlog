@@ -69,6 +69,7 @@ import {
 import { deepDiveDue } from "../shared/deepDiveDue";
 import { findingKey } from "../shared/findingKey";
 import type { Language } from "../shared/i18n/index";
+import { citedEvents } from "../shared/matchRecord";
 import {
   pageFindings,
   pageFlagKey,
@@ -1231,6 +1232,11 @@ export function createAnalysisService(deps: {
             ...(result.fallbackReason
               ? { fallbackReason: result.fallbackReason }
               : {}),
+            cited: citedEvents(
+              result.findings.flatMap((f) => f.eventIds),
+              input.candidates.map((c) => ({ ...c, t: c.facts.t })),
+            ),
+            promptVersion: PROMPT_VERSION,
           });
         } catch {
           recordProductionFailure("analysis.writeAudit");

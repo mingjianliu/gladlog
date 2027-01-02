@@ -147,6 +147,7 @@ worker 内部(`src/worker/`):
 | `crashPolicy.ts`                  | 判定反复崩溃的日志文件何时被隔离                                                                                                           | 无(内存)                                                             |
 | `quitLifecycle.ts`                | `before-quit` 钩子:挂起退出 → 停录像(封顶 4 秒)→ 停 worker → 收掉在飞 AI → 真正退出                                                        | 无                                                                   |
 | `slimWorker.ts`                   | `worker_threads` 入口:读 → parse → `slimStoredDoc` → 原子回写 → 回报每轮行偏移                                                             | 原地重写 `match.json`                                                |
+| `matchFacts.ts`、`matchFactsWorker.ts` | 让每场已存对局的事实文件保持当前:新对局入库就算,应用更新后从最新的开始重算全库,同时只算一场,正在打竞技场时不算 | `facts.json.gz`、`facts.meta.json` |
 | `importLogs.ts`                   | 历史日志的一次性流式导入(4 MB 块、手写 `\n` 切分);按 match id 去重,重复导入天然幂等                                                        | 经 `MatchStore` 写                                                   |
 | `corpusLoader.ts`                 | 按优先级路径表加载 `reference_vectors.json`(userData 覆盖优先,再内置),带形状粗验                                                           | 只读                                                                 |
 | `iconCache.ts`                    | 从 `wow.zamimg.com` 取技能图标,落盘为 `<name>.jpg`,以 data URL 返回;每会话 512 次取图预算;测试用 `offline` 模式                            | `<userData>/icons/`                                                  |
@@ -528,6 +529,8 @@ L2 拥有两样对下游要紧的东西:
         ├── analysis-v2.<lang>.json     AI findings,按模型分槽(见下)
         ├── windowAnalysis.<lang>.json  选段分析,LRU 上限 20
         ├── compare.json                参照语料对比结果
+        ├── facts.json.gz               应用为本场各轮算出的全部事实(见下)
+        ├── facts.meta.json             事实由哪个版本算出,或者为什么没算成
         └── matchRecord.json            本场复盘记录:最新报告 + 教练问答
 ```
 
@@ -574,6 +577,10 @@ interface AnalysisSlot<T> {
 缓存失效由 `PROMPT_VERSION` 加语言决定。文件名是 `analysis-v2.<lang>.json`;旧的 `analysis-v2.json`(语言分键之前写的,那时输出恒为英文)只在请求英文时才会被读。
 
 `matchRecord.json` 是每场唯一一份不分语言、后端、模型的文档(`shared/matchRecord.ts`、`main/matchRecord.ts`):`{schemaVersion, matchId, audit, turns[]}`。`audit` 是最新一次成功的报告(`auditedAt`、`backend`、`model`、最终展示的 findings,空报告带 `fallbackReason`);成功的一轮覆盖它,不管之前是哪个模型跑的,失败或取消的一轮不动它。教练每答完一个问题追加一条 turn(`turnId`、`askedAt`、实际回答的后端和模型、`question`、`analysis[]`、`answer`)。分析步骤来自模型附在回复末尾的一个块(`main/coachChatAnalysis.ts`):main 把这个块从玩家看到的文字里去掉,引用——事件 id,或对象加相对比赛开始的起止秒数——只有本场能核对上才保留。回复里没有可读的块时,存 `analysis: []`。
+
+页首和每条 turn 还各存一份它们引用的事件(`cited`:事件连同当时的事实)和 `promptVersion`,因为以后的版本可能改写或去掉某个事件。
+
+`facts.json.gz` 供跨对局提问读取,不必再解析每份日志(`shared/matchFacts.ts`,各表见 analysis 的 `matchFacts/types.ts`)。每轮存:报告所用的候选和事实文本;算出的表(控制、递减、打断、冷却及每次按下时的血量);日志解码后的行(伤害、护盾、治疗、施法与光环、每秒一次的血量和位置、被拒绝的按键)。它只从 `raw.txt` 算出,所以只整份替换,从不合并:schema、`PROMPT_VERSION` 或应用版本不同即为过期,后台重算,算好之前旧的仍可读。算失败的每个版本试三次。无法重算的东西不放在这里。每轮约 0.2 MB。
 
 `windowAnalysis.<lang>.json` 是至多 20 条选段分析的 LRU,每条各自带 `promptVersion` 戳 —— 按条不按文件,因为一个文件里装着许多互不相干的窗口,一次版本 bump 不该把它们全炸掉。
 

@@ -3,6 +3,8 @@ import { recordProductionFailure } from "@gladlog/analysis/src/utils/productionD
 import type { ChatEvidence } from "../shared/chatProtocol";
 import {
   type AnalysisStep,
+  type CitedEvent,
+  citedEvents,
   type EvidenceRef,
   normalizeAnalysisSteps,
 } from "../shared/matchRecord";
@@ -211,6 +213,19 @@ export function parseAnalysisSteps(
   );
 }
 
+/** The events `steps` cite, as this match's menu has them now. */
+export function citedByTurn(
+  steps: readonly AnalysisStep[],
+  evidence: ChatEvidence | undefined,
+): CitedEvent[] {
+  return citedEvents(
+    steps.flatMap((s) =>
+      s.evidenceRefs.flatMap((r) => (r.kind === "event" ? [r.eventId] : [])),
+    ),
+    (evidence?.events ?? []).map((e) => ({ ...e, facts: e.facts ?? {} })),
+  );
+}
+
 /** The evidence as it crossed the IPC boundary (untyped there): the parts
  * with the right shape, or undefined when it is not usable at all. */
 export function readChatEvidence(v: unknown): ChatEvidence | undefined {
@@ -247,6 +262,16 @@ function readChatEvidenceUnsafe(v: unknown): ChatEvidence | undefined {
           type: r.type,
           ...(typeof r.t === "string" ? { t: r.t } : {}),
           unitNames: strings(r.unitNames),
+          ...(typeof r.spell === "string" ? { spell: r.spell } : {}),
+          ...(typeof r.facts === "object" && r.facts !== null
+            ? {
+                facts: Object.fromEntries(
+                  Object.entries(r.facts).filter(
+                    (f): f is [string, string] => typeof f[1] === "string",
+                  ),
+                ),
+              }
+            : {}),
         },
       ];
     }),

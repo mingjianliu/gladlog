@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 
 import datagenManifest from "@gladlog/analysis/src/data/datagen-manifest.json";
+import { MATCH_FACTS_SCHEMA_VERSION } from "@gladlog/analysis/src/matchFacts/types";
 import { app, BrowserWindow, safeStorage, screen, shell } from "electron";
 import log from "electron-log/main";
 import { existsSync, readdirSync } from "fs";
@@ -9,6 +10,7 @@ import { pathToFileURL } from "url";
 
 import type { LogsStatusSnapshot } from "../preload/api";
 import { resolveRecordingDir } from "../shared/managedObsPrefs";
+import { PROMPT_VERSION } from "../shared/promptVersion";
 import type { WorkerConfig } from "../shared/protocol";
 import { realClientFactory, stopAllAiActivity } from "./ai";
 import { createAnalysisService } from "./analysis";
@@ -44,6 +46,7 @@ import {
 } from "./managedAssembly";
 import { createManagedObsBackend } from "./managedObsBackend";
 import { spawnManagedObs } from "./managedObsProcess";
+import { createMatchFactsService, type MatchFactsService } from "./matchFacts";
 import { MatchStore } from "./matchStore";
 import { installNavigationGuard } from "./navigationGuard";
 import { createObsAssets, type ObsInstallProgress } from "./obsAssets";
@@ -97,6 +100,7 @@ let win: BrowserWindow | null = null;
 const page = () => liveWindow(win);
 let lastStatus: LogsStatusSnapshot | null = null;
 let quitting = false;
+let matchFacts: MatchFactsService | null = null;
 const quarantined: string[] = [];
 
 const userData = () => app.getPath("userData");
@@ -464,6 +468,7 @@ async function initUpdater(): Promise<void> {
 app.on("before-quit", () => {
   updaterService?.dispose();
   quitting = true; // 让 sidecar 回填在两场之间收手
+  matchFacts?.stop();
 });
 
 function createWindow(): BrowserWindow {
@@ -574,6 +579,7 @@ const onWorkerMessage = createWorkerMessageHandler({
   },
   logWarn: (m) => log.warn(m),
   ack: (fileKey, ackId) => host?.ack(fileKey, ackId),
+  inArena: (now) => matchFacts?.inArena(now),
 });
 
 function startMonitoring(s: GladlogSettings): void {
@@ -626,6 +632,22 @@ else {
     adoptInstallerLanguage();
     store = new MatchStore(join(userData(), "matches"));
     const initialMetas = store.init();
+    // Not under E2E: a second core at work moves its timing budgets.
+    if (process.env["GLADLOG_E2E"] !== "1") {
+      const facts = (matchFacts = createMatchFactsService({
+        producer: {
+          schema: MATCH_FACTS_SCHEMA_VERSION,
+          prompt: PROMPT_VERSION,
+          app: app.getVersion(),
+        },
+        ids: () => store.list().map((m) => m.id),
+        dirOf: (id) => store.dirOf(id),
+        log: (line) => log.info(line),
+      }));
+      store.onStored = (id) => facts.add(id);
+      // after the warm-up and the sidecar backfill below have had their turn
+      setTimeout(() => facts.refresh(), 30_000);
+    }
     win = createWindow();
     // The legacy-shuffle E2E drives the open path itself, without a second
     // reader that could heal the fixture before the open or repair its index.

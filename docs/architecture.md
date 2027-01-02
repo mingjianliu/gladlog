@@ -147,6 +147,7 @@ Messages back to main are the `WorkerToMain` union in `src/shared/protocol.ts`: 
 | `crashPolicy.ts`                   | Decide when a repeatedly-crashing log file gets quarantined                                                                                     | none (in memory)                                                          |
 | `quitLifecycle.ts`                 | `before-quit` handler that suspends the quit, stops the recorder (4 s cap), stops the worker, kills in-flight AI, then really quits             | none                                                                      |
 | `slimWorker.ts`                    | `worker_threads` entry: read → parse → `slimStoredDoc` → atomic rewrite → report round line offsets                                             | rewrites `match.json` in place                                            |
+| `matchFacts.ts`, `matchFactsWorker.ts` | Keeps every stored match's facts file current: a new match when it lands, the whole library (newest first) after an update, one match at a time, none while an arena is being played | `facts.json.gz`, `facts.meta.json` |
 | `importLogs.ts`                    | One-shot streaming import of historical logs (4 MB chunks, manual `\n` split); dedup by match id makes re-import idempotent                     | writes through `MatchStore`                                               |
 | `corpusLoader.ts`                  | Loads `reference_vectors.json` from a prioritised path list (userData override first, then bundled), with shape validation                      | reads only                                                                |
 | `iconCache.ts`                     | Spell icons from `wow.zamimg.com`, cached as `<name>.jpg`, returned as data URLs; 512 fetches per session; `offline` mode for tests             | `<userData>/icons/`                                                       |
@@ -528,6 +529,8 @@ Everything user-generated lives under Electron's `userData` directory — `~/Lib
         ├── analysis-v2.<lang>.json     AI findings, per-model slots (see below)
         ├── windowAnalysis.<lang>.json  selected-window analyses, LRU of 20
         ├── compare.json                the reference-corpus comparison result
+        ├── facts.json.gz               everything the app computed for the match's rounds (see below)
+        ├── facts.meta.json             which version built the facts, or why it could not
         └── matchRecord.json            the match's review record: latest report + coach Q&A turns
 ```
 
@@ -574,6 +577,10 @@ Running the same match through a second model adds a slot instead of overwriting
 Cache invalidation is by `PROMPT_VERSION` plus language. Files are named `analysis-v2.<lang>.json`; a legacy `analysis-v2.json` (written before language keying, when output was always English) is read only when the requested language is `en`.
 
 `matchRecord.json` is the one per-match document that does not depend on language, backend or model (`shared/matchRecord.ts`, `main/matchRecord.ts`): `{schemaVersion, matchId, audit, turns[]}`. `audit` is the latest successful report (`auditedAt`, `backend`, `model`, the findings as shown, and `fallbackReason` on an empty one); a successful run replaces it whatever model ran before, and a failed or cancelled run leaves it alone. Each answered coach question appends one turn (`turnId`, `askedAt`, the backend and model that answered, `question`, `analysis[]`, `answer`). The analysis steps come from a block the model appends to its reply (`main/coachChatAnalysis.ts`): main cuts the block off the text the player sees and keeps a citation — an event id, or a unit and a span in seconds from the match start — only when the match confirms it. A reply without a readable block is stored with `analysis: []`.
+
+The head and each turn also keep a copy of the events they cite (`cited`: the event with its facts as they were then) and the `promptVersion`, because a later version may reword or drop an event.
+
+`facts.json.gz` is what a question across matches reads instead of parsing every log again (`shared/matchFacts.ts`, tables in analysis `matchFacts/types.ts`). Per round it holds the candidates and the fact text the report sends, the computed tables (control, diminishing returns, kicks, cooldowns with the HP at each press), and the log's decoded rows (hits, shields, heals, casts and auras, one HP and position reading per second, refused presses). It is built from `raw.txt` alone, so it is only ever replaced whole, never merged: a file whose schema, `PROMPT_VERSION` or app version differs is stale and is rebuilt in the background, and until then the old one stays readable. A build that fails is tried three times per version. Nothing that cannot be rebuilt is kept there. About 0.2 MB per round.
 
 `windowAnalysis.<lang>.json` is an LRU of at most 20 window analyses, each stamped with its own `promptVersion` — per entry, not per file, because one file holds many unrelated windows and a version bump should not nuke all of them.
 

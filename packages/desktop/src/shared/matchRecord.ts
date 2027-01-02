@@ -30,6 +30,45 @@ export type EvidenceRef =
  * and observed, and the evidence that step rests on (may be none). */
 export type AnalysisStep = { text: string; evidenceRefs: EvidenceRef[] };
 
+/**
+ * An event as it stood when a report or an answer cited it. The match's
+ * facts are rebuilt by every new version, and an event can be reworded or
+ * gone by then (0.3.2 -> 0.4.0: 2 of 78 ids gone, 41 of the other 76 with
+ * other facts), so the words that rest on it keep their own copy.
+ */
+export type CitedEvent = {
+  id: string;
+  type: string;
+  /** Seconds from the round's start; absent for a whole-round event. */
+  t?: string;
+  unitNames: string[];
+  spell?: string;
+  facts: Record<string, string>;
+};
+
+/** The cited ones of `events`, once each, in the order they are cited. */
+export function citedEvents(
+  ids: readonly string[],
+  events: readonly CitedEvent[],
+): CitedEvent[] {
+  const byId = new Map(events.map((e) => [e.id, e]));
+  return [...new Set(ids)].flatMap((id) => {
+    const e = byId.get(id);
+    if (!e) return [];
+    const { type, t, unitNames, spell, facts } = e;
+    return [
+      {
+        id,
+        type,
+        ...(t !== undefined ? { t } : {}),
+        unitNames,
+        ...(spell !== undefined ? { spell } : {}),
+        facts,
+      },
+    ];
+  });
+}
+
 export type MatchRecordAudit = {
   /** When the report was produced (ms since epoch). */
   auditedAt: number;
@@ -41,6 +80,10 @@ export type MatchRecordAudit = {
   findings: Finding[];
   /** Kept when the report is empty and says why. */
   fallbackReason?: AnalysisFallbackReason;
+  /** The events the findings cite, and the prompt version that worded them.
+   * Absent on a report recorded before they were kept. */
+  cited?: CitedEvent[];
+  promptVersion?: number;
 };
 
 export type MatchRecordTurn = {
@@ -58,6 +101,9 @@ export type MatchRecordTurn = {
   analysis: AnalysisStep[];
   /** The final answer, verbatim. */
   answer: string;
+  /** As on the audit: the events the steps cite, as they were then. */
+  cited?: CitedEvent[];
+  promptVersion?: number;
 };
 
 export type MatchRecord = {
