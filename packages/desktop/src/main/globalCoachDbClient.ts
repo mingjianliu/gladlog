@@ -47,8 +47,8 @@ export type QueryResult = {
 const QUERY_MS = 20_000;
 /** A whole library is about ten seconds. */
 const OPEN_MS = 120_000;
-/** The tables take a few hundred MB: given back when nobody asks. */
-const IDLE_MS = 10 * 60_000;
+/** The tables take up to 830 MB (30 matches, every table): given back soon. */
+const IDLE_MS = 3 * 60_000;
 
 /** The coach's database, in a process of its own: a query that runs for ever
  * (two big tables joined without a condition) sits inside SQLite, where

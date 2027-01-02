@@ -98,11 +98,11 @@ it("查询写错只是这条失败,库还在", async () => {
   expect(f.log.filter((x) => x === "spawn")).toHaveLength(1);
 });
 
-it("空闲 10 分钟后进程结束,再查时自动重开", async () => {
+it("空闲 3 分钟后进程结束,再查时自动重开", async () => {
   const f = farm();
   const c = createCoachDbClient({ spawn: f.spawn });
   await c.open(input());
-  await vi.advanceTimersByTimeAsync(600_000);
+  await vi.advanceTimersByTimeAsync(180_000);
   expect(f.alive()).toBe(0);
   await c.query("ok");
   expect(f.log.slice(-3)).toEqual(["spawn", "open 1", "query ok"]);
