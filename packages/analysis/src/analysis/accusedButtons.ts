@@ -143,7 +143,9 @@ export const openClaims = (c: CandidateEvent): HandClaim[] =>
 
 /** The card's observations without what only its open claims say: each said
  * again of the buttons there is proof of, or gone. Matched by what they say,
- * so a copied receipt goes too. The eval's menu check takes them from here. */
+ * so a copied receipt goes too. Known limit: two separate observations that say
+ * the same would both go; a card is given one crisis, so none has two.
+ * The eval's menu check takes them from here. */
 export function observationsLeft(c: CandidateEvent): CandidateEvent {
   const { decisionNotes, decisionEvidence, ...rest } = c;
   const notes = openClaims(c).flatMap((d) => d.note ?? []);
