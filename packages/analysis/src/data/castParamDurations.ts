@@ -153,7 +153,7 @@ export const PRESS_APPLICATIONS_OVERLAP: ReadonlySet<string> = new Set([
  * sentence, and this reader sees one round's presses only: not modelled.
  * Subtlety (Shadow Dance) and Assassination (Kingsbane) are the same
  * tooltip with no corpus split yet: not listed. The cooldown ledger reads
- * this table and the same walk with one point a press
+ * this table and the same walk
  * (`superchargedFinisherRows`; Restless Blades, talentScriptedCooldowns.ts).
  */
 export const SUPERCHARGED_FINISHERS = {

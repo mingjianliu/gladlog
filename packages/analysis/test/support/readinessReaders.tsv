@@ -206,6 +206,7 @@ analysis/src/utils/ccTrinketAnalysis.ts#readyTrinketRacialNameAt	cooldown	pressR
 analysis/src/utils/ccTrinketAnalysis.ts#readyTrinketRacialNameAt	trinket	trinketRacialReadyMs	1	ledger	`today`, beside the stack's answer
 analysis/src/utils/ccTrinketAnalysis.ts#trinketRacialReadyMs	trinket	trinketLockReadyAt	3	relay	its callers are rows
 analysis/src/utils/ccTrinketAnalysis.ts#trinketStateFact	trinket	.trinketState	2	stack	through `pvpTrinketStateAt`, whose unknown is `uncertain`
+analysis/src/utils/cooldowns.ts#applyEventReductions	cooldown	sum	1	model	what the ledger and the stack are both built on
 analysis/src/utils/cooldowns.ts#buildCooldownEntry	cooldown	cdAvailableAt	1	model	the ledger's own machinery; its exports are tracked
 analysis/src/utils/cooldowns.ts#buildCooldownEntry	cooldown	sum	8	model	the ledger's own machinery; its exports are tracked
 analysis/src/utils/cooldowns.ts#cdAvailableAtConsumed	cooldown	chargesAvailableAt	1	model	the ledger's own machinery; its exports are tracked

@@ -65,6 +65,7 @@ beforeEach(() => {
         busy: false,
       };
     if (call === "matches.get") return { kind: "match", data: source() };
+    if (call === "batch.begin") return 1;
     return null;
   };
   const surface = (ns: string) =>

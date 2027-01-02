@@ -16,6 +16,7 @@ import {
   isHasteScaledCooldown,
 } from "../../data/hasteScaledCooldowns";
 import { getEnglishSpellName } from "../../data/spellEffectData";
+import { COOLDOWN_FROM_AURA_END } from "../../utils/auraEndCooldown";
 import {
   earlierObservedCooldownPress,
   observedCooldownReturnText,
@@ -140,6 +141,10 @@ export function emitOffListPressEntries(
     /** T634 (R188): ` [channel cut by X at m:ss]` for a press an immunity
      * cut mid-way (`TimelineCtx.channelCutTagFor`) */
     channelCutTagFor?: TimelineCtx["channelCutTagFor"];
+    /** filled here: each line added that states a `back` time of a button
+     * whose cooldown starts at its buff's end, and the name it prints — by
+     * the press's id, which the text no longer shows (the legend's reader) */
+    auraEndPressLines?: Map<string, string>;
   },
 ): boolean {
   const { owner, friends, pid, enemyPid, addEntry, entries, presses } = ctx;
@@ -228,7 +233,14 @@ export function emitOffListPressEntries(
       p.unit.id === owner.id
         ? `${fmtTime(p.timeSeconds)}  [YOU] ${OFF_LIST_PRESS_TAG}   ${what}`
         : `${fmtTime(p.timeSeconds)}  ${OFF_LIST_PRESS_TAG}   ${label} (${specToString(p.unit.spec)}): ${what}`;
-    if (addEntry(p.timeSeconds, line)) added = true;
+    if (!addEntry(p.timeSeconds, line)) continue;
+    added = true;
+    if (
+      COOLDOWN_FROM_AURA_END.has(p.spellId) &&
+      earlyPress === undefined &&
+      cdParts.back?.startsWith("back ")
+    )
+      ctx.auraEndPressLines?.set(line, name);
   }
   return added;
 }

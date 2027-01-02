@@ -6,12 +6,9 @@
  * Adrenaline Rush). The one walk the duration model (`superchargedPointsAt`,
  * utils/castParam.ts) and the cooldown ledger (`powerSpendTriggers`,
  * data/talentScriptedCooldowns.ts) both read, over the ids of
- * `SUPERCHARGED_FINISHERS`. They pass different counts, each on its own
- * rows of the log: the duration model one point per rank (Between the
- * Eyes' stacks run 2 + 2 × (points + 3) on the second finisher too), the
- * ledger one a press (crediting the second finisher puts Sprint back
- * before the server's "not yet recovered" refusals — codex
- * 85-tk-L1-T273-1b #1).
+ * `SUPERCHARGED_FINISHERS`, with one point per rank (Between the Eyes'
+ * stacks run 2 + 2 × (points + 3) on the second finisher too; the ledger's
+ * own numbers are at `powerSpendTriggers`).
  *
  * Returns the finisher rows that consumed a point.
  */

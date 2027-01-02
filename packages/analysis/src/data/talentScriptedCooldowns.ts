@@ -54,6 +54,7 @@ import {
   setBonusHeld,
   wearsSetBonus,
 } from "./classSetBonuses";
+import { RAMPAGING_BERSERKER_DISCOUNT } from "./furyAngerManagement";
 import { isWeaponClassAttackRow } from "./spellDamageClass";
 import { SUPPRESS_TARGET_PROCS_SPELL_IDS } from "./spellDamageClassGenerated";
 import { spellEffectData } from "./spellEffectData";
@@ -489,8 +490,9 @@ export interface IPowerSpendTrigger {
     addWith?: { talentId: string; pct: number };
   }>;
   /** Supercharged combo points (Supercharger 470347, T136): a press of
-   * `byCastIds` supercharges `points` combo points; the holder's next
-   * finisher of `finisherIds` (a damaging one) consumes one and counts as
+   * `byCastIds` supercharges `pointsPerRank` combo points a purchased rank
+   * (one rank when it cannot be read); each of the holder's next
+   * finishers of `finisherIds` (a damaging one) consumes one and counts as
    * `extra` more points spent (+ `extraWith.extra` for a holder of that
    * talent). The log shows no aura of it: the press and the finisher rows
    * are the evidence. */
@@ -502,7 +504,7 @@ export interface IPowerSpendTrigger {
   supercharged?: {
     talentId: string;
     byCastIds: readonly string[];
-    points: number;
+    pointsPerRank: number;
     finisherIds: readonly string[];
     extra: number;
     extraWith?: { talentId: string; extra: number };
@@ -520,10 +522,14 @@ export interface IPowerSpendTrigger {
     set: string;
     durationMs: number;
   };
+  /** the give-back may act on a button pressed up to
+   * `SAME_INSTANT_CREDIT_MS` after the spending cast's row
+   * (utils/sameInstantCredit.ts has the evidence) */
+  landsOnPressAfter?: true;
   costReductions?: ReadonlyArray<{
     castIds: readonly string[];
     pct?: number;
-    flat?: number;
+    flatByRank?: { specId: string; amounts: readonly [number, ...number[]] };
     whileAuraId?: string;
     talentId?: string;
   }>;
@@ -1150,9 +1156,8 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
   // arena (at 20, 190 of 194 Fury recast pairs break; at 10, none). The log
   // states Rage ×10 and the cost before the caster's reductions; the game
   // gives back what was spent (Battlelord's Mortal Strike −33 %,
-  // Efficiency's Slam −25 %, Rampaging Berserker's Rampage −15 Rage during
-  // Recklessness): with the stated cost no Fury pair comes within 2.8 s of
-  // ready, with the spent cost the tightest is 0.81 s, 0 violations.
+  // Efficiency's Slam −25 %, Rampaging Berserker's Rampage −15 Rage per
+  // rank during Recklessness).
   // Colossus Smash holders 76.5 % of recasts under the 45 s model,
   // non-holders 0 of 24; Arms replay 191 pairs, 0 violations, 32 within
   // 1 s. Arms / Fury: Ignore Pain is no attack.
@@ -1166,12 +1171,7 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
       costReductions: [
         { castIds: ["12294"], pct: 33, whileAuraId: "386631" },
         { castIds: ["1464"], pct: 25, talentId: "1261047" },
-        {
-          castIds: ["184367"],
-          flat: 150,
-          whileAuraId: "1719",
-          talentId: "1269309",
-        },
+        RAMPAGING_BERSERKER_DISCOUNT,
       ],
     },
     seconds: 0,
@@ -1935,6 +1935,61 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
     },
     note: "Violent Transformation with Tempered Soul — The Hunt impact returns one Soul Immolation charge from 12.1.5",
   },
+  // Reap's pool (Devourer, charge category 2409: 8 s, two charges), DB2
+  // 12.1.7.71319. Charge replay of 175 logs, 3,685 Reap / Cull presses by
+  // holders without Umbral Blade: 1,184 more than 0.5 s before the modelled
+  // return with neither row below, 143 without Devour, 999 without Moment of
+  // Craving, 0 with both; of 8 refusals 0, 0, 1 and 1 fell while modelled
+  // ready. Two charges for Craving instead of one also leave 0, but then 66
+  // presses fall within 0.25 s of the return, against 121.
+  // Devour 1217610: "Reduces the cooldown of Reap by 1 sec" (effect 1242727
+  // of Void Metamorphosis, 1000 ms).
+  "471306:devour": {
+    // the Devour press and the form's aura prove the form by themselves: no
+    // talent list needed
+    ownedBySpecIds: ["1480"],
+    talentSpellId: "471306",
+    targets: ["1226019"],
+    triggerCastIds: ["1217610"],
+    seconds: 1,
+    note: "Void Metamorphosis - Devour: Reap -1 s",
+  },
+  // Moment of Craving 1238488: "After fully channeling Void Ray, the
+  // cooldown of Reap is reset"; its buff 1238495 dates it.
+  "1238488": {
+    targets: ["1226019"],
+    triggerCastIds: [],
+    triggerSelfAuraAppliedNoCastIds: ["1238495"],
+    seconds: Number.POSITIVE_INFINITY,
+    oneCharge: true,
+    note: "Moment of Craving - a fully channelled Void Ray: one Reap charge back",
+  },
+  // Leaving Void Metamorphosis takes Void Ray's cooldown with it: it has one
+  // only in the form (`demonHunterFormCooldown.ts`). Without this row 18 of
+  // 2,756 presses come more than 0.5 s before the modelled return, with it 0.
+  "1217607:void-ray": {
+    ownedBySpecIds: ["1480"],
+    talentSpellId: "471306",
+    targets: ["473728"],
+    triggerCastIds: [],
+    triggerOwnAuraEndIds: ["1217607"],
+    seconds: Number.POSITIVE_INFINITY,
+    note: "Void Metamorphosis ends - Void Ray has no cooldown outside it",
+  },
+  // Mass Acceleration 1256295: "reset the cooldown of Reap upon activating
+  // Void Metamorphosis". Umbral Blade holders' 2,614 presses, more than
+  // 0.5 s before the modelled return: 54 without the row, 13 with it; refusals
+  // while modelled ready 4 of 11 either way. One charge and both fit alike (36 entries found
+  // no charge in hand, every later press fits both), DB2 gives no count
+  // (effect 1263732 is the 3 stacks of Voidfall): the smaller is credited.
+  "1256295": {
+    targets: ["1226019"],
+    triggerCastIds: [],
+    triggerSelfAuraAppliedIds: ["1217607"],
+    seconds: Number.POSITIVE_INFINITY,
+    oneCharge: true,
+    note: "Mass Acceleration - entering Void Metamorphosis: one Reap charge back",
+  },
   // Voidrush (Devourer, 1272422; pipeline T241): "Collapsing Star reduces
   // the cooldown of Voidblade by 10 sec" — DB2 12.1.5.70391 SpellEffect of
   // 1272422 effect 0, a dummy, 10000, PvpMultiplier 1. The 285 files dated
@@ -2230,6 +2285,7 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
       powerType: 4,
       // points per second given back: 1 / 0.8 s (R119)
       unitsPerSecond: { base: 1.25 },
+      landsOnPressAfter: true,
       // Triple Threat 1214935 / Jackpot 1214937 (Roll the Bones outcomes,
       // GH #176): aura 108 +30 % on mask 0/0/8192/0 — Restless Blades' own
       // Dragon-Bone Dice 1259481 (T136): 「Bonuses to Restless Blades
@@ -2270,7 +2326,7 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
       supercharged: {
         talentId: SUPERCHARGED_FINISHERS.talentSpellId,
         byCastIds: SUPERCHARGED_FINISHERS.bySpec["260"]!.chargeCastIds,
-        points: 1,
+        pointsPerRank: 1,
         finisherIds: SUPERCHARGED_FINISHERS.bySpec["260"]!.finisherCastIds,
         extra: SUPERCHARGED_FINISHERS.pointsPerCharge,
         extraWith: {
@@ -3226,6 +3282,8 @@ export interface IEventTrigger {
    * of them, read without that press, is read without this too
    * (`cooldownViewBefore`) */
   earnedByCastIds?: readonly string[];
+  /** `IPowerSpendTrigger.landsOnPressAfter`: the spending cast's own row */
+  landsOnPressAfter?: { spellId: string; lineIndex?: number };
 }
 
 /**
@@ -3327,7 +3385,13 @@ export function eventTriggersFor(
               ),
             })),
             ...(r.triggerPowerSpend
-              ? powerSpendTriggers(unit, r.triggerPowerSpend, holderSpec, holds)
+              ? powerSpendTriggers(
+                  unit,
+                  r.triggerPowerSpend,
+                  holderSpec,
+                  holds,
+                  rankOf,
+                )
               : []),
             ...(r.triggerAuraConsumed ? auraConsumedTriggers(unit, r) : []),
             ...(r.triggerOwnAuraStacksLost
@@ -4176,6 +4240,9 @@ export function powerSpendTriggers(
   p: IPowerSpendTrigger,
   holderSpec: string | undefined,
   holds?: (talentSpellId: string) => boolean,
+  /** the holder's purchased rank of a talent (`supercharged`); absent or 0
+   * (unread) → one rank */
+  rankOf?: (talentSpellId: string) => number,
 ): IEventTrigger[] {
   const units =
     (holderSpec !== undefined
@@ -4192,19 +4259,24 @@ export function powerSpendTriggers(
       (sc.extraWith && holds?.(sc.extraWith.talentId) ? sc.extraWith.extra : 0)
     : 0;
   // the finishers that took a point: the walk the duration model reads
-  // (`superchargedFinisherRows`), on `points` a press whatever the rank.
-  // The duration model counts one per rank (Between the Eyes' own stacks
-  // show the second point); here the second point's credit is refused by
-  // the server's own rows (codex 85-tk-L1-T273-1b #1, 6bf9a4d0 r4: with it
-  // Sprint is back at 27.0 s and was refused "not yet recovered" at 29.9,
-  // 30.1, 30.5 and 30.8 s; without it, back at 31.2 s) — scan5 t136 counts
-  // both directions
+  // (`superchargedFinisherRows`), one point a rank as it does (the tooltip's
+  // `$m1`). The ledger counted one a press whatever the rank (codex
+  // 85-tk-L1-T273-1b #1) on 6bf9a4d0 r3 (0-based): Sprint 0.648 s, refused
+  // "Not yet recovered" until 30.844 s, pressed 37.856 s. That was read at
+  // 1.0 s a point (two points: back at 27.0 s). At R119's 0.8 s two points
+  // put it back at 33.8 s, one point at 37.1 s: no refusal is contradicted.
+  // 45 Outlaw logs of 12.1.7, presses of rank-2 holders made more than
+  // 0.5 s before the modelled return, of those made before it or within 2 s
+  // after it: a second supercharged finisher in the interval 126 of 494 ->
+  // 22 of 429, none in it 27 of 442 both ways. Refusals with no own cast in
+  // the 1.6 s before, after the modelled return: 0 of 366 both ways (at
+  // 1.0 s a point 41 and 56). Every holder seen has both ranks.
   const scUsed = sc
     ? superchargedFinisherRows(
         unit.spellCastEvents,
         sc.byCastIds,
         sc.finisherIds,
-        sc.points,
+        sc.pointsPerRank * Math.max(1, rankOf?.(sc.talentId) ?? 1),
       )
     : undefined;
   for (const e of unit.spellCastEvents) {
@@ -4233,7 +4305,13 @@ export function powerSpendTriggers(
       )
         continue;
       if (red.pct !== undefined) cost *= 1 - red.pct / 100;
-      if (red.flat !== undefined) cost -= red.flat;
+      if (red.flatByRank) {
+        const { specId, amounts } = red.flatByRank;
+        const rank = holderSpec === specId && red.talentId
+          ? rankOf?.(red.talentId) ?? 1
+          : 1;
+        cost -= amounts[rank - 1] ?? amounts[0];
+      }
     }
     for (const x of p.extraSpends ?? [])
       if (x.castIds.includes(id)) cost += x.extra;
@@ -4249,7 +4327,18 @@ export function powerSpendTriggers(
             (b.addWith && holds?.(b.addWith.talentId) ? b.addWith.pct : 0)) /
             100;
     if (cost > 0)
-      out.push({ atMs: e.logLine.timestamp, seconds: (cost / units) * mult });
+      out.push({
+        atMs: e.logLine.timestamp,
+        seconds: (cost / units) * mult,
+        ...(p.landsOnPressAfter
+          ? {
+              landsOnPressAfter: {
+                spellId: id,
+                lineIndex: e.logLine.lineIndex,
+              },
+            }
+          : {}),
+      });
   }
   return out;
 }
@@ -4979,6 +5068,12 @@ export function idleCreditCapFor(
     if (r.targets.includes(spellId) && holds(talent))
       cap = Math.max(cap, r.capSeconds);
   return cap;
+}
+
+/** Whether some talent gives `spellId` a free-recast window
+ * (`FREE_RECAST_WINDOWS`), held or not. */
+export function hasFreeRecastWindow(spellId: string): boolean {
+  return Object.values(FREE_RECAST_WINDOWS).some((w) => w.spellId === spellId);
 }
 
 /** The free-recast window a spell has for a holder of these talents. */

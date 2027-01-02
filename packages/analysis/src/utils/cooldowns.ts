@@ -90,6 +90,7 @@ import {
   FELBLADE_RETREAT_SPENDS,
   freeRecastWindowFor,
   FRENZIED_REGENERATION_STARLORD,
+  hasFreeRecastWindow,
   idleCreditCapFor,
   type IEventTrigger,
   type IFreeRecastWindow,
@@ -119,6 +120,7 @@ import {
   auraOnlyActivationIdsAt,
   auraStandsForPressAt,
 } from "./auraActivationEra";
+import { auraHeldCooldownSeconds, COOLDOWN_FROM_AURA_END } from "./auraEndCooldown";
 import {
   buildAuraIntervals,
   dropAuraRebroadcasts,
@@ -168,6 +170,16 @@ import { AURA_BEFORE_CAST_ROW_MAX_MS, CAST_ROW_LAG_MAX_MS } from "./castRowLag";
 import { feignDeathUnconsciousMs } from "./castStopEvidence";
 import { combatMemo, identityToken, roundFingerprint } from "./combatMemo";
 import { isGhostAtRenderSecondOf, isStasisReplayCast } from "./combatStates";
+import { eradicatePressMs } from "./demonHunterEradicate";
+import {
+  formCooldownSeconds,
+  isPressOutsideForm,
+  withoutFormRestatements,
+} from "./demonHunterFormCooldown";
+import {
+  demonHunterHasteScaled,
+  demonHunterHasteWindows,
+} from "./demonHunterHaste";
 import { interruptPressCooldownSeconds } from "./enemyInterrupts";
 import { epochWeakMap } from "./epochCache";
 import { castlessImmunityPressesMs, hiddenPressEarliestMs, hiddenPressMs, isCastBorneAuraAt, isPressVariantOf } from "./hiddenPress";
@@ -203,6 +215,7 @@ import { fmtTime, toRenderSecond } from "./renderGrid";
 import { isResyncBatchAt, RESYNC_BATCH_SPAN_MS } from "./resyncBatch";
 import { buildRosterSides, type RosterSides } from "./rosterSide";
 import { roundDamageEndMs, roundEndMs } from "./roundEnd";
+import { creditsForPress, spentFromPressOn } from "./sameInstantCredit";
 import {
   isSpecGatedOffensiveFor,
   OFFENSIVE_CD_SPELL_IDS,
@@ -4797,6 +4810,9 @@ export function applyEventReductions(
      * cooldown running then, never on the one that press starts */
     beforeOwnMsPress?: true;
     pressAtSeconds?: number;
+    /** may act on a press logged 0-2 ms after it, and then not on the
+     * cooldown before (`creditsForPress`) */
+    landsOnPressAfter?: true;
   }>,
   idleCapSeconds = 0,
   /** the entry's rate windows' clock (`warpClock`): the reductions act on
@@ -4825,26 +4841,60 @@ export function applyEventReductions(
     );
   // ready since the preparation phase: the first press gets the whole cap
   let prevReady = Number.NEGATIVE_INFINITY;
+  // the same, with only the triggers before a real instant counted; kept only
+  // when a trigger may act on a press logged after it
+  const marked = triggers.filter((g) => g.landsOnPressAfter);
+  let prevReadyBefore = (_atSeconds: number) => Number.NEGATIVE_INFINITY;
   for (const c of casts) {
     const at = tau(c.timeSeconds);
     if (c.cooldownSecondsOverride !== undefined) {
-      prevReady = at + c.cooldownSecondsOverride;
+      const ready = at + c.cooldownSecondsOverride;
+      prevReady = ready;
+      prevReadyBefore = () => ready;
       continue;
     }
+    // a marked one in a press's own millisecond counts once: on that press
+    // (below), or on the cooldown before it
+    const own = marked.length
+      ? forPress(c).filter(
+          (g) =>
+            !g.real.landsOnPressAfter || g.real.atSeconds > c.timeSeconds,
+        )
+      : forPress(c);
+    if (marked.length)
+      own.unshift(
+        ...creditsForPress(
+          marked,
+          c.timeSeconds,
+          (s) => prevReadyBefore(s) <= tau(s) + 1e-9,
+        ).map((g) => ({
+          atSeconds: at,
+          seconds: g.seconds,
+          real: { ...g, atSeconds: c.timeSeconds },
+        })),
+      );
     const credit = Math.min(idleCapSeconds, Math.max(0, at - prevReady));
     const eff = eventReducedCooldownSeconds(
       at,
       (c.baseCooldownSeconds ?? cooldownSeconds) - credit,
-      forPress(c),
+      own,
     );
     prevReady = at + eff;
+    if (marked.length)
+      prevReadyBefore = (s) =>
+        at +
+        eventReducedCooldownSeconds(
+          at,
+          (c.baseCooldownSeconds ?? cooldownSeconds) - credit,
+          own.filter((g) => g.real.atSeconds < s),
+        );
     if (eff < cooldownSeconds) {
       c.cooldownSecondsOverride = eff;
       if (credit > 0) c.idleCreditSeconds = credit;
       // the same window `eventReducedCooldownSeconds` counts, the press's
       // own ms included (codex 20-F17-06 #2, 711dfd7b r0 19.057 s:
       // Stormkeeper's same-ms 3 s reduction left out — `(35–59s)` for 56)
-      const pulledIn = forPress(c)
+      const pulledIn = own
         .filter((g) => g.atSeconds >= at && g.atSeconds < at + eff + 1e-9)
         .map(({ real }) => ({
           atSeconds: real.atSeconds,
@@ -6959,7 +7009,7 @@ function unitTalentResolvedCooldown(
   const talentSets = playerTalentIdSets(unit);
   return applyCdTalentModifiers(
     spellId,
-    effectiveCooldownSeconds(spellId) ?? 0,
+    effectiveCooldownSeconds(spellId) ?? formCooldownSeconds(spellId) ?? 0,
     effectData.charges?.charges ?? 1,
     talentSets.talentedSpellIds,
     talentSets.pvpTalentIds,
@@ -7011,6 +7061,18 @@ export interface IUnitCooldown {
   unhastedCooldownSeconds?: number;
   hasteFactor?: number;
 }
+/** `isHasteScaledCooldown` for one unit: the talents and exclusions DB2's
+ * spec-wide rows do not show come first. */
+export function unitHasteScaledCooldown(
+  unit: ICombatUnit,
+  spellId: string,
+): boolean {
+  return (
+    demonHunterHasteScaled(unit, spellId, (t) =>
+      unitHoldsScriptedTalent(unit, t),
+    ) ?? isHasteScaledCooldown(spellId, unit.spec)
+  );
+}
 export function unitCooldownOf(
   unit: ICombatUnit,
   spellId: string,
@@ -7033,7 +7095,7 @@ export function unitCooldownOf(
   // (`PASSIVE_HASTE_TALENTS`, T530: Veteran's Eye 5 %) — haste sources
   // multiply. Only on a readable rating: without it the unit's haste is
   // unknown, and the entry stays unpriced as before.
-  const ratingFactor = isHasteScaledCooldown(spellId, unit.spec)
+  const ratingFactor = unitHasteScaledCooldown(unit, spellId)
     ? ratingHasteFactorOf(unit)
     : undefined;
   const hasteFactor =
@@ -7475,6 +7537,7 @@ function buildLedgerEntries(
   unit: ICombatUnit,
   combat: AtomicArenaCombat,
   only?: string,
+  clippedAtMs?: number,
 ): IMajorCooldownInfo[] {
   const matchStartMs = combat.startTime;
   // the round's end (`roundEndMs`: a Solo Shuffle round is over at its
@@ -8072,6 +8135,7 @@ function buildLedgerEntries(
     saveRoster,
     pressOnlyOffensiveIds,
     baselineOnlyIds,
+    clippedAtMs,
   };
   // Filter only after full roster selection, alias deduplication and tag
   // resolution. buildCooldownEntry preserves spell.spellId on every row.
@@ -8153,7 +8217,9 @@ function unitCooldownEntryUnheld(
 ): IMajorCooldownInfo | undefined {
   const memo = opts?.singleRead ? undefined : cooldownMemoOf(unit, combat);
   if (memo?.byId.has(spellId)) return memo.byId.get(spellId);
-  const ledger = memo?.ledger ?? buildLedgerEntries(unit, combat, spellId);
+  const clippedAtMs = opts?.singleRead ? combat.endTime : undefined;
+  const ledger =
+    memo?.ledger ?? buildLedgerEntries(unit, combat, spellId, clippedAtMs);
   const fromLedger = ledger.find((cd) =>
     ledgerSpellMatches(cd.spellId, spellId, combat),
   );
@@ -8190,6 +8256,7 @@ function unitCooldownEntryUnheld(
         saveRoster: healerSaveCdRoster(specToString(unit.spec)),
         pressOnlyOffensiveIds: new Set(),
         baselineOnlyIds: new Set(),
+        clippedAtMs,
       },
     )[0];
   }
@@ -8210,7 +8277,11 @@ export const DEAD_RELEASE_EFFECT_IDS: ReadonlyMap<string, readonly string[]> =
     ["382411", ["359077"]],
   ]);
 /** How long after the release its first hit may be logged (605 files: the
- * latest live one 1.05 s). */
+ * latest live one 1.05 s). 51 Evoker logs, 958 releases with a hit logged
+ * within 6 s: median 0.66 s; 17 not landed at 1.1 s, 10 at 1.5 s. A clipped
+ * read waits the whole window before it calls a release dead (`cutHolds`):
+ * 36 refusals answered right for 1 press answered wrong (a dead release
+ * pressed again 1.1 s later). */
 export const DEAD_RELEASE_WINDOW_MS = 1500;
 
 /** Cleanses whose cooldown starts only when they remove something
@@ -8252,7 +8323,12 @@ function isDeadRelease(
  * cleanses that removed nothing (`COOLDOWN_ON_DISPEL_IDS`). `castMs` is the
  * press's own SPELL_CAST_SUCCESS row; `exact` says it was found (a reader
  * matches it on its millisecond), not stood in for by the START's. */
-function cutHolds(unit: ICombatUnit): Array<{
+function cutHolds(
+  unit: ICombatUnit,
+  /** where a clipped read ends: a release whose first hit could still come
+   * after it is no dead one yet — its cooldown counts as spent */
+  clippedAtMs = Number.POSITIVE_INFINITY,
+): Array<{
   spellId: string;
   startMs: number;
   castMs: number;
@@ -8290,7 +8366,13 @@ function cutHolds(unit: ICombatUnit): Array<{
       ? { startMs, castMs: startMs, exact: false }
       : { startMs, castMs: ms, exact: true };
   const out = (empowerSpans(unit) ?? [])
-    .filter((h) => h.interrupted || h.level === 0 || isDeadRelease(unit, h))
+    .filter(
+      (h) =>
+        h.interrupted ||
+        h.level === 0 ||
+        (h.endMs + DEAD_RELEASE_WINDOW_MS <= clippedAtMs &&
+          isDeadRelease(unit, h)),
+    )
     .map((h) => ({
       spellId: String(h.spellId),
       // in log order; a span without line indexes takes the whole of both
@@ -8419,8 +8501,9 @@ function unreleasedHoldSeconds(
   unit: ICombatUnit,
   rows: ICombatUnit["spellCastEvents"],
   matchStartMs: number,
+  clippedAtMs?: number,
 ): number[] {
-  const cut = cutHolds(unit);
+  const cut = cutHolds(unit, clippedAtMs);
   if (!cut.length) return [];
   return rows
     .filter((e) =>
@@ -8940,6 +9023,8 @@ interface ICooldownEntryContext {
   pressOnlyOffensiveIds: ReadonlySet<string>;
   /** ledger-only: ids admitted only through the spec baseline */
   baselineOnlyIds: ReadonlySet<string>;
+  /** a time-clipped read (`singleRead`): the rows end here, not the round */
+  clippedAtMs?: number;
 }
 
 /**
@@ -9719,8 +9804,18 @@ function buildCooldownEntry(
   // (a use is dated by what earned it: `earnedAtMs`)
   const triggerInRound = (g: { atMs: number; earnedAtMs?: number }) =>
     (g.earnedAtMs ?? g.atMs) <= roundEndAtMs;
+  // Void Metamorphosis entries and ends are counted off this unit's rows
+  const formUnit =
+    unit.spec === CombatUnitSpec.DemonHunter_Devourer
+      ? withoutFormRestatements(
+          unit,
+          selfBuffIntervalsOf(unit, combat).byId.get("1217607"),
+          matchStartMs,
+          roundEndAtMs,
+        )
+      : unit;
   const resetAtSeconds = eventTriggersFor(
-    unit,
+    formUnit,
     // a dated row (GH #193) resolves per trigger below
     reductions.filter(
       (r) =>
@@ -9791,7 +9886,7 @@ function buildCooldownEntry(
   // 12 cut at level 1–3 were) — the same no-spend, no-restart path as a
   // Time Spiral free press. So is a release that hit nothing and a cleanse
   // that removed nothing (`cutHolds`, GH #179 batch 3b)
-  const cutS = unreleasedHoldSeconds(unit, castEvents, matchStartMs);
+  const cutS = unreleasedHoldSeconds(unit, castEvents, matchStartMs, ctx.clippedAtMs);
   for (const c of castRawCasts)
     if (cutS.some((s) => Math.abs(s - c.timeSeconds) < 1e-6)) {
       c.unreleased = true;
@@ -9842,6 +9937,19 @@ function buildCooldownEntry(
         true,
       );
     }
+  }
+  if (
+    unit.class === CombatUnitClass.DemonHunter &&
+    unitHasteScaledCooldown(unit, spell.spellId)
+  ) {
+    const hasted = demonHunterHasteWindows(
+      unit,
+      selfBuffIntervalsOf(unit, combat).byId,
+      matchStartMs,
+      roundEndAtMs,
+      holds,
+    );
+    if (hasted.length) rateWindows = hasted;
   }
   const hoverRates =
     spell.spellId === "358267" ? new Map<string, IRateWindow[]>() : undefined;
@@ -10071,6 +10179,15 @@ function buildCooldownEntry(
       c.timeSeconds = (pressMs - matchStartMs) / 1000;
   }
 
+  // Eradicate is a press of the Reap button that writes no cast row
+  if (spell.spellId === "1226019") {
+    const eradicates = eradicatePressMs(unit)
+      .map((ms) => ({ timeSeconds: (ms - matchStartMs) / 1000 }))
+      .filter((c) => c.timeSeconds >= 0 && inRound(c));
+    casts.push(...eradicates);
+    casts.sort((x, y) => x.timeSeconds - y.timeSeconds);
+  }
+
   // Presses of another spell from the same DB2 charge pool
   // (`spendsSharedChargeOf`): not X's casts, but they spend X's charge.
   // A pool-mate's free press (a Time Spiral-encoded proc it consumed) spends
@@ -10197,6 +10314,15 @@ function buildCooldownEntry(
       );
     }
 
+  // A press outside the form its cooldown belongs to starts none (Void Ray)
+  for (const c of formCooldownSeconds(spell.spellId) ? casts : []) {
+    const atMs = Math.round(matchStartMs + c.timeSeconds * 1000);
+    const line = castEvents.find((e) => e.logLine.timestamp === atMs)?.logLine
+      .lineIndex;
+    if (isPressOutsideForm(formUnit, spell.spellId, { atMs, line }))
+      c.cooldownSecondsOverride = 0;
+  }
+
   // A press that spent a stack of a buff that shortens its own cooldown
   // (`CONSUMED_BUFF_PRESS_COOLDOWNS`: the tea-empowered kick): the base the
   // event reductions start from; with none to apply, the press's override
@@ -10249,6 +10375,24 @@ function buildCooldownEntry(
         snapshotPriced.add(c);
       }
     }
+
+  // A button whose cooldown waits for its own buff to end
+  // (`COOLDOWN_FROM_AURA_END`): the time the buff stood comes on top of this
+  // press's own number, not of the cooldown a line states
+  if (COOLDOWN_FROM_AURA_END.has(spell.spellId) && baselineCharges <= 1)
+    casts.forEach((c, i) => {
+      const held = auraHeldCooldownSeconds(
+        unit,
+        spell.spellId,
+        { atSeconds: c.timeSeconds, nextAtSeconds: casts[i + 1]?.timeSeconds },
+        matchStartMs,
+        matchStartMs + matchDurationSeconds * 1000,
+        rateWindows && warpClock(rateWindows).tau,
+      );
+      if (held && c.cooldownSecondsOverride === undefined)
+        c.cooldownSecondsOverride =
+          (c.baseCooldownSeconds ?? cooldownSeconds) + held;
+    });
 
   // Event reductions (Storm Conduit, Lethal Calibration): each press's real
   // ready instant, from the holder's triggers and what each one gave back
@@ -10370,12 +10514,31 @@ function buildCooldownEntry(
       castRowBeforePressMs.has(atMs) ||
       (buffOwnerCastMs.has(atMs) &&
         buffPressMs.some((ms) => Math.abs(ms - atMs) < 1));
+    const paidPresses = casts.filter((c) => !spiralFree.has(c));
+    // the rows of a paid press of this entry, for a give-back of its instant
+    const pressRowsAt = (atMs: number) =>
+      paidPresses.some(
+        (c) => Math.round(matchStartMs + c.timeSeconds * 1000) === atMs,
+      )
+        ? unit.spellCastEvents
+            .filter(
+              (e) =>
+                e.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+                e.logLine.timestamp === atMs &&
+                canonicalSpellId(String(e.spellId), logInstantOf(unit, atMs)) ===
+                  canonicalSpellId(spell.spellId, logInstantOf(unit, atMs)),
+            )
+            .map((e) => ({
+              spellId: e.spellId,
+              lineIndex: e.logLine.lineIndex,
+            }))
+        : [];
     applyEventReductions(
-      casts.filter((c) => !spiralFree.has(c)),
+      paidPresses,
       cooldownSeconds,
       [
         ...eventTriggersFor(
-          unit,
+          formUnit,
           reductions,
           holds,
           rankOf,
@@ -10398,6 +10561,15 @@ function buildCooldownEntry(
           ...(precededItsPress(g.atMs)
             ? { beforeOwnMsPress: true as const }
             : {}),
+          // one spent from the press's own row on keeps the old reading, and
+          // so does a button whose free second press is marked further down
+          // (Grappling Hook, Death's Arrival): a free press would read as a
+          // paid one in "was it back", and no log has such a pair on it
+          ...(g.landsOnPressAfter &&
+          !hasFreeRecastWindow(spell.spellId) &&
+          !spentFromPressOn(g.landsOnPressAfter, pressRowsAt(g.atMs))
+            ? { landsOnPressAfter: true as const }
+            : {}),
         })),
       idleCap,
       rateWindows ? warpClock(rateWindows) : undefined,
@@ -10409,7 +10581,7 @@ function buildCooldownEntry(
     chargeEffects = {
       reductions: [
         ...eventTriggersFor(
-          unit,
+          formUnit,
           reductions,
           holds,
           rankOf,
@@ -10609,7 +10781,11 @@ function buildCooldownEntry(
   let maxChargesDetected = Math.max(1, baselineCharges);
   for (let i = 1; i < casts.length; i++) {
     if (casts[i].freeRecast) continue; // a free recast is not a charge
-    const prevCd = casts[i - 1].cooldownSecondsOverride ?? cooldownSeconds;
+    const own = casts[i - 1].cooldownSecondsOverride ?? cooldownSeconds;
+    // (time held by the spell's own buff is no reason to see a charge)
+    const prevCd = COOLDOWN_FROM_AURA_END.has(spell.spellId)
+      ? Math.min(own, cooldownSeconds)
+      : own;
     if (casts[i].timeSeconds - casts[i - 1].timeSeconds < prevCd) {
       maxChargesDetected = Math.max(maxChargesDetected, 2);
     }

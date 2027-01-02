@@ -82,6 +82,7 @@ import {
 import { DISPEL_EFFECT_PRESS_IDS } from "../context/timelineSections/minorDispels";
 import { ascendanceRecovery } from "../utils/ascendanceRecharge";
 import { AURA_PRESS_BY_ERA } from "../utils/auraActivationEra";
+import { BUFF_ALWAYS_SPENT_BY, COOLDOWN_FROM_AURA_END } from "../utils/auraEndCooldown";
 import {
   EMPYREAL_BLAZE_TALENT_ID,
   GRANTED_AURA_BUDGETS,
@@ -198,6 +199,9 @@ import {
   HAVOC_FURY_COSTS,
   SHATTERED_DESTINY_TALENT_ID,
 } from "../utils/demonForm";
+import { eradicateIds } from "../utils/demonHunterEradicate";
+import { formCooldownIds } from "../utils/demonHunterFormCooldown";
+import { demonHunterHasteIds } from "../utils/demonHunterHaste";
 import { demonHunterReceiptRecoveries } from "../utils/demonHunterReceiptRecharge";
 import { devourerRecovery } from "../utils/devourerRecharge";
 import {
@@ -774,6 +778,9 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   t("demonHunterReceiptRecharge.demonHunterReceiptRecoveries", "utils/demonHunterReceiptRecharge.ts", "mixed", () =>
     demonHunterReceiptRecoveries.flatMap((row) => [row.key, ...row.targets, ...row.relatedIds]),
   ),
+  t("demonHunterHaste.demonHunterHasteIds", "utils/demonHunterHaste.ts", "mixed", () => demonHunterHasteIds),
+  t("demonHunterEradicate.eradicateIds", "utils/demonHunterEradicate.ts", "mixed", () => eradicateIds),
+  t("demonHunterFormCooldown.formCooldownIds", "utils/demonHunterFormCooldown.ts", "mixed", () => formCooldownIds),
   t("ascendanceRecharge.ascendanceRecovery", "utils/ascendanceRecharge.ts", "mixed", () =>
     [ascendanceRecovery.key, ascendanceRecovery.target, ...ascendanceRecovery.relatedIds],
   ),
@@ -1453,6 +1460,14 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   t("COOLDOWN_ON_DISPEL_IDS", "utils/cooldowns.ts", "cast", () =>
     set(COOLDOWN_ON_DISPEL_IDS),
   ),
+  t("COOLDOWN_FROM_AURA_END", "utils/auraEndCooldown.ts", "mixed", () => [
+    ...COOLDOWN_FROM_AURA_END.keys(),
+    ...COOLDOWN_FROM_AURA_END.values(),
+  ]),
+  t("BUFF_ALWAYS_SPENT_BY", "utils/auraEndCooldown.ts", "cast", () => [
+    ...BUFF_ALWAYS_SPENT_BY.keys(),
+    ...[...BUFF_ALWAYS_SPENT_BY.values()].flat(),
+  ]),
   t("NOT_DEFENSIVE_BY_NAME_IDS", "utils/cooldowns.ts", "cast", () =>
     set(NOT_DEFENSIVE_BY_NAME_IDS),
   ),

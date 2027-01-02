@@ -13,6 +13,11 @@ import { backlashCcTag } from "../../data/backlashCc";
 import { DEATH_WINDOW_S } from "../../data/timelineLineFlags";
 import { arenaLeaveOfRound, cutOfRound } from "../../utils/arenaLeave";
 import {
+  auraEndCooldownLegend,
+  auraEndCooldownNames,
+  auraEndCooldownNamesIn,
+} from "../../utils/auraEndCooldown";
+import {
   cloakOfShadowsLegends,
   cloakRecapLabelOf,
   schoolImmunityLegend,
@@ -265,6 +270,9 @@ export function formatTimeline(
     rejectRunsPrinted?: Parameters<
       typeof buildKillSequenceBlock
     >[0]["rejectRunsPrinted"];
+    /** the `[PRESS]` lines that state a `back` time of a button whose cooldown
+     * starts at its buff's end (`emitOffListPressEntries`) */
+    auraEndPressLines?: ReadonlyMap<string, string>;
   },
 ): string {
   const {
@@ -437,6 +445,17 @@ export function formatTimeline(
   const RES_HYPOTHERMIA_RE = new RegExp(RES_HYPOTHERMIA_RE_SRC);
   const hypothermiaRendered = entries.some((e) =>
     e.lines.some((l) => typeof l === "string" && RES_HYPOTHERMIA_RE.test(l)),
+  );
+  // a cooldown that starts at its buff's end (`COOLDOWN_FROM_AURA_END`)
+  const printedLines = entries.flatMap((e) =>
+    e.lines.filter((l) => typeof l === "string"),
+  );
+  const auraEndCdNames = auraEndCooldownNamesIn(printedLines, [
+    ...ownerCDs,
+    ...teammateCDs.flatMap((t) => t.cds),
+  ]);
+  const auraEndPressNames = printedLines.flatMap(
+    (l) => ctx.auraEndPressLines?.get(l) ?? [],
   );
   // fact4 D18: `cd:Ice Block(≤Ns; Hypothermia Ms)`, the same convention
   const RES_MAYBE_LOCKED_RE = new RegExp(RES_MAYBE_LOCKED_RE_SRC);
@@ -664,6 +683,8 @@ export function formatTimeline(
       shortfallOnly,
       forbearanceRendered,
       hypothermiaRendered,
+      auraEndCdNames,
+      auraEndPressNames,
       maybeLockedRendered,
       stateRendered,
       mixedSchoolSourceRendered,
@@ -789,6 +810,8 @@ function timelineLegendLines(
     shortfallOnly = includeAll,
     forbearanceRendered = includeAll,
     hypothermiaRendered = includeAll,
+    auraEndCdNames = includeAll ? auraEndCooldownNames() : [],
+    auraEndPressNames = includeAll ? auraEndCooldownNames() : [],
     maybeLockedRendered = includeAll,
     stateRendered = includeAll,
     mixedSchoolSourceRendered = includeAll,
@@ -864,6 +887,8 @@ function timelineLegendLines(
     shortfallOnly?: boolean;
     forbearanceRendered?: boolean;
     hypothermiaRendered?: boolean;
+    auraEndCdNames?: readonly string[];
+    auraEndPressNames?: readonly string[];
     maybeLockedRendered?: boolean;
     stateRendered?: boolean;
     mixedSchoolSourceRendered?: boolean;
@@ -973,6 +998,9 @@ function timelineLegendLines(
         ]
       : []),
     "    a leading `-<spell>` marks one that just LEFT the ready set. `cd:<spell>(Ns)` = seconds until it returns.",
+    ...(auraEndCdNames.length || auraEndPressNames.length
+      ? [auraEndCooldownLegend(auraEndCdNames, auraEndPressNames)]
+      : []),
     // GH #106 step 3: cooldowns combat shortens (rage spent, resets, procs)
     // print a range — the static number is only the latest they can return.
     "    `cd:<spell>(a–Ns)` = a cooldown that combat shortens: back in a to N s. `cd:<spell>(≤Ns)` = back in at",

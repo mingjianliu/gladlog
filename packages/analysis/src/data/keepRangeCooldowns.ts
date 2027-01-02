@@ -36,7 +36,7 @@ const kept = (
   where?: KeptRange["where"],
 ): KeptRange => ({ spellId, spec, off, evidence, until, where });
 
-const OUTLAW = "the combo point refunds of the fifth batch, then measured again";
+const OUTLAW = "what the combo point refunds leave is explained";
 
 /** Printed buttons whose priced return is known to be off: the stack keeps
  * withholding it, and [RES] keeps the ledger's range where it has one. */
@@ -59,17 +59,11 @@ export const KEEP_RANGE_COOLDOWNS: readonly KeptRange[] = [
   kept("446035", CombatUnitSpec.Warrior_Arms, "late", "5 of 325, up to 15.2 s", "the cause is found"),
   // Tremor Totem: a fixed 55 s here, Swift Recall's 5 s is not credited
   kept("8143", CombatUnitSpec.Shaman_Enhancement, "late", "4 of 10, up to 5.0 s", "Swift Recall is credited"),
-  // Sprint, Between the Eyes, Adrenaline Rush, Blade Rush, Grappling Hook,
-  // Roll the Bones
-  kept("2983", CombatUnitSpec.Rogue_Outlaw, "late", "54 of 300; 10 of 286 with the refunds", OUTLAW),
-  kept("315341", CombatUnitSpec.Rogue_Outlaw, "late", "27 of 719; 6 of 323 with the refunds", OUTLAW),
-  kept("13750", CombatUnitSpec.Rogue_Outlaw, "late", "31 of 200; 5 of 188 with the refunds", OUTLAW),
-  kept("271877", CombatUnitSpec.Rogue_Outlaw, "late", "9 of 52; 4 of 42 with the refunds", OUTLAW),
-  kept("195457", CombatUnitSpec.Rogue_Outlaw, "late", "3 of 10 in 3 logs; not measured with the refunds", OUTLAW),
-  kept("1214909", CombatUnitSpec.Rogue_Outlaw, "late", "9 of 68; 2 of 64 with the refunds", "the fifth batch is in"),
-  // Recklessness, Avatar
-  kept("1719", CombatUnitSpec.Warrior_Fury, "early", "14 stretches in 3 logs", "the Fury fix is in"),
-  kept("107574", CombatUnitSpec.Warrior_Fury, "early", "14 stretches in 3 logs", "the Fury fix is in"),
+  // Sprint, Adrenaline Rush, Blade Rush, Grappling Hook
+  kept("2983", CombatUnitSpec.Rogue_Outlaw, "late", "10 of 286, up to 3.7 s", OUTLAW),
+  kept("13750", CombatUnitSpec.Rogue_Outlaw, "late", "5 of 187, up to 49.1 s", OUTLAW),
+  kept("271877", CombatUnitSpec.Rogue_Outlaw, "late", "4 of 42, up to 4.6 s", OUTLAW),
+  kept("195457", CombatUnitSpec.Rogue_Outlaw, "late", "3 of 10 in 3 logs, up to 4.0 s", OUTLAW),
   // Shimmer
   kept("212653", CombatUnitSpec.Mage_Arcane, "early", "10 stretches in 6 logs, both specs", "the mage fix is in"),
   kept("212653", CombatUnitSpec.Mage_Fire, "early", "10 stretches in 6 logs, both specs", "the mage fix is in"),
