@@ -1,3 +1,5 @@
+import type { Language } from "./i18n/index";
+
 /**
  * The coach that answers across matches: what main and the renderer both
  * know. Facts come from every match's `facts.json.gz` (shared/matchFacts.ts).
@@ -61,6 +63,61 @@ export interface CoachMoment {
   /** Seconds from the round's start. */
   tS: number;
   label: string;
+}
+
+export type CoachTurnStatus = "pending" | "done" | "stopped" | "failed";
+
+/** One question and its answer. Players are tags in both. */
+export interface CoachTurn {
+  id: string;
+  askedAt: number;
+  question: string;
+  scope: CoachScope;
+  status: CoachTurnStatus;
+  /** status "failed": why, in the app's language. */
+  error?: string;
+  answer?: string;
+  moments?: CoachMoment[];
+  coverage?: CoachCoverage;
+  backend: string;
+  model: string;
+}
+
+/** One message between the app and the model. */
+export interface CoachMessage {
+  role: "user" | "assistant";
+  content: string;
+  /** What the Anthropic API returned for this reply, thinking included. Sent
+   * back unchanged, and only to the model that wrote it. */
+  blocks?: unknown[];
+}
+
+export interface CoachConversation {
+  v: 1;
+  id: string;
+  title: string;
+  createdAt: number;
+  updatedAt: number;
+  lang: Language;
+  /** The local CLI's own conversation, which remembers what was said. */
+  session: { backend: string; model: string; id: string } | null;
+  ledger: CoachLedger;
+  turns: CoachTurn[];
+  /** Everything said so far, queries and rows included: what an API is sent
+   * with every request, and what a CLI conversation that is gone is started
+   * again from. */
+  transcript: CoachMessage[];
+  /** Brought over from a single-match chat. */
+  importedFrom?: string;
+}
+
+/** A conversation in the list. */
+export interface CoachConversationSummary {
+  id: string;
+  title: string;
+  updatedAt: number;
+  /** Of its latest question. */
+  scope: CoachScope;
 }
 
 /** Names as the log writes them carry the realm ("Name-Realm"). */
