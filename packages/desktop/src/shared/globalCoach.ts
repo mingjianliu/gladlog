@@ -1,0 +1,91 @@
+/**
+ * The coach that answers across matches: what main and the renderer both
+ * know. Facts come from every match's `facts.json.gz` (shared/matchFacts.ts).
+ */
+
+/** Which matches a question is about. A Solo Shuffle lobby is one match. */
+export type CoachScope =
+  | { kind: "last"; n: 10 }
+  | { kind: "yesterday" }
+  | { kind: "match"; matchId: string }
+  | { kind: "round"; matchId: string; roundIndex: number }
+  | { kind: "all" };
+
+/** The newest matches of a scope whose per-event rows (every hit, heal and
+ * aura) a question can read; the computed tables cover the whole scope. */
+export const LOG_MATCH_CAP = 30;
+/** The most matches "all" stands for. */
+export const ALL_MATCH_CAP = 200;
+
+export interface CoachRound {
+  roundId: string;
+  /** The stored match: a shuffle's lobby. */
+  matchId: string;
+  roundIndex: number;
+  roundsInMatch: number;
+  matchStartMs: number;
+  spec: string | null;
+}
+
+/**
+ * What a conversation calls its rounds and players. Both lists only grow, so
+ * a number in an old answer means the same after the scope changed: `r` is a
+ * round's index + 1, `{p12}` is player index 11.
+ */
+export interface CoachLedger {
+  rounds: CoachRound[];
+  players: { name: string; spec: string }[];
+  /** The player's own characters. They are "me", never a tag. */
+  me: string[];
+}
+
+export const emptyCoachLedger = (): CoachLedger => ({
+  rounds: [],
+  players: [],
+  me: [],
+});
+
+/** What an answer could look at. */
+export interface CoachCoverage {
+  matches: number;
+  rounds: number;
+  /** Matches whose per-event rows could be read (at most LOG_MATCH_CAP). */
+  logMatches: number;
+  /** In scope, but without facts that can be read. */
+  missing: number;
+}
+
+/** A moment an answer points at. */
+export interface CoachMoment {
+  r: number;
+  /** Seconds from the round's start. */
+  tS: number;
+  label: string;
+}
+
+/** Names as the log writes them carry the realm ("Name-Realm"). */
+export const shortName = (name: string): string => name.split("-")[0]!;
+
+// A name ends where its letters end; Chinese, Japanese and Korean text has no
+// spaces, so those letters beside a Latin name do not make it longer.
+const LETTER = "(?![\\p{sc=Han}\\p{sc=Hiragana}\\p{sc=Katakana}\\p{sc=Hangul}])[\\p{L}\\p{N}]";
+const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Replaces every known player's name by their tag, and the player's own by
+ * "me". Build once per ledger state: the returned function is the fast part. */
+export function nameHider(ledger: CoachLedger): (text: string) => string {
+  const tag = new Map<string, string>();
+  const put = (name: string, to: string) => {
+    for (const n of [shortName(name), name])
+      if (n.length > 1 && !tag.has(n.toLowerCase())) tag.set(n.toLowerCase(), to);
+  };
+  for (const name of ledger.me) put(name, "me");
+  ledger.players.forEach((p, i) => put(p.name, `{p${i + 1}}`));
+  if (tag.size === 0) return (text) => text;
+  const names = [...tag.keys()].sort((a, b) => b.length - a.length).map(escape);
+  const re = new RegExp(
+    `(?<!${LETTER})(?:${names.join("|")})(?!${LETTER})`,
+    "giu",
+  );
+  return (text) => text.replace(re, (m) => tag.get(m.toLowerCase()) ?? m);
+}
