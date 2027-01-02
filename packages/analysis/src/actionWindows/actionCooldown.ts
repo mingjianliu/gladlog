@@ -758,8 +758,8 @@ export function buildActionCooldown(
           refs.push("L" + past.logLine.lineIndex);
         if (
           state === "restricted" &&
-          r.readyMs !== null &&
-          r.readyMs > ms &&
+          // (down for as long as its own buff stands, with no date to give)
+          (r.buffStands || (r.readyMs !== null && r.readyMs > ms)) &&
           fixedReturnCandidate(r.id, String(u.spec)) &&
           (unitCooldownOf(u, r.id)?.charges ?? 1) <= 2
         ) {

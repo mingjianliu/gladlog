@@ -163,6 +163,8 @@ type ReplayCooldownRead = {
   basis: string;
   possibleRecall?: { nominalMs: number; lines: number[] };
   returnWithinSlack?: boolean;
+  /** the button's own buff is up: its cooldown has not begun (`buffHeld`) */
+  buffStands?: true;
   nextPressMs?: number | null;
 };
 
@@ -1255,6 +1257,7 @@ export function makeReplayCooldown(
           {variableRecovery:true}),
         ...(adjustmentOnly && { uncertainAdjustment: true }),
         ...(possibleRecall && !uncertain && { possibleRecall }),
+        ...(begin?.kind === "running" && { buffStands: true as const }),
         basis: adjustmentOnly
           ? adjusted?.held ? "temporary charge observed, consumption unresolved"
             : capacityUncertain ? "temporary capacity observed, current charges unconfirmed"

@@ -156,4 +156,38 @@ describe("会变的冷却:追责的读者不知道之后的事", () => {
       backAtMs(at(112), unit, STASIS, at(10) + 1, undefined, undefined, "logged"),
     ).toBe(at(112));
   });
+  // a270f726 r0 0:07: Ancestral Swiftness, a fixed 30 s read by another way
+  it("固定冷却的萨满迅捷:增益还在时也是没好,没有时刻", () => {
+    restore = setActionStack("D", { unknown: "drop" });
+    const SWIFT = "443454";
+    const row = (event: LogEvent, s: number) =>
+      makeAuraEvent(event, SWIFT, at(s), HERO, HERO, "BUFF");
+    const combat = round(
+      {
+        spec: CombatUnitSpec.Shaman_Elemental,
+        class: CombatUnitClass.Shaman,
+        info: { teamId: "0", talents: [{ id1: 103615, id2: 127892, count: 1 }] },
+        spellCastEvents: [cast(SWIFT, 10)],
+        auraEvents: [
+          row(LogEvent.SPELL_AURA_APPLIED, 10),
+          row(LogEvent.SPELL_AURA_REMOVED, 15),
+        ],
+      } as never,
+      { endS: 100 },
+    );
+    const ask = (s: number) =>
+      stackCooldownAt(
+        stackRoundOfUnit(combat.units[HERO]!)!,
+        HERO,
+        SWIFT,
+        at(s),
+        HERO,
+      )!;
+    for (const s of [11, 14.5]) {
+      expect(ask(s).state).toBe("down");
+      expect(ask(s).readyMs).toBeUndefined();
+    }
+    expect(ask(41).state).toBe("down");
+    expect(ask(46).state).toBe("ready");
+  });
 });
