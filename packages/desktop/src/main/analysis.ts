@@ -51,6 +51,7 @@ import {
   type AnalysisCacheDocV2,
   analysisCachePath,
   type AnalysisSlot,
+  DIVE_AUDIT,
   resolveActiveSlot,
   slotKeyOf,
   splitSlotKey,
@@ -132,8 +133,6 @@ export type AnalysisResult = {
    * selfReviewMatches. */
   selfReview?: SelfReviewRecord;
 };
-
-const DIVE_AUDIT = 1;
 
 /** What the page gets of a stored result: every field here is audited text, a
  * number or a fixed word (category and severity: pageFindings). */

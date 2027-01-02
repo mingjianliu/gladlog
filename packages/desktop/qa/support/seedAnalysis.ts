@@ -3,6 +3,7 @@ import { dirname, join } from "path";
 
 import {
   analysisCachePath,
+  DIVE_AUDIT,
   slotKeyOf,
   upsertSlot,
 } from "../../src/shared/analysisCache";
@@ -48,7 +49,13 @@ export function seedAnalysis(
     null,
     "zh",
     slotKeyOf("anthropic", "claude-sonnet-5"),
-    { findings, dropped: 0, hadNarration: true, deepened: true },
+    {
+      findings,
+      dropped: 0,
+      hadNarration: true,
+      deepened: true,
+      diveAudit: DIVE_AUDIT,
+    },
   );
   writeFileSync(fp, JSON.stringify(doc), "utf-8");
 }
