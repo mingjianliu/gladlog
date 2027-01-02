@@ -10247,3 +10247,7 @@ v760（2027-01-01）更新 `missed-cleanse` 字段说明和时间线。判定驱
 v761 (2027-01-01) excludes Mass Dispel when deciding whether an ordinary cleanse was missed or late. The `missed-cleanse` legend distinguishes refused Mass Dispel presses in `facts.reservedDispelAttempted` from ordinary removal attempts in `facts.attempted`.
 
 v761（2027-01-01）判断普通驱散是否漏驱或迟驱时，不再把群体驱散算作可用技能。`missed-cleanse` 图例说明，被拒的群体驱散按键单列在 `facts.reservedDispelAttempted`，普通驱散尝试仍记在 `facts.attempted`。
+
+v762 (2027-01-01) revises cooldown return times for Outlaw Rogues, Evokers, Shamans, Fury Warriors and Demon Hunters. The legend explains when recovery starts at buff expiry. The prompt also carries forward 0.3.x corrections, including readiness during control. The candidate menu suspends `md-cyclone-window` and checks each eligible backlash dispel separately, excluding Mass Dispel.
+
+v762（2027-01-01）修正狂徒潜行者、唤魔师、萨满祭司、狂怒战士和恶魔猎手的冷却转好时刻。图例说明哪些冷却从增益结束时起算。提示沿用 0.3.x 对控制期间技能可用性等事实的修正。候选菜单暂停 `md-cyclone-window`，逐个判断能驱散反噬效果的技能是否可用，排除群体驱散。

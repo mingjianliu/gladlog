@@ -2227,5 +2227,8 @@
  *  v761 (2027-01-01): ordinary cleanse opportunities exclude Mass Dispel.
  *  A refused Mass Dispel is reported separately from ordinary attempts.
  *  See docs/prompt-version-history.md.
+ *  v762 (2027-01-01): revise cooldown return times and control-window
+ *  evidence, and exclude Mass Dispel from backlash cleanse readiness.
+ *  See docs/prompt-version-history.md.
  */
-export const PROMPT_VERSION = 761;
+export const PROMPT_VERSION = 762;
