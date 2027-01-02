@@ -60,6 +60,7 @@ export default defineConfig({
           roundsIdxWorker: resolve(__dirname, "src/main/roundsIdxWorker.ts"),
           actionReviewWorker: resolve(__dirname, "src/main/actionReviewWorker.ts"),
           matchFactsWorker: resolve(__dirname, "src/main/matchFactsWorker.ts"),
+          globalCoachDbWorker: resolve(__dirname, "src/main/globalCoachDbWorker.ts"),
         },
       },
     },
