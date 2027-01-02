@@ -24,6 +24,7 @@ import {
 import { SpellTag } from "../data/spellTypes";
 import { type IEventTrigger } from "../data/talentScriptedCooldowns";
 import { auraOnlyActivationIdsAt } from "./auraActivationEra";
+import { cooldownBeginOf } from "./auraEndCooldown";
 import { automaticStrikeOrigin } from "./automaticStrike";
 import {
   isFormReshiftCast,
@@ -314,11 +315,15 @@ export interface ReplayEvidence {
   /** a buff that would shorten the cooldown counts only if the unit had it in
    * the round */
   carriedBuffs?: boolean;
+  /** a cooldown that waits for its own buff to end runs from there
+   * (`COOLDOWN_FROM_AURA_END`), as the ledger's does */
+  buffHeld?: boolean;
 }
 export const STACK_EVIDENCE: ReplayEvidence = {
   landings: true,
   sharedSpends: true,
   carriedBuffs: true,
+  buffHeld: true,
 };
 
 /** F5: cast IDs with a separately observed short recovery in 890 files.
@@ -1006,7 +1011,13 @@ export function makeReplayCooldown(
         : undefined;
       const adjusted = correction?.evidence.length || correction?.held || correction?.temporaryCapacity || correction?.possibleGrant
         ? correction : undefined;
-      const paid = adjusted?.paid ?? observed;
+      // (the press stays the press: only its timer starts later)
+      const begin = evidenceOf.buffHeld && spell.charges === 1
+        ? cooldownBeginOf(unit, spell.id, previous, atMs) : undefined;
+      const fromBegin = (ms: number) =>
+        ms === previous && begin && begin.kind !== "unknown" ? begin.atMs : ms;
+      const timed = observed.map(fromBegin);
+      const paid = (adjusted?.paid ?? observed).map(fromBegin);
       const extra = recoveryEffects(adjusted?.evidence ?? [], start);
       const elapsed = (ms: number) => (ms - start) / 1000;
       const baseline = effects(elapsed);
@@ -1024,7 +1035,7 @@ export function makeReplayCooldown(
       // The accelerated clock can refute a restriction. The independent
       // display deadline and slack still come from the ordinary clock.
       const ordinary = adjusted
-        ? chargeStateAt(observed.map(elapsed), recovery, spell.charges, elapsed(atMs), { reductions: baseline })
+        ? chargeStateAt(timed.map(elapsed), recovery, spell.charges, elapsed(atMs), { reductions: baseline })
         : officialModel;
       const modeledReady =
         Number.isFinite(ordinary.nextRecharge) && ordinary.charges === 0
@@ -1042,7 +1053,7 @@ export function makeReplayCooldown(
         (!credits.length ||
           (() => {
             const ordinary = chargeStateAt(
-              presses.slice(0, seen).map((ms) => (ms - start) / 1000),
+              timed.map((ms) => (ms - start) / 1000),
               recovery,
               spell.charges,
               (atMs - start) / 1000,
@@ -1080,7 +1091,7 @@ export function makeReplayCooldown(
           const elapsed = (ms: number) =>
             (ms - start + (ms > high ? high - low : 0)) / 1000;
           const alternative = chargeStateAt(
-            presses.slice(0, seen).map(elapsed),
+            timed.map(elapsed),
             recovery,
             spell.charges,
             elapsed(atMs),
@@ -1176,7 +1187,9 @@ export function makeReplayCooldown(
         (!!adjusted && (accelerated || !!adjusted.held || !!capacityUncertain || !!adjusted.possibleGrant)));
       const recheckMs = adjustmentOnly && modeledReady !== null && !spell.mayReturnEarly
         ? modeledReady : undefined;
-      const uncertain = adjustmentOnly || !ready &&
+      const uncertain = adjustmentOnly ||
+        ready && begin?.kind === "unknown" ||
+        !ready &&
         (clockUncertain ||
           spell.mayReturnEarly ||
           (modeledReady !== null &&
