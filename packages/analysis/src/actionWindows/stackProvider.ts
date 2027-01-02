@@ -47,7 +47,7 @@ import {
 } from "../utils/enemyInterrupts";
 import { kickLockoutSecondsFor } from "../utils/kickLockout";
 import { logInstantOf } from "../utils/logEra";
-import { isOffListPressId, TIME_STOP_AURA_IDS } from "../utils/offListPress";
+import { printsPressLine, TIME_STOP_AURA_IDS } from "../utils/offListPress";
 import { historyClock } from "../utils/openingHistory";
 import { ownerSaveOfPetCast } from "../utils/petPressedSaves";
 import { withPetPresses } from "../utils/petPresses";
@@ -72,6 +72,7 @@ import {
   HIDDEN_PRESS_PRICE,
   registerStackProvider,
   ROWS_READ_MS,
+  SETTLED_LATER,
   type StackAnswer,
   type StackCut,
   type StackHeld,
@@ -565,32 +566,36 @@ function rechargeTracked(
 /**
  * Whether the return the ledger prices for a button may be stated: one a line
  * prints, unless its price is known to be off (`keepRangeCooldowns.ts`).
- * "Printed" is a row of [RES]'s own ledger, or a button a [PRESS] line dates
- * (`isOffListPressId`; 683 logs: no press of one with a fixed cooldown came
- * sooner, 0 of 4,476), or one of the buttons [RES] adds to its ledger for the
- * owner and [KICK] dates: the interrupts and Death Grip (`resUtilityCds.ts`).
+ * "Printed" is a row of [RES]'s own ledger, a button a [PRESS] line dates (the
+ * renderer's own `printsPressLine`; 683 logs: no press of one with a fixed
+ * cooldown came sooner, 0 of 4,476), or one of the buttons [RES] adds to its
+ * ledger for the owner and [KICK] dates: the interrupts and Death Grip
+ * (`resUtilityCds.ts`).
+ *
+ * "later": by a row after the asked instant only. What a player could know
+ * then does not turn on it; a line that prints what was logged may.
  */
 function statesReturn(
-  { combat }: RoundRead,
+  { combat, ms }: RoundRead,
   { unit }: UnitState,
-  ids: readonly string[],
+  { asked, spellId, family }: { asked: string; spellId: string; family: string },
   past: ISpellEvent | undefined,
-): boolean {
-  if (ids.some((id) => keepsRange(id, unit.spec))) return false;
+): "yes" | "later" | "no" {
+  const ids = [asked, spellId, family];
+  if (ids.some((id) => keepsRange(id, unit.spec))) return "no";
   const kick = ids.find((id) => INTERRUPT_SPELL_IDS.includes(id));
   const printed =
     !!kick ||
-    ids.some((id) => id === DEATH_GRIP_ID || isOffListPressId(id)) ||
-    unitCooldownLedger(unit, combat).some((cd) => ids.includes(cd.spellId));
-  if (!printed) return false;
+    ids.includes(DEATH_GRIP_ID) ||
+    unitCooldownLedger(unit, combat).some((cd) => ids.includes(cd.spellId)) ||
+    [asked, spellId].some((id) => printsPressLine(unit, combat, id));
+  if (!printed) return "no";
+  if (!kick) return "yes";
   // an interrupt that may have paid for itself: only once the log settles it
-  const priceS = kick && interruptCooldownSeconds(kick, unit);
-  return (
-    !kick ||
-    (!!past &&
-      !!priceS &&
-      interruptPressPrice(unit, kick, past.timestamp, priceS).settled)
-  );
+  const priceS = interruptCooldownSeconds(kick, unit);
+  if (!past || !priceS) return "no";
+  const { settledMs } = interruptPressPrice(unit, kick, past.timestamp, priceS);
+  return settledMs < ms ? "yes" : settledMs < Infinity ? "later" : "no";
 }
 
 function cooldownOf(
@@ -604,7 +609,7 @@ function cooldownOf(
   const spellId = pressed?.id ?? asked;
   // the row's id is the canonical one for an alias of the same button
   const family = familyOf(read, spellId);
-  const ids = [asked, spellId, family];
+  const button = { asked, spellId, family };
   const row = state.rows.find((x) => x.id === spellId || x.id === family);
   const past = state.casts.get(spellId)?.at(-1);
   const said = state.cooldown(spellId, ms, row, past, target);
@@ -634,19 +639,26 @@ function cooldownOf(
     });
     if (verdict) answer = verdict;
     else if (
-      !rechargeTracked(read, state, ids) &&
-      !statesReturn(read, state, ids, past)
+      !rechargeTracked(read, state, [asked, spellId, family]) &&
+      statesReturn(read, state, button, past) !== "yes"
     )
       answer = { state: "unknown", code: "recharge-untracked" };
   }
   if (answer.code === said.code && said.priced) {
     const { readyMs, code } = said.priced;
-    answer = code === HIDDEN_PRESS_PRICE || !statesReturn(read, state, ids, past)
-      ? { state: "unknown", code }
-      : // (one of several charges pressed: another is in hand)
+    const states =
+      code === HIDDEN_PRESS_PRICE ? "no" : statesReturn(read, state, button, past);
+    // (one of several charges pressed: another is in hand)
+    if (states === "yes")
+      answer =
         readyMs > ms
-        ? { state: "down", code: STATED_PRICE, readyMs }
-        : { state: "ready", code: STATED_PRICE };
+          ? { state: "down", code: STATED_PRICE, readyMs }
+          : { state: "ready", code: STATED_PRICE };
+    else
+      answer = {
+        state: "unknown",
+        code: states === "later" ? SETTLED_LATER : code,
+      };
   }
   if (answer.state === "unknown" && ACTION_STACK_FLAGS.foeOpening) {
     const code = state.foeOpening(spellId, ms);

@@ -192,18 +192,18 @@ describe("FT-T11c — on-interrupt cooldown talents", () => {
       const press = (s: number): any =>
         makeSpellCastEvent(SOLAR_BEAM, T0 + s * 1000, "e1", "A", "p1", "Druid");
       const settled = (u: any, base: number) =>
-        interruptPressPrice(u, SOLAR_BEAM, T0 + 30_000, base).settled;
+        (interruptPressPrice(u, SOLAR_BEAM, T0 + 30_000, base).settledMs - T0) / 1000;
       const u = druid([]);
       const base = interruptCooldownSeconds(SOLAR_BEAM, u)!;
-      expect(settled(u, base)).toBe(false);
+      expect(settled(u, base)).toBe(Infinity);
       u.spellCastEvents = [press(30), press(30 + base + 1)];
-      expect(settled(u, base)).toBe(false);
+      expect(settled(u, base)).toBe(Infinity);
       u.spellCastEvents = [press(30), press(78.6)];
-      expect(settled(u, base)).toBe(true);
-      expect(settled(druid([beam(30.01, "e1")]), base)).toBe(true);
+      expect(settled(u, base)).toBe(78.6);
+      expect(settled(druid([beam(30.01, "e1")]), base)).toBe(30.01);
       const plain = druid([]);
       plain.info!.talents = [];
-      expect(settled(plain, base)).toBe(true);
+      expect(settled(plain, base)).toBe(30);
     });
 
     it("主目标没在读条,另一个人半秒后走进光束被打断:不减", () => {

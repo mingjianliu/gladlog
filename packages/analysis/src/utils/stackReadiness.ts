@@ -45,6 +45,10 @@ export interface StackAnswer {
  * model already has the button back, the ledger's price does not. The stack
  * states that return where it may (`stackProvider.ts` `statesReturn`). */
 export const PRICED_RETURN = "variable-priced";
+/** …and of one a row after the asked instant settles (an interrupt's refund the
+ * log shows by the next press): no answer to what could be known then, and the
+ * ledger's date for a line that prints what was logged. */
+export const SETTLED_LATER = "priced-settled-later";
 /** The code of the return it does state. */
 export const STATED_PRICE = "priced-return";
 /** …and of one the stack does not state: a press it counts from is dated by
@@ -549,6 +553,7 @@ export function backAtMs(
   const today = ledgerBackMs <= atMs;
   if (!stackReads("cooldown")) return ledgerBackMs;
   const r = pressReadiness(today, unit, spellId, atMs, ask);
+  if (date === "logged" && r.code === SETTLED_LATER) return ledgerBackMs;
   if (say.ready(r)) return today ? ledgerBackMs : atMs;
   // (a priced return is the ledger's own, as the rows of `atMs` had it: for
   // what was logged the whole round's stands, a reset right after included)

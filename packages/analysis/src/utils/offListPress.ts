@@ -2143,6 +2143,23 @@ export function offKitControlPressHasNoPressLine(
   return press.controlEntry !== undefined;
 }
 
+/** A press no other family's line owns: what the extraction below takes. */
+const isLineOwnPress = (
+  unit: ICombatUnit,
+  combat: AtomicArenaCombat,
+  id: string,
+): boolean =>
+  isOffListPressId(id) || isLedgerDroppedRosterPress(unit, combat, id);
+
+/** Does a press of `id` by this unit get a `[PRESS]` line, where nothing else
+ * states it: an extracted press that is no racial control
+ * (`offKitControlPressHasNoPressLine`). */
+export const printsPressLine = (
+  unit: ICombatUnit,
+  combat: AtomicArenaCombat,
+  id: string,
+): boolean => isLineOwnPress(unit, combat, id) && !isRacialControlPress(id);
+
 /** The round's off-list presses of every player, in time order. */
 export function extractOffListPresses(
   players: readonly ICombatUnit[],
@@ -2159,10 +2176,7 @@ export function extractOffListPresses(
       const at = c.logLine.timestamp;
       if (at < combat.startTime || at > roundEndAtMs) continue;
       if (
-        !(
-          isOffListPressId(c.spellId) ||
-          isLedgerDroppedRosterPress(unit, combat, c.spellId)
-        ) ||
+        !isLineOwnPress(unit, combat, c.spellId) ||
         isNoPressRow(c, rows)
       )
         continue;

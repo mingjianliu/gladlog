@@ -354,6 +354,17 @@ it("starts with full Steed stock after a witnessed free press and requires the a
   ]) expect(afterSpiral(args)?.state, JSON.stringify(args)).not.toBe("restricted");
 });
 
+// 8a8c9ea9 r1: a Steed paid after a Time Spiral one printed no "back" for the
+// rest of the round; 45 s after the first paid press a charge is back
+it("一次免费再按不让之后付费的按键没有价", () => {
+  for (const duration of [34269, 70000])
+    expect(afterSpiral({ duration }), String(duration)).toMatchObject({
+      state: "unknown",
+      code: duration === 34269 ? "variable-just-pressed" : "variable-priced",
+      readyMs: start + 27155 + 45000,
+    });
+});
+
 function singleSteed({
   query = 47500, next = 80000, extra = "", marker = true, reversed = false,
   rival = false, later = false, secondGrant = false, incomplete = false,

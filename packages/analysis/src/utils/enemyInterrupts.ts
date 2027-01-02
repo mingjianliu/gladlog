@@ -229,16 +229,16 @@ export function interruptPressCooldownSeconds(
   return interruptPressPrice(unit, spellId, pressMs, cooldownSeconds).seconds;
 }
 
-/** …and whether the log settles it: a press that may have paid an
+/** …and the row the log settles it with: a press that may have paid an
  * on-interrupt talent is settled by its SPELL_INTERRUPT, or by a next press too
- * early for the full cooldown. Without either the button may be back sooner
- * than `seconds`, and nobody pressed it to say so. */
+ * early for the full cooldown. Without either (`Infinity`) the button may be
+ * back sooner than `seconds`, and nobody pressed it to say so. */
 export function interruptPressPrice(
   unit: ICombatUnit,
   spellId: string,
   pressMs: number,
   cooldownSeconds: number,
-): { seconds: number; settled: boolean } {
+): { seconds: number; settledMs: number } {
   // THIS press's interrupt: the SPELL_INTERRUPT carries the kick's own id or
   // its effect id (Solar Beam 97547 → 78675), and it is on the unit the
   // press was aimed at — Light of the Sun pays for the PRIMARY target only,
@@ -258,11 +258,11 @@ export function interruptPressPrice(
   );
   // no press row at that instant: nothing says what it was aimed at — the
   // static cooldown (a cooldown is shortened on evidence only)
-  if (rows.length === 0) return { seconds: cooldownSeconds, settled: false };
+  if (rows.length === 0) return { seconds: cooldownSeconds, settledMs: Infinity };
   const aimedAt = rows.find(
     (e) => !!e.destUnitId && e.destUnitId !== NO_UNIT_GUID,
   )?.destUnitId;
-  const landed = (unit.actionOut ?? []).some(
+  const landed = (unit.actionOut ?? []).find(
     (a) =>
       a.logLine.event === LogEvent.SPELL_INTERRUPT &&
       kickCastSpellId(a.spellId ?? "") === kickId &&
@@ -275,14 +275,14 @@ export function interruptPressPrice(
     (t) => !!sets.talentedSpellIds?.has(t) || sets.pvpTalentIds.has(t),
   );
   const paid = Math.max(0, cooldownSeconds - back);
-  if (landed) return { seconds: paid, settled: true };
+  if (landed) return { seconds: paid, settledMs: landed.logLine.timestamp };
   // …or the unit's own next press proves the talent paid: Light of the Sun
   // refunds on an interrupt the log can leave unwritten (fact7 D28, 163de8f1
   // 1:26: `your Solar Beam — hit nothing`, no SPELL_INTERRUPT, the next press
   // 48.6 s later on a 60 s cooldown, where the [RES] rows read 55 s and 29 s
   // past it). The refund is shortened on evidence, as above: only when no
   // longer cooldown fits that gap, and never below the talent's own number.
-  if (back <= 0) return { seconds: cooldownSeconds, settled: true };
+  if (back <= 0) return { seconds: cooldownSeconds, settledMs: pressMs };
   const nextPressMs = [
     ...unit.spellCastEvents,
     ...(unit.petSpellCastEvents ?? []),
@@ -298,7 +298,7 @@ export function interruptPressPrice(
     (nextPressMs - pressMs) / 1000 < cooldownSeconds - CD_INSTANT_SLACK_S;
   return {
     seconds: early ? paid : cooldownSeconds,
-    settled: early,
+    settledMs: early ? nextPressMs : Infinity,
   };
 }
 /** Two SPELL_CAST_SUCCESS rows of one press sit this close (Skull Bash logs

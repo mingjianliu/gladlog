@@ -163,7 +163,16 @@ describe("[RES]:状态不知道的技能整项不印", () => {
   // ruling 39: a printed button states one return, the round's own, unless its
   // price is known to be off; then the ledger's range is what the row keeps
   describe("算出了转好时刻的技能", () => {
-    const usePriced = (answer: StackAnswer, spellId: string, hidden = false) => {
+    const usePriced = (
+      answer: StackAnswer,
+      spellId: string,
+      {
+        hidden = false,
+        spec = CombatUnitSpec.Mage_Frost,
+        rated = false,
+        two = false,
+      } = {},
+    ) => {
       restore();
       const u = use("drop", () => answer.state);
       registerStackProvider({
@@ -178,7 +187,14 @@ describe("[RES]:状态不知道的技能整项不印", () => {
         earliestCooldownSeconds: 30,
       });
       if (hidden) u.cd.casts = [{ ...u.cd.casts[0]!, timedAtLatest: true }];
-      u.owner.spec = CombatUnitSpec.Mage_Frost;
+      if (two)
+        Object.assign(u.cd, {
+          charges: 2,
+          casts: [5, 10].map((timeSeconds) => ({ ...u.cd.casts[0]!, timeSeconds })),
+        });
+      u.owner.spec = spec;
+      if (rated)
+        u.owner.info = { ...u.owner.info!, statValues: Array(22).fill(900) };
       return [20, 60].map((t) => rows(u, [t]).rows[0]!);
     };
     const unknown = { state: "unknown", code: PRICED_RETURN } as const;
@@ -203,9 +219,22 @@ describe("[RES]:状态不知道的技能整项不印", () => {
       const BARRIER = "11426";
       expect(usePriced(down, BARRIER)[0]).toContain(`${NAME}(80s)`);
       const hidden = { state: "unknown", code: HIDDEN_PRESS_PRICE } as const;
-      expect(usePriced(hidden, BARRIER, true)[0]).toContain(`${NAME}(20–80s)`);
-      expect(usePriced(down, BARRIER, true)[0]).toContain(`${NAME}(20–80s)`);
-      expect(usePriced(hidden, ORB, true)[0]).not.toContain(NAME);
+      expect(usePriced(hidden, BARRIER, { hidden: true })[0]).toContain(`${NAME}(20–80s)`);
+      expect(usePriced(down, BARRIER, { hidden: true })[0]).toContain(`${NAME}(20–80s)`);
+      expect(usePriced(hidden, ORB, { hidden: true })[0]).not.toContain(NAME);
+    });
+    // d01bba55 r3 2:35: `Pain Suppression(2s)[0–1/2]`
+    it("层数后缀和秒数说同一件事:只说一个时刻的写 [0/2],名单内的仍写 [0–1/2]", () => {
+      const [, stated] = usePriced(down, ORB, { two: true });
+      expect(stated).toMatch(new RegExp(`${NAME}\\(\\d+s\\)\\[0/2\\]`));
+      const [, kept] = usePriced(down, RAY, { two: true });
+      expect(kept).toMatch(new RegExp(`${NAME}\\(≤\\d+s\\)\\[0–1/2\\]`));
+    });
+    // d01bba55 r3 1:24: `Soul Immolation(≤2s)` with the haste rating in the log
+    it("随急速缩短的:日志给了急速就说一个时刻,没给才印上限", () => {
+      const SOUL = ["1241937", CombatUnitSpec.DemonHunter_Devourer] as const;
+      expect(usePriced(down, SOUL[0], { spec: SOUL[1], rated: true })[0]).toContain(`${NAME}(80s)`);
+      expect(usePriced(down, SOUL[0], { spec: SOUL[1] })[0]).toContain(`${NAME}(≤80s)`);
     });
     it("名单内、别的原因不知道:仍不印", () => {
       for (const r of usePriced({ state: "unknown", code: "x" }, RAY))

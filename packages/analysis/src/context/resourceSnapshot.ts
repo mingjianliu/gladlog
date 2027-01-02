@@ -8,6 +8,7 @@ import {
   triggeredEffectAurasOfCast,
 } from "../data/castEffectAuras";
 import { CHANNELED_SPELL_IDS } from "../data/channeledGenerated";
+import { hasteRatingRead } from "../data/hasteRating";
 import { isHasteScaledCooldown } from "../data/hasteScaledCooldowns";
 import { keepsRange } from "../data/keepRangeCooldowns";
 import { spellEffectData } from "../data/spellEffectData";
@@ -76,7 +77,7 @@ import { fmtTime, toRenderSecond } from "../utils/renderGrid";
 import { affordableAt, type ManaFallback } from "../utils/resourceAt";
 import type { RosterSides } from "../utils/rosterSide";
 import { playableEndMs } from "../utils/roundEnd";
-import { dropsUnknown, HIDDEN_PRESS_PRICE, holderOf, PRICED_RETURN, PROVEN, type Readiness, readTogether, STANDING, untold } from "../utils/stackReadiness";
+import { dropsUnknown, HIDDEN_PRESS_PRICE, holderOf, PRICED_RETURN, PROVEN, type Readiness, readTogether, SETTLED_LATER, STANDING, untold } from "../utils/stackReadiness";
 import { getPvpToolkit } from "../utils/talentBehaviors";
 import { unitLogInstant } from "../utils/talents";
 import { DEATH_CASCADE_MS, isDeadAt } from "../utils/unitDeath";
@@ -729,17 +730,13 @@ function remainingText(
   if (r?.said === "down" && r.today && r.readyMs && start !== undefined)
     return `${Math.max(1, Math.ceil((r.readyMs - start) / 1000 - timeSeconds))}s`;
   const latest = cdLatestRemainingSeconds(cd, timeSeconds);
-  // the stack states one return, the round's own, unless the button's price is
-  // known to be off (ruling 39)
-  const stated =
-    r?.said === "down" &&
-    r.code !== "ledger" &&
-    !keepsRange(cd.spellId, holder?.spec, cd.casts);
+  const stated = statesOneReturn(r, cd, holder);
   if (!stated && cdMaybeAvailableAt(cd, timeSeconds)) return `≤${latest}s`;
   // T111 / R47: a cooldown the holder's spec scales by haste (DB2 aura 416)
   // is back sooner than the unhasted model by an amount the log does not
   // state — only the upper bound is a fact
-  if (isHasteScaledCooldown(cd.spellId, holder?.spec)) return `≤${latest}s`;
+  if (!stated && isHasteScaledCooldown(cd.spellId, holder?.spec))
+    return `≤${latest}s`;
   // An event-reduced press (Storm Conduit) is a cooldown combat shortens too:
   // `latest` counts the bolts cast so far, the realised return every bolt
   // before it came back — `(a–Ns)` with that as a, by the legend's own
@@ -772,6 +769,21 @@ function remainingText(
         : `${soonest}–${latest}s`
       : `${latest}s`;
 }
+
+/** The stack states one return, the round's own (ruling 39): not where the
+ * button's price is known to be off, nor where haste scales it and the log
+ * gives its holder no haste rating to price it with (`hasteRatingRead`). The
+ * seconds and the charge count beside them stand on this one answer. */
+const statesOneReturn = (
+  r: Readiness | undefined,
+  cd: IMajorCooldownInfo,
+  holder: ICombatUnit | undefined,
+): boolean =>
+  r?.said === "down" &&
+  r.code !== "ledger" &&
+  !keepsRange(cd.spellId, holder?.spec, cd.casts) &&
+  (!isHasteScaledCooldown(cd.spellId, holder?.spec) ||
+    (!!holder && hasteRatingRead(holder)));
 
 /**
  * B35 delta key of an on-cooldown entry: the name AND the press it is cooling
@@ -832,9 +844,10 @@ function resReadinessOf(
   const pressed = lockCastsOf(cd).some((c) =>
     pressSpentBy(c.timeSeconds, timeSeconds),
   );
-  return pressed
-    ? cdReadiness(cd, timeSeconds, { button: true, printedSecond: true })
-    : undefined;
+  if (!pressed) return undefined;
+  const r = cdReadiness(cd, timeSeconds, { button: true, printedSecond: true });
+  // (the row prints the round's own return: a refund a later row shows counts)
+  return r.code === SETTLED_LATER && !r.today ? { ...r, said: "down" } : r;
 }
 
 /**
@@ -1194,21 +1207,25 @@ export function computeOnCDDisplayNames(
 }
 /** B114: "[k/N]" per multi-charge cooldown at a second. */
 function chargeSuffixes(
-  rows: ReadonlyArray<{ displayName: string; cd: IMajorCooldownInfo }>,
+  rows: ReadonlyArray<{
+    displayName: string;
+    cd: IMajorCooldownInfo;
+    holder: ICombatUnit | undefined;
+  }>,
   timeSeconds: number,
 ): Map<string, string> {
   const out = new Map<string, string>();
-  for (const { displayName, cd } of rows) {
+  for (const { displayName, cd, holder } of rows) {
     if ((cd.charges ?? 1) <= 1) continue;
     const certain = chargesReadyCount(cd, timeSeconds);
     // a combat-shortened cooldown may already hold more (codex astra
     // review, GH #106 step 3: "(≤4s)[0/2]" contradicted itself)
+    const r = resReadinessOf(cd, timeSeconds);
     const most =
-      cd.earliestCooldownSeconds === undefined
+      cd.earliestCooldownSeconds === undefined || statesOneReturn(r, cd, holder)
         ? certain
         : cdChargesReadyAt(cd, timeSeconds, cd.earliestCooldownSeconds);
     // the ledger's count beside a state the stack does not share says nothing
-    const r = resReadinessOf(cd, timeSeconds);
     if (r && r.said !== "unknown" && (r.said === "ready") !== r.today)
       continue;
     out.set(

@@ -413,6 +413,48 @@ describe("冷却(A 臂)", () => {
         code: "variable-just-pressed",
       });
   });
+  describe("「会印」和渲染端同一个判据", () => {
+    const said = (id: string) => {
+      const monk = {
+        spec: CombatUnitSpec.Monk_Mistweaver,
+        class: CombatUnitClass.Monk,
+        info: { teamId: "0", talents: [{ id1: 101089, id2: 124866, count: 1 }] },
+        spellCastEvents: [cast(id, 19)],
+      };
+      return ask(round(monk), id, 20);
+    };
+    // 55b830df r2 2:19: a [CC] line states it, no line dates its return
+    it("种族控制(蛮牛冲撞)没有 [PRESS] 行,答案照旧不知道", () => {
+      use("A");
+      expect(said("255654")).toEqual({
+        state: "unknown",
+        code: "recharge-untracked",
+      });
+    });
+    it("名册回退的(织雾没点相关天赋的魂体双分:转移)有 [PRESS] 行,说没好", () => {
+      use("A");
+      expect(said("119996").state).toBe("down");
+    });
+  });
+  it("反推出来的打断返还不给追责的读者,只给印实际时刻的行", () => {
+    use("D", { unknown: "drop" });
+    const FREEZE = "47528";
+    const knight = (presses: number[]) =>
+      round({
+        spec: CombatUnitSpec.DeathKnight_Unholy,
+        class: CombatUnitClass.DeathKnight,
+        info: { teamId: "0", talents: [{ id1: 76083, id2: 96212, count: 1 }] },
+        spellCastEvents: presses.map((s) => cast(FREEZE, s, HERO, FOE)),
+      });
+    const [once, twice] = [knight([10]), knight([10, 23])];
+    for (const combat of [once, twice])
+      expect(ask(combat, FREEZE, 10.001).state).toBe("unknown");
+    const PRESS = START + 10_000;
+    const says = (combat: AtomicArenaCombat) =>
+      returnToSay(PRESS + 12_000, combat.units[HERO]!, FREEZE, PRESS);
+    expect(says(twice)).toBe(PRESS + 12_000);
+    expect(says(once)).toBeNull();
+  });
   // 42 logs' [KICK] lines: a Solar Beam that landed has no cast row, and the
   // line read "back" at the kick's own second; Voidblade is reset right after
   it("「back m:ss」:行动栈没看见那次按键就不说;随后重置了用台账整回合的时刻", () => {

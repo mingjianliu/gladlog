@@ -29,6 +29,7 @@ import { CAST_ROW_LAG_MAX_MS } from "../utils/castRowLag";
 import {
   canonicalSpellId,
   CD_INSTANT_SLACK_S,
+  cdChargesReadyAt,
   cdMaybeAvailableAt,
   chargeHistoryAt,
   chargeStateAt,
@@ -1014,12 +1015,19 @@ export function buildVariableProbe(
       if (!receipts) return;
       refs.push(...receipts);
     }
+    // What the last press paid is open where it was free or never released; the
+    // ledger has told an earlier one of those from the paid ones. A buff's
+    // bonus charge stays open until the stock is full again.
+    const fromFull = (c: (typeof entry.casts)[number]) =>
+      cdChargesReadyAt(
+        { ...entry, casts: entry.casts.filter((x) => x.timeSeconds < c.timeSeconds) },
+        c.timeSeconds,
+      ) >= capacity;
+    const open = anchor.freeRecast || anchor.unreleased || entry.casts
+      .slice(Math.max(0, entry.casts.map(fromFull).lastIndexOf(true)))
+      .some((c) => c.bonusChargeHeld || c.bonusChargeSpent);
     const pricedReturn = (): Result | undefined =>
-      !read.uncertainAdjustment && exact &&
-      Number.isFinite(exact.remainingS) &&
-      // (a free or unreleased press leaves which charge was paid open)
-      !entry.casts.some((c) => c.freeRecast || c.bonusChargeHeld ||
-        c.bonusChargeSpent || c.unreleased)
+      !read.uncertainAdjustment && exact && Number.isFinite(exact.remainingS) && !open
         ? {
             state: "unknown",
             code: entry.casts.some((c) => c.timedAtLatest) ? HIDDEN_PRESS_PRICE : PRICED_RETURN,
