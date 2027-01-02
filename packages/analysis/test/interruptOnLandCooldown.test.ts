@@ -19,6 +19,7 @@ import {
   interruptCooldownRemainingMs,
   interruptCooldownSeconds,
   interruptPressCooldownSeconds,
+  interruptPressPrice,
   LANDED_PAIR_MS,
 } from "../src/utils/enemyInterrupts";
 import { LANDED_PAIR_MS as AUDIT_LANDED_PAIR_MS } from "../src/utils/kickAudit";
@@ -185,6 +186,24 @@ describe("FT-T11c — on-interrupt cooldown talents", () => {
       expect(
         interruptPressCooldownSeconds(u, SOLAR_BEAM, T0 + 30_000, base),
       ).toBe(base);
+    });
+
+    it("日志定不定得下来:有打断行、或下一次按得早于静态冷却才算定;没点天赋的一直算定", () => {
+      const press = (s: number): any =>
+        makeSpellCastEvent(SOLAR_BEAM, T0 + s * 1000, "e1", "A", "p1", "Druid");
+      const settled = (u: any, base: number) =>
+        interruptPressPrice(u, SOLAR_BEAM, T0 + 30_000, base).settled;
+      const u = druid([]);
+      const base = interruptCooldownSeconds(SOLAR_BEAM, u)!;
+      expect(settled(u, base)).toBe(false);
+      u.spellCastEvents = [press(30), press(30 + base + 1)];
+      expect(settled(u, base)).toBe(false);
+      u.spellCastEvents = [press(30), press(78.6)];
+      expect(settled(u, base)).toBe(true);
+      expect(settled(druid([beam(30.01, "e1")]), base)).toBe(true);
+      const plain = druid([]);
+      plain.info!.talents = [];
+      expect(settled(plain, base)).toBe(true);
     });
 
     it("主目标没在读条,另一个人半秒后走进光束被打断:不减", () => {

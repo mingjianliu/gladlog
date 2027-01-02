@@ -27,6 +27,7 @@ import { nodeMaps } from "../data/talentStrings";
 import { FORM_COOLDOWN_BUFF_PAIR_MS } from "../utils/castPress";
 import { CAST_ROW_LAG_MAX_MS } from "../utils/castRowLag";
 import {
+  canonicalSpellId,
   CD_INSTANT_SLACK_S,
   cdMaybeAvailableAt,
   chargeHistoryAt,
@@ -50,6 +51,7 @@ import {
   RESYNC_BATCH_SPAN_MS,
 } from "../utils/resyncBatch";
 import { roundLineText } from "../utils/roundLines";
+import { HIDDEN_PRESS_PRICE, JUST_PRESSED, PRICED_RETURN } from "../utils/stackReadiness";
 import { recordedPassiveRank, talentOwnershipFromTables } from "../utils/talentOwnership";
 import {
   choiceSelectionResolved,
@@ -85,6 +87,8 @@ type Result = {
   code: string;
   reason: string;
   refs: string[];
+  /** the return by the ledger's price, on an answer that does not rest on it */
+  readyMs?: number;
 };
 
 const GAP_ALLOWANCE_S = 2;
@@ -931,13 +935,17 @@ export function buildVariableProbe(
       past.timestamp !== read.pressMs ||
       past.logLine.lineIndex == null ||
       past.timestamp < combat.startTime ||
-      ms <= past.timestamp + RESYNC_BATCH_SPAN_MS ||
+      ms <= past.timestamp ||
       ms > combat.endTime ||
       cleanSince === null ||
       cleanSince > past.timestamp
     )
       return undefined;
     const batch = isResyncBatchAt(unit, past.timestamp);
+    // Within a batch's span of the press only its price is given: whether the
+    // press was part of a batch is read off the whole round, above.
+    const justPressed = ms <= past.timestamp + RESYNC_BATCH_SPAN_MS;
+    if (justPressed && batch) return;
     if (batch && (id !== "116849" || read.id !== id || cleanSince !== combat.startTime ||
         !compressedAt || compressedAt(past.timestamp, ms))) return;
     if (!base.has(id)) base.set(id, knownFloor(unit, id));
@@ -1006,6 +1014,31 @@ export function buildVariableProbe(
       if (!receipts) return;
       refs.push(...receipts);
     }
+    const pricedReturn = (): Result | undefined =>
+      !read.uncertainAdjustment && exact &&
+      Number.isFinite(exact.remainingS) &&
+      // (a free or unreleased press leaves which charge was paid open)
+      !entry.casts.some((c) => c.freeRecast || c.bonusChargeHeld ||
+        c.bonusChargeSpent || c.unreleased)
+        ? {
+            state: "unknown",
+            code: entry.casts.some((c) => c.timedAtLatest) ? HIDDEN_PRESS_PRICE : PRICED_RETURN,
+            reason: "The shared ledger prices a return past this instant, but nothing here shows the button down",
+            refs: [...refs, "modeledRemaining:" + exact.remainingS + "s"],
+            readyMs: ms + exact.remainingS * 1000,
+          }
+        : undefined;
+    // (a press logged as the button's other id is that button's: Heroic Leap's 52174)
+    const ownPrice = completeStock && !pair && (entry.charges ?? 1) === capacity &&
+      (entry.spellId === id || entry.spellId === canonicalSpellId(id));
+    const button = canonicalSpellId(id);
+    const priceable = ownPrice && (!!price || !!knownFloor(unit, button)) &&
+      !(id in UNPRICED_COOLDOWN_TALENTS) && !(button in UNPRICED_COOLDOWN_TALENTS);
+    if (justPressed && !priceable) return;
+    if (justPressed) {
+      const priced = pricedReturn();
+      return priced?.code === PRICED_RETURN ? { ...priced, code: JUST_PRESSED } : priced;
+    }
     if (anchor.unreleased && exact?.remainingS !== 0) return;
     if (pair && exact?.remainingS === 0) return;
     if (completeStock && exact?.remainingS === 0)
@@ -1016,15 +1049,14 @@ export function buildVariableProbe(
           "The shared ledger has given a charge back by this instant",
         refs: [...refs, `return:${exact.readySinceS ?? "available-charge"}`],
       };
-    if (
-      !price ||
-      !exact ||
-      id in UNPRICED_COOLDOWN_TALENTS ||
-      Object.entries(TIME_SPIRAL_FREE_PRESSES).some(
-        ([aura, grant]) =>
-          grant.spellIds.includes(id) && selfAuraUpAt(actor, aura, ms),
-      )
-    )
+    const freeNow = Object.entries(TIME_SPIRAL_FREE_PRESSES).some(
+      ([aura, grant]) =>
+        (grant.spellIds.includes(id) || grant.spellIds.includes(button)) &&
+        selfAuraUpAt(actor, aura, ms),
+    );
+    if (!price && priceable && !freeNow && exact && exact.remainingS > 0)
+      return pricedReturn();
+    if (!price || !exact || id in UNPRICED_COOLDOWN_TALENTS || freeNow)
       return undefined;
     // A removal just beyond the free-press pairing limit can leave
     // the generic ledger treating a witnessed in-grant press as paid.
@@ -1168,6 +1200,8 @@ export function buildVariableProbe(
         );
         if (wait) return wait;
       }
+      const priced = pricedReturn();
+      if (priced) return priced;
     }
     return bound
       ? {

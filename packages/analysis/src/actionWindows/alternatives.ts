@@ -117,6 +117,9 @@ export type AlternativeConstraint = {
   };
   earliestFinishMs?: number | null;
   latestFinishMs?: number | null;
+  /** `cooldown` only, beside an unknown: the return the ledger prices, for
+   * `stackProvider.ts` to state or not. The answer itself does not turn on it. */
+  priced?: { code: string; readyMs: number };
   code?: string;
   key: string;
   state: Read;

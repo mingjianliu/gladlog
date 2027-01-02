@@ -415,6 +415,7 @@ import { PASSIVE_HASTE_TALENTS } from "./hasteRating";
 import { HEALER_HELD_OFFENSIVE_SPEC } from "./healerHeldOffensive";
 import { HEALING_VERDICTS, PROPOSED_HEALING_VERDICTS } from "./healingVerdicts";
 import { PAID_HOSTILE_MELEE } from "./hostileMelee";
+import { KEEP_RANGE_COOLDOWNS } from "./keepRangeCooldowns";
 import {
   KICKED_CONTROL_OVERRIDE_IDS,
   KICKED_DAMAGE_OVERRIDE_IDS,
@@ -519,6 +520,7 @@ THERMAL_FINGERS_TALENTS,   TIME_SPIRAL_FREE_PRESSES,
   UP_TO_COOLDOWN_REDUCTIONS,
   VERDANT_EMBRACE_PRIMACY,
 } from "./talentScriptedCooldowns";
+import unverifiedReturnTimes from "./unverifiedReturnTimes.json";
 import {
   WALL_EDGE_DERIVED_DAMAGE_IDS,
   WALL_EDGE_SOURCE_BOOSTS,
@@ -2687,6 +2689,13 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   t("HAND_UNPARRYABLE_SPELL_IDS", "data/spellParry.ts", "mixed", () =>
     set(HAND_UNPARRYABLE_SPELL_IDS),
   ),
+  t("KEEP_RANGE_COOLDOWNS", "data/keepRangeCooldowns.ts", "cast", () => [
+    ...new Set(KEEP_RANGE_COOLDOWNS.map((k) => k.spellId)),
+  ]),
+  // printed buttons fewer than 30 presses have tested: the scorecard reads it
+  t("unverifiedReturnTimes", "data/unverifiedReturnTimes.json", "cast", () => [
+    ...new Set(unverifiedReturnTimes.map((k) => k.spellId)),
+  ]),
   t("temporaryCharge", "actionWindows/temporaryCharge.ts", "mixed", temporaryChargeIds),
   t("temporaryChargeTalents", "actionWindows/temporaryCharge.ts", "mixed", temporaryChargeTalents),
   t("armamentOpportunities", "actionWindows/armamentOpportunities.ts", "mixed", armamentOpportunityIds),

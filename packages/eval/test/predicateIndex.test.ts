@@ -93,6 +93,7 @@ import * as shieldOnEnemy from "@gladlog/analysis/src/context/timelineSections/s
 import * as stasisSection from "@gladlog/analysis/src/context/timelineSections/stasis";
 import * as trinketCcOnTeam from "@gladlog/analysis/src/context/timelineSections/trinketCcOnTeam";
 import * as unitLabel from "@gladlog/analysis/src/context/unitLabel";
+import * as keepRangeCooldowns from "@gladlog/analysis/src/data/keepRangeCooldowns";
 import * as abilityProfileMod from "@gladlog/analysis/src/data/abilityProfile";
 import * as arenaGeometry from "@gladlog/analysis/src/data/arenaGeometry";
 import * as auraActivation from "@gladlog/analysis/src/data/auraActivation";
@@ -2047,6 +2048,11 @@ const INDEX_A: PredicateRow[] = [
     file: `${A}/utils/stackReadiness.ts`,
     symbol: "reachReading",
     mod: stackReadiness,
+  },
+  {
+    file: `${A}/data/keepRangeCooldowns.ts`,
+    symbol: "keepsRange",
+    mod: keepRangeCooldowns,
   },
   {
     file: `${A}/utils/stackReadiness.ts`,

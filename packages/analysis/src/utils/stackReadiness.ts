@@ -41,6 +41,18 @@ export interface StackAnswer {
   readyMs?: number;
 }
 
+/** The code of an unknown the ledger has a return for: the stack's shortened
+ * model already has the button back, the ledger's price does not. The stack
+ * states that return where it may (`stackProvider.ts` `statesReturn`). */
+export const PRICED_RETURN = "variable-priced";
+/** The code of the return it does state. */
+export const STATED_PRICE = "priced-return";
+/** …and of one the stack does not state: a press it counts from is dated by
+ * what it left behind, at the latest it can have been. */
+export const HIDDEN_PRESS_PRICE = "variable-hidden-press";
+/** …and of one asked about within a batch's span (5 ms) of its press. */
+export const JUST_PRESSED = "variable-just-pressed";
+
 /** What the finished menu does with a button nothing proves:
  *  - `accuse`: the card stands, as today;
  *  - `demote`: it stands and names the unproven buttons (`readiness`);
@@ -538,7 +550,10 @@ export function backAtMs(
   if (!stackReads("cooldown")) return ledgerBackMs;
   const r = pressReadiness(today, unit, spellId, atMs, ask);
   if (say.ready(r)) return today ? ledgerBackMs : atMs;
-  if (!today && date === "logged") return ledgerBackMs;
+  // (a priced return is the ledger's own, as the rows of `atMs` had it: for
+  // what was logged the whole round's stands, a reset right after included)
+  if (date === "logged" && (!today || r.code === STATED_PRICE))
+    return ledgerBackMs;
   if (r.said === "down" && r.readyMs !== undefined && r.readyMs > atMs)
     return r.readyMs;
   if (!today && r.said === "unknown" && say.down(r)) return ledgerBackMs;
@@ -561,7 +576,11 @@ export function returnToSay(
     backAtMs(ledgerBackMs, unit, spellId, pressMs + 1, undefined, say, "logged"),
   );
   if (back === undefined || back === Infinity) return null;
-  return back === pressMs + 1 ? pressMs : back;
+  if (back !== pressMs + 1) return back;
+  // In hand 1 ms after a press the ledger has it down from: the stack has not
+  // seen that press (an interrupt that landed without a cast row, a press out
+  // of the log's sight), and "back" at the press's own second is no return.
+  return ledgerBackMs > pressMs + 1 ? null : pressMs;
 }
 
 /** Was the unit alive to press at `atMs`: the reader's own answer beside the

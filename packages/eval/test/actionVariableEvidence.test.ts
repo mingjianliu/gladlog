@@ -164,13 +164,13 @@ describe("variable cooldown prefix proofs", () => {
       ]),
     });
     // (a Time Spiral of the ally's later in the round says they have it)
-    expect(steed("0", true, false, choice, 40001)).toBeUndefined();
-    expect(steed("0", true, false, choice, 39000)).toBeUndefined();
-    expect(steed("0", true, true, choice)).toBeUndefined();
-    expect(steed("0", false, false, choice)).toBeUndefined();
-    expect(steed("0", true, false, 115666)).toBeUndefined();
-    expect(steed("0", true, false, 0)).toBeUndefined();
-    expect(steed("?", true, false, choice)).toBeUndefined();
+    expect(steed("0", true, false, choice, 40001)?.state ?? "unknown").toBe("unknown");
+    expect(steed("0", true, false, choice, 39000)?.state ?? "unknown").toBe("unknown");
+    expect(steed("0", true, true, choice)?.state ?? "unknown").toBe("unknown");
+    expect(steed("0", false, false, choice)?.state ?? "unknown").toBe("unknown");
+    expect(steed("0", true, false, 115666)?.state ?? "unknown").toBe("unknown");
+    expect(steed("0", true, false, 0)?.state ?? "unknown").toBe("unknown");
+    expect(steed("?", true, false, choice)?.state ?? "unknown").toBe("unknown");
   });
   it("requires witnessed opposing teams without a known alternate choice", () => {
     expect(steed()).toMatchObject({
@@ -181,10 +181,10 @@ describe("variable cooldown prefix proofs", () => {
         "opponent-relative-line:3:Player-2",
       ]),
     });
-    expect(steed("0")).toBeUndefined();
-    expect(steed("1", false)).toBeUndefined();
-    expect(steed("1", true, true)).toBeUndefined();
-    expect(steed("?")).toBeUndefined();
+    expect(steed("0")?.state ?? "unknown").toBe("unknown");
+    expect(steed("1", false)?.state ?? "unknown").toBe("unknown");
+    expect(steed("1", true, true)?.state ?? "unknown").toBe("unknown");
+    expect(steed("?")?.state ?? "unknown").toBe("unknown");
   });
 });
 
@@ -530,7 +530,8 @@ function frostBarrier() {
 }
 
 it("does not narrow the Ice Barrier allowance on paired removals alone", () => {
-  expect(frostBarrier()).toBeUndefined();
+  // the ledger's price travels with the answer, which stays unknown
+  expect(frostBarrier()).toMatchObject({ state: "unknown", code: "variable-priced", readyMs: expect.any(Number) });
 });
 
 function hoverAfterSpiral({

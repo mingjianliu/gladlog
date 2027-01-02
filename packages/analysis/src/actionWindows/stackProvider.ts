@@ -9,10 +9,15 @@
  *
  * A stretch has no answer of its own: it is asked place by place.
  */
-import type { AtomicArenaCombat, ICombatUnit } from "@gladlog/parser-compat";
+import type {
+  AtomicArenaCombat,
+  ICombatUnit,
+  ISpellEvent,
+} from "@gladlog/parser-compat";
 import { CombatUnitReaction, LogEvent } from "@gladlog/parser-compat";
 
 import { analysisDataEpoch } from "../data/ensure";
+import { keepsRange } from "../data/keepRangeCooldowns";
 import {
   ccFullDurationSeconds,
   getEnglishSpellName,
@@ -21,6 +26,7 @@ import {
 import { ENEMY_ONLY_SAVE_IDS } from "../data/spellIdLists";
 import { schoolLockedBy, spellSchoolMask } from "../data/spellSchools";
 import { isControlledPetGuid } from "../utils/cannotCastIntervals";
+import { DEATH_GRIP_ID } from "../utils/castStopEvidence";
 import { controlApplications } from "../utils/controlLifecycle";
 import { controlRestrictsSpell } from "../utils/controlLifecycle";
 import {
@@ -34,10 +40,14 @@ import {
   unitCooldownLedger,
   unitLedgerRowsOf,
 } from "../utils/cooldowns";
-import { INTERRUPT_SPELL_IDS } from "../utils/enemyInterrupts";
+import {
+  INTERRUPT_SPELL_IDS,
+  interruptCooldownSeconds,
+  interruptPressPrice,
+} from "../utils/enemyInterrupts";
 import { kickLockoutSecondsFor } from "../utils/kickLockout";
 import { logInstantOf } from "../utils/logEra";
-import { TIME_STOP_AURA_IDS } from "../utils/offListPress";
+import { isOffListPressId, TIME_STOP_AURA_IDS } from "../utils/offListPress";
 import { historyClock } from "../utils/openingHistory";
 import { ownerSaveOfPetCast } from "../utils/petPressedSaves";
 import { withPetPresses } from "../utils/petPresses";
@@ -59,6 +69,7 @@ import {
   guarded,
   guardedRead,
   type HeldApplication,
+  HIDDEN_PRESS_PRICE,
   registerStackProvider,
   ROWS_READ_MS,
   type StackAnswer,
@@ -66,6 +77,7 @@ import {
   type StackHeld,
   stackPlaceFrom,
   type StackRound,
+  STATED_PRICE,
 } from "../utils/stackReadiness";
 import { firstDeathMs } from "../utils/unitDeath";
 import { breakLedger } from "./actionBreak";
@@ -550,6 +562,37 @@ function rechargeTracked(
   );
 }
 
+/**
+ * Whether the return the ledger prices for a button may be stated: one a line
+ * prints, unless its price is known to be off (`keepRangeCooldowns.ts`).
+ * "Printed" is a row of [RES]'s own ledger, or a button a [PRESS] line dates
+ * (`isOffListPressId`; 683 logs: no press of one with a fixed cooldown came
+ * sooner, 0 of 4,476), or one of the buttons [RES] adds to its ledger for the
+ * owner and [KICK] dates: the interrupts and Death Grip (`resUtilityCds.ts`).
+ */
+function statesReturn(
+  { combat }: RoundRead,
+  { unit }: UnitState,
+  ids: readonly string[],
+  past: ISpellEvent | undefined,
+): boolean {
+  if (ids.some((id) => keepsRange(id, unit.spec))) return false;
+  const kick = ids.find((id) => INTERRUPT_SPELL_IDS.includes(id));
+  const printed =
+    !!kick ||
+    ids.some((id) => id === DEATH_GRIP_ID || isOffListPressId(id)) ||
+    unitCooldownLedger(unit, combat).some((cd) => ids.includes(cd.spellId));
+  if (!printed) return false;
+  // an interrupt that may have paid for itself: only once the log settles it
+  const priceS = kick && interruptCooldownSeconds(kick, unit);
+  return (
+    !kick ||
+    (!!past &&
+      !!priceS &&
+      interruptPressPrice(unit, kick, past.timestamp, priceS).settled)
+  );
+}
+
 function cooldownOf(
   read: RoundRead,
   state: UnitState,
@@ -561,6 +604,7 @@ function cooldownOf(
   const spellId = pressed?.id ?? asked;
   // the row's id is the canonical one for an alias of the same button
   const family = familyOf(read, spellId);
+  const ids = [asked, spellId, family];
   const row = state.rows.find((x) => x.id === spellId || x.id === family);
   const past = state.casts.get(spellId)?.at(-1);
   const said = state.cooldown(spellId, ms, row, past, target);
@@ -589,8 +633,20 @@ function cooldownOf(
       said: { state: down, ...why },
     });
     if (verdict) answer = verdict;
-    else if (!rechargeTracked(read, state, [asked, spellId, family]))
+    else if (
+      !rechargeTracked(read, state, ids) &&
+      !statesReturn(read, state, ids, past)
+    )
       answer = { state: "unknown", code: "recharge-untracked" };
+  }
+  if (answer.code === said.code && said.priced) {
+    const { readyMs, code } = said.priced;
+    answer = code === HIDDEN_PRESS_PRICE || !statesReturn(read, state, ids, past)
+      ? { state: "unknown", code }
+      : // (one of several charges pressed: another is in hand)
+        readyMs > ms
+        ? { state: "down", code: STATED_PRICE, readyMs }
+        : { state: "ready", code: STATED_PRICE };
   }
   if (answer.state === "unknown" && ACTION_STACK_FLAGS.foeOpening) {
     const code = state.foeOpening(spellId, ms);

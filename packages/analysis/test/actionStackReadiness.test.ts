@@ -67,12 +67,14 @@ import {
   type Readiness,
   reading,
   registerStackProvider,
+  returnToSay,
   type Say,
   type StackAnswer,
   type StackAsk,
   stackCounts,
   type StackCut,
   stackHolds,
+  STATED_PRICE,
   stackProvider,
   stackRoundOf,
   stackRoundOfUnit,
@@ -370,6 +372,68 @@ describe("冷却(A 臂)", () => {
     // the ledger's own are untouched
     const own = { ...rogue, spellCastEvents: [cast(VIAL, 10)] };
     expect(ask(round(own), VIAL, 20).state).toBe("down");
+  });
+  // Shroud of Concealment: nothing tracks it, a [PRESS] line dates it (ruling 39)
+  it("不追踪、但 [PRESS] 会印转好时刻的固定冷却:按下后就是没好", () => {
+    use("A");
+    const combat = round({ ...rogue, spellCastEvents: [cast("114018", 10)] });
+    expect(ask(combat, "114018", 10.001).state).toBe("down");
+    expect(ask(combat, "114018", 60).state).toBe("down");
+  });
+  // Outlaw: Killing Spree is dated by a [PRESS] line; so is Sprint, but its
+  // price is known to be off; Blade Flurry is printed nowhere
+  it("会变的冷却刚按下那一刻:[PRESS] 会印的说没好并带时刻,名单内和不印的照旧不知道", () => {
+    use("A");
+    const outlaw = (id: string) =>
+      ask(
+        round({
+          ...rogue,
+          spec: CombatUnitSpec.Rogue_Outlaw,
+          spellCastEvents: [cast(id, 10)],
+        }),
+        id,
+        10.001,
+      );
+    expect(outlaw("51690")).toEqual({
+      state: "down",
+      code: "priced-return",
+      readyMs: expect.any(Number),
+    });
+    // (an interrupt and Death Grip are on [RES] beside the ledger's own)
+    const knight = round({
+      spec: CombatUnitSpec.DeathKnight_Unholy,
+      class: CombatUnitClass.DeathKnight,
+      info: { teamId: "0", talents: [{ id1: 76044, id2: 96172, count: 1 }] },
+      spellCastEvents: [cast("49576", 10)],
+    });
+    expect(ask(knight, "49576", 12).state).toBe("down");
+    for (const id of ["2983", "13877"])
+      expect(outlaw(id)).toEqual({
+        state: "unknown",
+        code: "variable-just-pressed",
+      });
+  });
+  // 42 logs' [KICK] lines: a Solar Beam that landed has no cast row, and the
+  // line read "back" at the kick's own second; Voidblade is reset right after
+  it("「back m:ss」:行动栈没看见那次按键就不说;随后重置了用台账整回合的时刻", () => {
+    use("D", { unknown: "drop" });
+    const real = stackProvider();
+    const unit = round({ ...rogue, spellCastEvents: [cast(VIAL, 10)] }).units[HERO]!;
+    const PRESS = START + 10_000;
+    const says = (a: StackAnswer, ledgerBackMs: number) => {
+      registerStackProvider({ ...real, cooldown: () => a });
+      try {
+        return returnToSay(ledgerBackMs, unit, VIAL, PRESS);
+      } finally {
+        registerStackProvider(real);
+      }
+    };
+    const ready = { state: "ready", code: "x" } as const;
+    expect(says(ready, PRESS + 60_000)).toBeNull();
+    expect(says(ready, PRESS)).toBe(PRESS);
+    const priced = { state: "down", code: STATED_PRICE, readyMs: PRESS + 30_000 } as const;
+    expect(says(priced, PRESS)).toBe(PRESS);
+    expect(says({ state: "unknown", code: "x" }, PRESS + 60_000)).toBeNull();
   });
   // 687 logs, 2,402 pairs of presses: never sooner than this inside a round
   it("徽章不在旧台账里,但冷却对过日志:没好就是没好,治疗 90 秒、输出 120 秒", () => {

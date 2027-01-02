@@ -772,6 +772,7 @@ Holy Fire（GH #251，T332）由 `buildAuraIntervalsUncached` 定价：Empyreal 
 | 单位当时是否活着能按 | `packages/analysis/src/utils/stackReadiness.ts` → `aliveReading` | 死亡与救人的读者 | — |
 | 公共冷却是否空着 | `packages/analysis/src/utils/stackReadiness.ts` → `gcdReading` | `filterIntentGuardEvidence` | C 臂 |
 | 队友是否在距离和视线内 | `packages/analysis/src/utils/stackReadiness.ts` → `reachReading` | 救人与驱散候选 | D 臂 |
+| 行动栈能不能直接说出冷却台账算出的转好时刻,还是保留台账的范围 | `packages/analysis/src/data/keepRangeCooldowns.ts` → `keepsRange` | `actionWindows/stackProvider.ts`(`statesReturn`)、`context/resourceSnapshot.ts`([RES] 的 `cd:`) | 第 39 条裁决(2027-01-01):会印的按钮只说一个时刻,除非已知它算不准。关栈时两处都不读它 |
 | 未证实的指控对菜单做什么 | `packages/analysis/src/analysis/accusedButtons.ts` → `applyUnknownPolicy` | 做好的候选菜单 | 只在最后做一次;不递补名额。卡片在指控之外说到别人的按钮(`CandidateEvent.handClaims`:「在转」按 `MAYBE` 核,「被控时能按」按 `PROVEN` 核),未证就撤掉这一句,卡留着 |
 | 证实的「没有可按的」:把每个未知都当在手,仍然成立 | `packages/analysis/src/utils/stackReadiness.ts` → `MAYBE` | 卡片的 `handClaims` | — |
 | 栈答「不知道」的按钮,还说不说 | `packages/analysis/src/utils/stackReadiness.ts` → `untold` | `[RES]`、KILL ATTEMPTS、打断、目标档位 | `drop` 下两张列表都不列(用户裁决 2026-12-31);关栈或 `accuse` 时从不 |

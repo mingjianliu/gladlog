@@ -2,6 +2,7 @@
  * User ruling 2026-12-31: a button whose state is not known is on neither list
  * of a [RES] row — `rdy:` and `cd:` each say something nothing shows.
  */
+import { CombatUnitSpec } from "@gladlog/parser-compat";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { setActionStack } from "../src/actionWindows/enable";
@@ -14,6 +15,8 @@ import type { DeferredSnapshot } from "../src/context/timelineSections/ctx";
 import { resolveDeferredSnapshots } from "../src/context/timelineSections/resolveSnapshots";
 import { ensureAnalysisData } from "../src/data/ensure";
 import {
+  HIDDEN_PRESS_PRICE,
+  PRICED_RETURN,
   registerStackProvider,
   type StackAnswer,
   stackProvider,
@@ -155,5 +158,58 @@ describe("[RES]:状态不知道的技能整项不印", () => {
     );
     expect(got[1]).toContain(`+${NAME}`);
     expect(resUntoldRows).toBe(0);
+  });
+
+  // ruling 39: a printed button states one return, the round's own, unless its
+  // price is known to be off; then the ledger's range is what the row keeps
+  describe("算出了转好时刻的技能", () => {
+    const usePriced = (answer: StackAnswer, spellId: string, hidden = false) => {
+      restore();
+      const u = use("drop", () => answer.state);
+      registerStackProvider({
+        ...stackProvider(),
+        cooldown: (_r, _u, spell) =>
+          spell === CLOAK ? { state: "ready", code: "x" } : answer,
+      });
+      // back 90 s after the press by the price, from 10 s on by the floor
+      Object.assign(u.cd, {
+        spellId,
+        cooldownSeconds: 90,
+        earliestCooldownSeconds: 30,
+      });
+      if (hidden) u.cd.casts = [{ ...u.cd.casts[0]!, timedAtLatest: true }];
+      u.owner.spec = CombatUnitSpec.Mage_Frost;
+      return [20, 60].map((t) => rows(u, [t]).rows[0]!);
+    };
+    const unknown = { state: "unknown", code: PRICED_RETURN } as const;
+    const down = { state: "down", code: "priced-return" } as const;
+    const [RAY, ORB] = ["205021", "84714"];
+
+    it("名单外、栈说在冷却:只印一个时刻,不印范围也不印上限", () => {
+      const got = usePriced(down, ORB);
+      expect(got[0]).toContain(`${NAME}(80s)`);
+      expect(got[1]).not.toMatch(/≤|–/);
+    });
+    it("名单外、栈不知道:照旧整项不印", () => {
+      for (const r of usePriced(unknown, ORB)) expect(r).not.toContain(NAME);
+    });
+    it("名单内:旧台账印范围就留范围,印上限就留上限", () => {
+      const got = usePriced(unknown, RAY);
+      expect(got[0]).toContain(`${NAME}(20–80s)`);
+      expect(got[1]).toContain("≤40s");
+      expect(usePriced(down, RAY)[0]).toContain(`${NAME}(20–80s)`);
+    });
+    it("寒冰护体只在有「推定的按键」的回合留范围,别的回合只印一个时刻", () => {
+      const BARRIER = "11426";
+      expect(usePriced(down, BARRIER)[0]).toContain(`${NAME}(80s)`);
+      const hidden = { state: "unknown", code: HIDDEN_PRESS_PRICE } as const;
+      expect(usePriced(hidden, BARRIER, true)[0]).toContain(`${NAME}(20–80s)`);
+      expect(usePriced(down, BARRIER, true)[0]).toContain(`${NAME}(20–80s)`);
+      expect(usePriced(hidden, ORB, true)[0]).not.toContain(NAME);
+    });
+    it("名单内、别的原因不知道:仍不印", () => {
+      for (const r of usePriced({ state: "unknown", code: "x" }, RAY))
+        expect(r).not.toContain(NAME);
+    });
   });
 });

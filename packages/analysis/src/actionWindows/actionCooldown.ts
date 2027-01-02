@@ -579,8 +579,9 @@ export function buildActionCooldown(
       code: string,
       reason: string,
     ): AlternativeConstraint {
+      let priced: AlternativeConstraint["priced"];
       if (state === "unknown") {
-        const probe =
+        const found =
           code === "opening" ||
           code === "trinket-opening" ||
           code === "lockout" ||
@@ -600,6 +601,10 @@ export function buildActionCooldown(
                   ].includes(code) || (code === "unmatched" && id === "17")
                 ? identity(id, ms, past, code, cleanSince(ms), r)
                 : undefined;
+        // (a price is no answer: it goes along with the one below)
+        if (found && "readyMs" in found && typeof found.readyMs === "number")
+          priced = { code: found.code, readyMs: found.readyMs };
+        const probe = priced ? undefined : found;
         // A first press of the other shield form already spent this
         // pool. Only inherit a verified denial, never its button identity
         // or a positive timer reading. Keep independent form evidence.
@@ -662,7 +667,15 @@ export function buildActionCooldown(
             refs: [...refs, ...probe.refs],
           };
       }
-      return { key: "cooldown", state, reason, refs, required: true, code };
+      return {
+        key: "cooldown",
+        state,
+        reason,
+        refs,
+        required: true,
+        code,
+        ...(priced && { priced }),
+      };
     }
     const trinket = id === MEDALLION_SPELL_ID;
     let r = read;

@@ -260,10 +260,10 @@ it("圣疗术在完整天赋与实效下预付两种武装的全部可见机会"
     }, begin + Number(gap));
   }
   expect(checkAt(110000)).toMatchObject({ state: "restricted", code: "armament-opportunities" });
-  expect(checkAt(110000, true)).toBeUndefined();
-  expect(checkAt(110000, false, 0, true)).toBeUndefined();
+  expect(checkAt(110000, true)?.state ?? "unknown").toBe("unknown");
+  expect(checkAt(110000, false, 0, true)?.state ?? "unknown").toBe("unknown");
   expect(checkAt(110000, false, 110000)?.code).toBe("armament-opportunities");
-  expect(checkAt(110000, false, 109999)).toBeUndefined();
+  expect(checkAt(110000, false, 109999)?.state ?? "unknown").toBe("unknown");
   expect(checkAt(117099)?.code).toBe("armament-opportunities");
-  expect(checkAt(117100)).toBeUndefined();
+  expect(checkAt(117100)?.state ?? "unknown").toBe("unknown");
 });

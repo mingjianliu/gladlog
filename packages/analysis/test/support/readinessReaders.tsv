@@ -103,6 +103,7 @@ analysis/src/context/resourceSnapshot.ts#chargeSuffixes	cooldown	chargesReadyCou
 analysis/src/context/resourceSnapshot.ts#chargeSuffixes	cooldown	resReadinessOf	1	stack	
 analysis/src/context/resourceSnapshot.ts#chargesReadyCount	cooldown	cdChargesReadyAt	1	ledger	its number is printed where the stack has the button down too (`returnToSay`, `downUndated`)
 analysis/src/context/resourceSnapshot.ts#isUntold	cooldown	resReadinessOf	2	stack	
+analysis/src/context/resourceSnapshot.ts#keptRange	cooldown	resReadinessOf	1	stack	the range the ledger prints, of one the stack has only a price for that is known to be off
 analysis/src/context/resourceSnapshot.ts#positionalOutOfReachNames	reach	positionalWallReach	1	fact	geometry of its own, not asked of the stack (positions: nearest or interpolated samples, later ones too). No sample: stays on the row: only `out-of-reach` takes it off
 analysis/src/context/resourceSnapshot.ts#remainingText	cooldown	cdLatestRemainingSeconds	1	ledger	its number is printed where the stack has the button down too (`returnToSay`, `downUndated`)
 analysis/src/context/resourceSnapshot.ts#remainingText	cooldown	cdMaybeAvailableAt	1	ledger	its number is printed where the stack has the button down too (`returnToSay`, `downUndated`)
@@ -337,7 +338,7 @@ analysis/src/utils/enemyInterrupts.ts#interruptCooldownRemainingMs	fallback	STAN
 analysis/src/utils/enemyInterrupts.ts#interruptCooldownRemainingMsFromCasts	cooldown	chargeStateAt	1	ledger	`today`, beside the stack's answer
 analysis/src/utils/enemyInterrupts.ts#interruptLedgerRemainingMs	cooldown	interruptModelAt	1	ledger	`today`, beside the stack's answer
 analysis/src/utils/enemyInterrupts.ts#interruptModelAt	cooldown	unitCooldownExactAt	1	ledger	`today`, beside the stack's answer
-analysis/src/utils/enemyInterrupts.ts#interruptPressCooldownSeconds	cooldown	sum	1	model	what the ledger and the stack are both built on
+analysis/src/utils/enemyInterrupts.ts#interruptPressPrice	cooldown	sum	1	model	what the ledger and the stack are both built on
 analysis/src/utils/enemyInterrupts.ts#interruptReadySinceMs	cooldown	interruptCooldownRemainingMs	1	stack	
 analysis/src/utils/enemyInterrupts.ts#interruptReadySinceMs	cooldown	interruptModelAt	1	ledger	`today`, beside the stack's answer
 analysis/src/utils/enemyInterrupts.ts#interruptReadySinceMsFromCasts	cooldown	chargeAvailabilityTransitions	1	ledger	`today`, beside the stack's answer

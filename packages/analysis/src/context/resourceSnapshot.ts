@@ -9,6 +9,7 @@ import {
 } from "../data/castEffectAuras";
 import { CHANNELED_SPELL_IDS } from "../data/channeledGenerated";
 import { isHasteScaledCooldown } from "../data/hasteScaledCooldowns";
+import { keepsRange } from "../data/keepRangeCooldowns";
 import { spellEffectData } from "../data/spellEffectData";
 import { auraMasteryKitTag } from "../utils/auraMasteryBranch";
 import {
@@ -75,7 +76,7 @@ import { fmtTime, toRenderSecond } from "../utils/renderGrid";
 import { affordableAt, type ManaFallback } from "../utils/resourceAt";
 import type { RosterSides } from "../utils/rosterSide";
 import { playableEndMs } from "../utils/roundEnd";
-import { dropsUnknown, holderOf, PROVEN, type Readiness, readTogether, STANDING, untold } from "../utils/stackReadiness";
+import { dropsUnknown, HIDDEN_PRESS_PRICE, holderOf, PRICED_RETURN, PROVEN, type Readiness, readTogether, STANDING, untold } from "../utils/stackReadiness";
 import { getPvpToolkit } from "../utils/talentBehaviors";
 import { unitLogInstant } from "../utils/talents";
 import { DEATH_CASCADE_MS, isDeadAt } from "../utils/unitDeath";
@@ -728,7 +729,13 @@ function remainingText(
   if (r?.said === "down" && r.today && r.readyMs && start !== undefined)
     return `${Math.max(1, Math.ceil((r.readyMs - start) / 1000 - timeSeconds))}s`;
   const latest = cdLatestRemainingSeconds(cd, timeSeconds);
-  if (cdMaybeAvailableAt(cd, timeSeconds)) return `≤${latest}s`;
+  // the stack states one return, the round's own, unless the button's price is
+  // known to be off (ruling 39)
+  const stated =
+    r?.said === "down" &&
+    r.code !== "ledger" &&
+    !keepsRange(cd.spellId, holder?.spec, cd.casts);
+  if (!stated && cdMaybeAvailableAt(cd, timeSeconds)) return `≤${latest}s`;
   // T111 / R47: a cooldown the holder's spec scales by haste (DB2 aura 416)
   // is back sooner than the unhasted model by an amount the log does not
   // state — only the upper bound is a fact
@@ -742,7 +749,7 @@ function remainingText(
     cdRealisedSecondsUntilReady(cd, timeSeconds),
   );
   const soonest =
-    cd.earliestCooldownSeconds === undefined
+    stated || cd.earliestCooldownSeconds === undefined
       ? realised
       : Math.min(
           realised,
@@ -760,7 +767,9 @@ function remainingText(
   return observed !== undefined
     ? observedCooldownReturnText(observed)
     : soonest < latest
-      ? `${soonest}–${latest}s`
+      ? stated
+        ? `${soonest}s`
+        : `${soonest}–${latest}s`
       : `${latest}s`;
 }
 
@@ -872,9 +881,26 @@ const isUntold = (
   timeSeconds: number,
 ) =>
   !e.holderDead &&
+  !keptRange(e, timeSeconds) &&
   (untold(resReadinessOf(e.cd, timeSeconds)) ||
     downUndated(resReadinessOf(e.cd, timeSeconds)) ||
     untoldUnpressed(e.cd, timeSeconds));
+
+/** A button whose price is known to be off keeps the ledger's range where the
+ * stack has nothing but that price: `(a–Ns)` and `(≤Ns)` both say it may be
+ * back sooner. One the ledger gives a single second stays untold. */
+const keptRange = (
+  { cd, holder }: ReturnType<typeof everyResCd>[number],
+  timeSeconds: number,
+): boolean => {
+  const r = resReadinessOf(cd, timeSeconds);
+  return (
+    (r?.code === PRICED_RETURN || r?.code === HIDDEN_PRESS_PRICE) &&
+    !r.today &&
+    cd.earliestCooldownSeconds !== undefined &&
+    keepsRange(cd.spellId, holder?.spec, cd.casts)
+  );
+};
 
 /** Shown to be down where the ledger had it back, and by nothing that says
  * when it returns: `cd:` has no seconds to print for it. */
