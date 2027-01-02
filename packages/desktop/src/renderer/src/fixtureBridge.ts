@@ -443,6 +443,16 @@ export function installFixtureBridge(): void {
       },
       async cancel(): Promise<void> {},
     },
+    coach: {
+      available: async () => true,
+      list: async () => [],
+      get: async () => null,
+      remove: async () => {},
+      ask: async () => ({ status: "unsupported" }),
+      stop: async () => {},
+      onProgress: () => () => {},
+      onChange: () => () => {},
+    },
   };
 
   // Assign mock to window

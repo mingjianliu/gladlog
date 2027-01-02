@@ -23,6 +23,7 @@ import { type BugReportInput, createBugReport } from "./bugReport";
 import { detectCliForBackend } from "./cliDetect";
 import type { createCoachChatService } from "./coachChat";
 import type { CompareInput, CompareService } from "./compare";
+import type { GlobalCoach } from "./globalCoach";
 import { importLogFiles } from "./importLogs";
 import { effectiveLanguage } from "./language";
 import type { LearningService } from "./learning";
@@ -119,6 +120,8 @@ export function registerIpc(deps: {
    *  split as compare/analysis/learning. */
   updater: Pick<UpdaterService, "getState" | "check" | "install">;
   chat: CoachChatService;
+  /** The coach across matches; progress and answers are pushed (index.ts). */
+  coach: GlobalCoach;
   icons: { get(name: string): Promise<string | null> };
   /** main.log sink for the `[open]` stage line (T93). */
   logInfo?: (line: string) => void;
@@ -576,4 +579,14 @@ export function registerIpc(deps: {
   ipcMain.handle("gladlog:chat:cancel", (_e, matchId: string) =>
     deps.chat.cancel(String(matchId)),
   );
+  ipcMain.handle("gladlog:coach:available", () => deps.coach.available());
+  ipcMain.handle("gladlog:coach:list", () => deps.coach.list());
+  ipcMain.handle("gladlog:coach:get", (_e, id: string) =>
+    deps.coach.get(String(id)),
+  );
+  ipcMain.handle("gladlog:coach:remove", (_e, id: string) =>
+    deps.coach.remove(String(id)),
+  );
+  ipcMain.handle("gladlog:coach:ask", (_e, input) => deps.coach.ask(input));
+  ipcMain.handle("gladlog:coach:stop", () => deps.coach.stop());
 }

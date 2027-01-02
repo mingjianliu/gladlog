@@ -27,6 +27,10 @@ import {
 } from "./detectWowDir";
 import { applyE2eEnv } from "./e2eEnv";
 import { exportReportImage } from "./exportImage";
+import { createGlobalCoach } from "./globalCoach";
+import { type CoachDbClient, createCoachDbClient } from "./globalCoachDbClient";
+import { spawnCoachDb } from "./globalCoachDbProcess";
+import { createCoachStore } from "./globalCoachStore";
 import { createIconCache } from "./iconCache";
 import { registerIpc } from "./ipc";
 import {
@@ -101,6 +105,7 @@ const page = () => liveWindow(win);
 let lastStatus: LogsStatusSnapshot | null = null;
 let quitting = false;
 let matchFacts: MatchFactsService | null = null;
+let coachDb: CoachDbClient | null = null;
 const quarantined: string[] = [];
 
 const userData = () => app.getPath("userData");
@@ -469,6 +474,7 @@ app.on("before-quit", () => {
   updaterService?.dispose();
   quitting = true; // 让 sidecar 回填在两场之间收手
   matchFacts?.stop();
+  coachDb?.stop();
 });
 
 function createWindow(): BrowserWindow {
@@ -743,6 +749,18 @@ else {
       getSettings: effectiveSettings,
       matchesDir: join(userData(), "matches"),
     });
+    coachDb = createCoachDbClient({ spawn: spawnCoachDb });
+    const globalCoach = createGlobalCoach({
+      getSettings: effectiveSettings,
+      matchesDir: join(userData(), "matches"),
+      matches: () => store.list(),
+      dirOf: (id) => store.dirOf(id),
+      store: createCoachStore(join(userData(), "coach")),
+      db: coachDb,
+      log: (line) => log.info(line),
+      onProgress: (p) => page()?.webContents.send("gladlog:coach:progress", p),
+      onChange: (c) => page()?.webContents.send("gladlog:coach:change", c),
+    });
     const icons = createIconCache({
       cacheDir: join(app.getPath("userData"), "icons"),
       // No network under E2E (visual regression): see iconCache's offline comment.
@@ -828,6 +846,7 @@ else {
       analysis,
       learning,
       chat: coachChat,
+      coach: globalCoach,
       icons,
       exportImage: (opts) =>
         exportReportImage({

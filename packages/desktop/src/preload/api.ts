@@ -13,6 +13,13 @@ import type { GladlogSettings } from "../main/settingsStore";
 import type { UpdateState } from "../main/updater";
 import type { AnalysisStageEvent, AnalysisStep } from "../shared/analysisStage";
 import type { ChatEvidence } from "../shared/chatProtocol";
+import type {
+  CoachAsk,
+  CoachAskResult,
+  CoachConversationSummary,
+  CoachConversationView,
+  CoachProgress,
+} from "../shared/globalCoach";
 import type { Language } from "../shared/i18n/index";
 import type { ManagedObsPrefs } from "../shared/managedObsPrefs";
 import type { OpenTraceIo, OpenTraceRecord } from "../shared/openTrace";
@@ -476,6 +483,20 @@ export interface GladlogApi {
       evidence?: ChatEvidence;
     }): Promise<ChatSendResult>;
     cancel(matchId: string): Promise<void>;
+  };
+  /** The coach that answers across matches. */
+  coach: {
+    /** Is there a backend to ask: a local CLI, or an API with its key? */
+    available(): Promise<boolean>;
+    /** The latest first. */
+    list(): Promise<CoachConversationSummary[]>;
+    get(id: string): Promise<CoachConversationView | null>;
+    remove(id: string): Promise<void>;
+    /** Returns once the question is stored; the answer comes as `onChange`. */
+    ask(input: CoachAsk): Promise<CoachAskResult>;
+    stop(): Promise<void>;
+    onProgress(cb: (p: CoachProgress) => void): () => void;
+    onChange(cb: (c: CoachConversationView) => void): () => void;
   };
   /** Cross-match learning (spec 2026-07-26): rule reads, state, manual
    * consolidation. */

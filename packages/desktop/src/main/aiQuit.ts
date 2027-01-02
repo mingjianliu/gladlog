@@ -39,6 +39,7 @@ export const FREE_TO_ASK = [
   "comparison",
   "window analysis",
   "coach chat",
+  "global coach",
   "learning again",
 ] as const;
 const free: Permit = { may: () => true };

@@ -35,6 +35,7 @@ function minimalDeps(readRawText: (id: string) => Promise<string | null>) {
     recorder: {} as never,
     updater: {} as never,
     chat: {} as never,
+    coach: {} as never,
     installObs: vi.fn(),
     getObsInstallState: () => ({ installed: false, platformSupported: false }),
     listAudioDevices: async () => ({ output: [], input: [] }),

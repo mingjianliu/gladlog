@@ -43,6 +43,8 @@ export const API_MAX_TOKENS = {
   window: 32_000,
   /** Coach chat seeding reply. */
   coachChat: 32_000,
+  /** One reply of the coach across matches: queries, or the answer. */
+  globalCoach: 32_000,
   /** Self-learning rule distillation. */
   learning: 32_000,
   /** Compare commentary (exemplar-led). */

@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, webFrame } from "electron";
 
 import type { AnalysisStageEvent } from "../shared/analysisStage";
+import type { CoachConversationView, CoachProgress } from "../shared/globalCoach";
 import type { Language } from "../shared/i18n/index";
 import { OPEN_TRACE_CHANNEL, type OpenTraceIo } from "../shared/openTrace";
 // Consumer-side parsing of the direct doc-bytes path: implementation and notes
@@ -218,6 +219,16 @@ const api: GladlogApi = {
     getState: (matchId) => ipcRenderer.invoke("gladlog:chat:getState", matchId),
     send: (input) => ipcRenderer.invoke("gladlog:chat:send", input),
     cancel: (matchId) => ipcRenderer.invoke("gladlog:chat:cancel", matchId),
+  },
+  coach: {
+    available: () => ipcRenderer.invoke("gladlog:coach:available"),
+    list: () => ipcRenderer.invoke("gladlog:coach:list"),
+    get: (id) => ipcRenderer.invoke("gladlog:coach:get", id),
+    remove: (id) => ipcRenderer.invoke("gladlog:coach:remove", id),
+    ask: (input) => ipcRenderer.invoke("gladlog:coach:ask", input),
+    stop: () => ipcRenderer.invoke("gladlog:coach:stop"),
+    onProgress: sub<CoachProgress>("gladlog:coach:progress"),
+    onChange: sub<CoachConversationView>("gladlog:coach:change"),
   },
   learning: {
     getRules: () => ipcRenderer.invoke("gladlog:learning:getRules"),

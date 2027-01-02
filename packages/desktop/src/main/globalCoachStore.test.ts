@@ -50,7 +50,7 @@ const talk = (n: number, o: Partial<CoachConversation> = {}): CoachConversation 
   session: null,
   ledger: emptyCoachLedger(),
   turns: [turn()],
-  transcript: [{ role: "user", content: "x" }],
+  transcript: [{ turnId: "t", role: "user", content: "x" }],
   ...o,
 });
 

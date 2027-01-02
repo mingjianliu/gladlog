@@ -85,11 +85,15 @@ export interface CoachTurn {
 
 /** One message between the app and the model. */
 export interface CoachMessage {
+  /** The question it belongs to. */
+  turnId: string;
   role: "user" | "assistant";
   content: string;
   /** What the Anthropic API returned for this reply, thinking included. Sent
    * back unchanged, and only to the model that wrote it. */
   blocks?: unknown[];
+  /** With `blocks`: the model that wrote them. */
+  model?: string;
 }
 
 export interface CoachConversation {
@@ -110,6 +114,35 @@ export interface CoachConversation {
   /** Brought over from a single-match chat. */
   importedFrom?: string;
 }
+
+/** What the page gets: not what the model was told. */
+export type CoachConversationView = Omit<
+  CoachConversation,
+  "transcript" | "session"
+>;
+
+export interface CoachProgress {
+  id: string;
+  phase: "loading" | "thinking" | "querying" | "checking";
+  /** Replies so far, this one included. */
+  step: number;
+}
+
+export interface CoachAsk {
+  /** null = a new conversation. */
+  id: string | null;
+  question: string;
+  scope: CoachScope;
+  /** Ask this stopped or failed question again, in its place. */
+  retry?: string;
+}
+export type CoachAskResult =
+  | { status: "started"; id: string; turnId: string }
+  /** Another question is being answered. */
+  | { status: "busy" }
+  /** No local CLI chosen and no API key. */
+  | { status: "unsupported" }
+  | { status: "invalid" };
 
 /** A conversation in the list. */
 export interface CoachConversationSummary {
@@ -146,3 +179,10 @@ export function nameHider(ledger: CoachLedger): (text: string) => string {
   );
   return (text) => text.replace(re, (m) => tag.get(m.toLowerCase()) ?? m);
 }
+
+/** Tags back to names. A tag nobody has stays as it is. */
+export const showNames = (text: string, ledger: CoachLedger): string =>
+  text.replace(/\{p(\d+)\}/g, (tag, n: string) => {
+    const name = ledger.players[Number(n) - 1]?.name;
+    return name ? shortName(name) : tag;
+  });

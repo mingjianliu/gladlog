@@ -1,4 +1,7 @@
-import type { MessageStreamEvent } from "@anthropic-ai/sdk/resources/messages";
+import type {
+  ContentBlockParam,
+  MessageStreamEvent,
+} from "@anthropic-ai/sdk/resources/messages";
 
 import { AI_CALL_TIMEOUT_MS, AI_STALL_MS } from "./aiBudgets";
 import { AiError } from "./aiErrors";
@@ -34,6 +37,16 @@ export async function stopAllAiActivity(): Promise<void> {
 
 export { PROMPT_VERSION } from "../shared/promptVersion";
 
+export interface AiMessage {
+  /** "assistant" only for a backend that is sent the whole conversation (an
+   * API): a CLI joins what it gets into one prompt. */
+  role: "user" | "assistant";
+  content: string;
+  /** An Anthropic reply as it came, thinking included: sent in place of
+   * `content`. */
+  blocks?: unknown[];
+}
+
 export interface AnthropicLike {
   stream(params: {
     model: string;
@@ -41,7 +54,10 @@ export interface AnthropicLike {
     /** Coach persona + output-language instruction (backlog #1); local backends
      * prepend it to the prompt. */
     system?: string;
-    messages: { role: "user"; content: string }[];
+    messages: AiMessage[];
+    /** Anthropic API only: this conversation goes on. What is sent is cached
+     * for the next request, and the reply's `blocks` come at the end. */
+    ongoing?: boolean;
     /** coach chat (2026-08-02 spec): claudeCli only -- the caller generates a
      * UUID, the factory appends `--session-id <hint>` and yields
      * {sessionId: hint} after the text. */
@@ -58,6 +74,10 @@ export interface AnthropicLike {
     /** The answer, or the next piece of it. */
     delta?: string;
     sessionId?: string;
+    /** `ongoing`: the whole reply, to be sent back as it is. */
+    blocks?: unknown[];
+    /** `ongoing`: tokens of this request. */
+    usage?: { input: number; cached: number; written: number; output: number };
     /** Text as it is being written, from a backend that gives the answer whole
      * at the end: it shows that the call is alive, and may not be part of the
      * answer. Never to be kept. */
@@ -103,7 +123,7 @@ import {
 } from "../shared/aiModels";
 import type { Language } from "../shared/i18n/index";
 
-interface AiClientSettings {
+export interface AiClientSettings {
   anthropicApiKey: string | null;
   deepseekApiKey?: string | null;
   aiBackend?: AiBackend | null;
@@ -158,13 +178,7 @@ async function before<T>(work: Promise<T>, deadline: number): Promise<T> {
  * ends the iteration: anything else throws. */
 export function realClientFactory(key: string): AnthropicLike {
   return {
-    async *stream(params: {
-      model: string;
-      max_tokens: number;
-      system?: string;
-      messages: { role: "user"; content: string }[];
-      signal?: AbortSignal;
-    }): AsyncIterable<{ delta?: string }> {
+    async *stream(params) {
       const { Anthropic } = await import("@anthropic-ai/sdk");
       const refused = new AbortController();
       const client = new Anthropic({
@@ -186,7 +200,11 @@ export function realClientFactory(key: string): AnthropicLike {
           model: params.model,
           max_tokens: params.max_tokens,
           ...(params.system ? { system: params.system } : {}),
-          messages: params.messages,
+          ...(params.ongoing ? { cache_control: { type: "ephemeral" } } : {}),
+          messages: params.messages.map((m) => ({
+            role: m.role,
+            content: (m.blocks as ContentBlockParam[] | undefined) ?? m.content,
+          })),
         },
         {
           signal: AbortSignal.any([
@@ -236,6 +254,21 @@ export function realClientFactory(key: string): AnthropicLike {
             `Anthropic stream ended early (${whole ? stopReason : "no message_stop"})`,
             stopReason === "refusal" ? "unknown" : "cutOff",
           );
+        if (params.ongoing) {
+          const { content, usage } = await before(
+            stream.finalMessage(),
+            deadline,
+          );
+          yield {
+            blocks: content,
+            usage: {
+              input: usage.input_tokens,
+              cached: usage.cache_read_input_tokens ?? 0,
+              written: usage.cache_creation_input_tokens ?? 0,
+              output: usage.output_tokens,
+            },
+          };
+        }
       } finally {
         // Ensure the underlying HTTP stream is torn down when the consumer
         // breaks early (cancellation)

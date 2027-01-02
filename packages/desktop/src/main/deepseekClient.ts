@@ -214,7 +214,10 @@ export function deepseekClientFactory(
                 ...(params.system
                   ? [{ role: "system", content: params.system }]
                   : []),
-                ...params.messages,
+                ...params.messages.map(({ role, content }) => ({
+                  role,
+                  content,
+                })),
               ],
             }),
             signal: controller.signal,

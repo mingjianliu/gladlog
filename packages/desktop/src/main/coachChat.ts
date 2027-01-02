@@ -29,6 +29,7 @@ import {
 import { API_MAX_TOKENS } from "./aiBudgets";
 import { byClick } from "./aiQuit";
 import { type AnalysisResult, selfReviewMatches } from "./analysis";
+import { startCliSession } from "./cliSession";
 import {
   chatEventMenu,
   citedByTurn,
@@ -269,30 +270,18 @@ export function createCoachChatService(deps: {
         : []),
       `The user now asks: ${withAnalysisBlockInstruction(p.question)}`,
     ].join("\n");
-    const client = seedClient(p.backend, p.cmd, p.lang);
-    const hint = p.backend === "claudeCli" ? randomUUID() : undefined;
-    let reply = "";
-    let sessionId: string | undefined;
-    for await (const ev of client.stream({
+    const { sessionId, reply } = await startCliSession({
+      client: seedClient(p.backend, p.cmd, p.lang),
+      backend: p.backend,
       model: p.model,
-      max_tokens: API_MAX_TOKENS.coachChat,
       // Follow-up chat is rendered as Markdown in the bubble (derive/markdown),
       // so it asks for structure the renderer understands. The other call sites
       // of this prompt want JSON and leave the flag off.
       system: buildCoachSystemPrompt(p.lang, { markdown: true }),
-      messages: [{ role: "user", content: prompt }],
-      // Final review F1: stopping during the seeding phase used not to kill the
-      // CLI child process — seedNewSession took a signal parameter but never
-      // passed it down, so pressing "stop" left the child running to completion
-      // in the background. It is now forwarded to client.stream; all three
-      // local CLI factories relay it via the Runner's 4th argument to
-      // defaultRun, which really does SIGKILL.
+      prompt,
+      max_tokens: API_MAX_TOKENS.coachChat,
       signal: p.signal,
-      ...(hint ? { sessionIdHint: hint } : { captureSession: true }),
-    })) {
-      if (ev.delta) reply += ev.delta;
-      if (ev.sessionId) sessionId = ev.sessionId;
-    }
+    });
     if (!sessionId)
       throw new Error(translate(p.lang, "errors.chat.seedNoSession"));
     return { sessionId, reply };
